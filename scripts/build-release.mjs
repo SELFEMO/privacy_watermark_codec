@@ -55,7 +55,7 @@ const requestedBundle = args.find((arg, index) => !ignoredOptionIndexes.has(inde
 function defaultBundleForPlatform() {
   if (process.platform === "win32") return "nsis";
   if (process.platform === "darwin") return "app,dmg";
-  if (process.platform === "linux") return "appimage";
+  if (process.platform === "linux") return "deb,rpm";
   return "app";
 }
 
@@ -76,26 +76,9 @@ function bundleNamesFromText(value) {
   return value.split(",").map((item) => item.trim()).filter(Boolean);
 }
 
-function hostTargetTripleForCurrentPlatform() {
-  if (process.platform === "win32") return process.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
-  if (process.platform === "darwin") return process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
-  return process.arch === "arm64" ? "aarch64-unknown-linux-gnu" : "x86_64-unknown-linux-gnu";
-}
-
-function shouldPinLinuxHostTarget(bundleText) {
-  if (requestedTargetTriple || process.platform !== "linux") return false;
-  const names = bundleNamesFromText(bundleText);
-  // 单独 AppImage 已在显式 target 目录中验证通过；默认 Linux AppImage 命令也固定宿主 target，避免 deb/rpm 与 AppImage 复用 target/release 的中间状态。
-  // Standalone AppImage has been verified in an explicit-target directory; default Linux AppImage commands pin the host target too so deb/rpm and AppImage do not reuse target/release intermediates.
-  return names.includes("appimage");
-}
-
 const bundle = requestedBundle || defaultBundleForPlatform();
-const targetTriple = requestedTargetTriple || (shouldPinLinuxHostTarget(bundle) ? hostTargetTripleForCurrentPlatform() : null);
+const targetTriple = requestedTargetTriple || (process.platform === "linux" ? targetTripleFromArchAlias(process.arch) : null);
 const targetPlatform = targetPlatformFromTriple(targetTriple);
-if (!requestedTargetTriple && targetTriple) {
-  console.log(`Using host target ${targetTriple} for Linux AppImage-compatible bundling.`);
-}
 
 function sanitize(text) {
   // 构建日志中的体积、耗时和包文件名本身就是排错依据；这里不再删除数字，避免把 Vite/RPM/Tauri 输出清空成误导信息。
@@ -181,12 +164,11 @@ function buildOrderBundleNames() {
   if (process.platform === "darwin" && names.length === 2 && names.includes("app") && names.includes("dmg")) {
     return ["app,dmg"];
   }
-  if (process.platform !== "linux" || names.length <= 1 || !names.includes("appimage")) {
-    return names;
-  }
-  // Linux 的 AppImage 阶段需要下载和运行额外打包工具；把 deb/rpm 放在前面可确保网络超时时仍先产出可安装包。
-  // Linux AppImage needs extra downloaded bundling tools; building deb/rpm first ensures installable packages exist before any network timeout.
-  return [...names.filter((name) => name !== "appimage"), "appimage"];
+  if (process.platform !== "linux") return names;
+  const installers = names.filter((name) => name !== "appimage");
+  const builds = installers.length ? [installers.join(",")] : [];
+  if (names.includes("appimage")) builds.push("appimage");
+  return builds;
 }
 
 function tauriBuildArgs(bundleName) {
@@ -205,6 +187,15 @@ function tauriBuildArgs(bundleName) {
 }
 
 function environmentForBundle(bundleName) {
+  if (process.platform === "linux" && process.arch === "x64" && targetTriple === "aarch64-unknown-linux-gnu" && bundleName !== "appimage") {
+    // Ubuntu Multiarch installs target libraries under /usr/lib, alongside the host libraries.
+    return {
+      PKG_CONFIG_ALLOW_CROSS_aarch64_unknown_linux_gnu: "1",
+      PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu: "/",
+      PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu: "/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig",
+      PKG_CONFIG_PATH_aarch64_unknown_linux_gnu: "",
+    };
+  }
   if (process.platform === "linux" && bundleName === "appimage") {
     return {
       // AppImage 工具自身也是 AppImage；在无 FUSE 或受限容器中展开运行可减少 Linux 打包失败面。
@@ -382,16 +373,6 @@ function printAppImageFailureHelp(error) {
   console.warn("The build script automatically creates a local helper mirror and sets LDAI_NO_APPSTREAM=1 because AppStream warnings are optional but can fail appimagetool.");
   console.warn(`To bypass the local helper mirror for comparison, run PWC_APPIMAGE_USE_TAURI_DOWNLOADER=1 npm run tauri:build:linux:appimage${targetSuffix}.`);
   console.warn("If your network blocks GitHub release assets, set PWC_APPIMAGE_TOOLS_MIRROR_TEMPLATE or TAURI_BUNDLER_TOOLS_GITHUB_MIRROR_TEMPLATE.");
-}
-
-function canContinueAfterBundleFailure(bundleName, orderedBundleNames, successfulBundles) {
-  const hasLinuxInstaller = successfulBundles.some((name) => name === "deb" || name === "rpm");
-  // 多目标 Linux 构建中，某些格式依赖额外系统工具或网络下载；已生成安装包后继续收集产物，比整体失败更符合发布脚本用途。
-  // In multi-target Linux builds, some formats need extra system tools or downloads; once an installer exists, collecting outputs is more useful than failing the whole release script.
-  return process.platform === "linux"
-    && orderedBundleNames.length > 1
-    && hasLinuxInstaller
-    && ["appimage", "rpm"].includes(bundleName);
 }
 
 function bundleOutputDirectoryNames(bundleName) {
@@ -623,11 +604,13 @@ try {
   const bundleSnapshots = new Map();
   const ignoredFailures = [];
   for (const bundleName of orderedBundleNames) {
+    const optionalAppImage = process.platform === "linux" && bundleName === "appimage"
+      && successfulBundles.some((name) => name === "deb" || name === "rpm");
     const prerequisiteFailureReason = appImagePrerequisiteFailureReason(bundleName);
     if (prerequisiteFailureReason) {
       const error = new Error(prerequisiteFailureReason);
       error.suppressStack = true;
-      if (!canContinueAfterBundleFailure(bundleName, orderedBundleNames, successfulBundles)) {
+      if (!optionalAppImage) {
         throw error;
       }
       ignoredFailures.push({ bundleName, error });
@@ -654,7 +637,7 @@ try {
       });
       successfulBundles.push(...outputs);
     } catch (error) {
-      if (!canContinueAfterBundleFailure(bundleName, orderedBundleNames, successfulBundles)) {
+      if (!optionalAppImage) {
         if (process.platform === "linux" && bundleName === "appimage") {
           error.suppressStack = true;
           printAppImageFailureHelp(error);
@@ -663,7 +646,7 @@ try {
       }
       ignoredFailures.push({ bundleName, error });
       console.warn(`Linux ${bundleName} bundling failed, but completed installer bundles will still be collected.`);
-      if (bundleName === "appimage") printAppImageFailureHelp(error);
+      printAppImageFailureHelp(error);
       console.warn(`For an Ubuntu installer that avoids AppImage helper downloads, run npm run tauri:build:linux:deb${linuxScriptTargetSuffix()}.`);
     } finally {
       restoreAppImageFfmpegResources();

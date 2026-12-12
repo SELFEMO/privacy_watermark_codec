@@ -297,7 +297,9 @@ for (const [platform, files] of Object.entries(platformDefinitions)) {
   platforms[platform] = buildPlatformEntry(platform, files);
 }
 
-const sample = firstExistingFfmpeg();
+const sample = buildPlatform === "linux_arm64" && !isCurrentHostPlatform(buildPlatform)
+  ? null
+  : firstExistingFfmpeg();
 const versionText = sample ? safeRun(sample, ["-version"]) : "";
 const licenseText = sample ? safeRun(sample, ["-L"]) : "";
 const parsed = parseVersionInfo(versionText);

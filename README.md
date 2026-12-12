@@ -261,7 +261,23 @@ npm run tauri:build:macos:arm64:dmg
 
 ### Linux stable installers
 
-For Ubuntu, Debian, Fedora, openSUSE, and other package-manager flows, prefer DEB/RPM installers:
+On Linux, `npm run desktop:build` and `npm run desktop:build:linux` build **DEB and RPM for the host architecture**. They do not run AppImage tooling. On an Ubuntu 26.04 x64 host, follow the [one-time Multiarch setup and package inspection guide](LINUX_ARM64_BUILD.md) before building ARM64.
+
+| Command | Packages in `release/` |
+| --- | --- |
+| `npm run desktop:build:linux:x64` | x64 DEB and RPM |
+| `npm run desktop:build:linux:arm64` | ARM64 DEB and RPM |
+| `npm run desktop:build:linux:all` | Both pairs, x64 first |
+
+For a clean dual-architecture build, save any previous packages elsewhere first. The dual build clears `release/` at the start and keeps the x64 pair during the ARM64 build.
+
+```Shell
+npm run clean &&
+npm install --registry=https://registry.npmmirror.com &&
+npm run desktop:build:linux:all
+```
+
+Each pair uses one Tauri invocation. If either format fails, the command fails and that pair is not collected. To select individual formats or use the existing installer commands, run one of the following:
 
 ```Shell
 npm run tauri:build:linux:installers:x64
@@ -277,16 +293,28 @@ npm run tauri:build:linux:deb:arm64
 npm run tauri:build:linux:rpm:arm64
 ```
 
-Install a generated DEB from the project root:
+On a matching Ubuntu/Debian x64 target, install the DEB from the project root.
 
 ```Shell
 sudo apt install ./release/privacy-watermark-codec-linux-x64.deb
 ```
 
-If your shell is already inside `release/`, use:
+To remove the DEB installation later, use the package name from the original file.
 
 ```Shell
-sudo apt install ./privacy-watermark-codec-linux-x64.deb
+sudo apt remove "$(dpkg-deb -f ./release/privacy-watermark-codec-linux-x64.deb Package)"
+```
+
+On a matching Fedora x64 target, use DNF. Replace `x64` with `arm64` on ARM64. Check runtime dependencies on the target distribution, especially glibc and WebKitGTK. An Ubuntu 26.04 build does not establish compatibility with older distributions.
+
+```Shell
+sudo dnf install ./release/privacy-watermark-codec-linux-x64.rpm
+```
+
+To remove the RPM installation later, use the package name from the original file.
+
+```Shell
+sudo dnf remove "$(rpm -qp --qf '%{NAME}' ./release/privacy-watermark-codec-linux-x64.rpm)"
 ```
 
 ### Linux AppImage, optional
@@ -323,7 +351,7 @@ TAURI_BUNDLER_TOOLS_GITHUB_MIRROR_TEMPLATE=https://mirror.example.com/<owner>/<r
 
 During AppImage packaging, Linux FFmpeg binaries are temporarily encoded as `.pwcbin` non-ELF resources so linuxdeploy does not run `patchelf` on the large prebuilt FFmpeg executables. The build script restores the source tree after packaging. At runtime, the Rust backend restores `.pwcbin` resources into the user data cache and verifies them against the manifest hashes before use. AppImage builds set `LDAI_NO_APPSTREAM=1` because appimagetool can treat optional AppStream warnings as fatal; DEB/RPM packages still install the system metainfo file.
 
-### Linux all-in-one command
+### Linux all formats for one architecture
 
 ```Shell
 npm run tauri:build:linux:x64:all
@@ -348,6 +376,8 @@ privacy-watermark-codec-macos-x64.app
 privacy-watermark-codec-macos-x64.dmg
 privacy-watermark-codec-linux-x64.deb
 privacy-watermark-codec-linux-x64.rpm
+privacy-watermark-codec-linux-arm64.deb
+privacy-watermark-codec-linux-arm64.rpm
 privacy-watermark-codec-linux-x64.AppImage
 ```
 

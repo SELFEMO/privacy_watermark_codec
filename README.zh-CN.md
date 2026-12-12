@@ -261,7 +261,23 @@ npm run tauri:build:macos:arm64:dmg
 
 ### Linux 稳定安装包
 
-Ubuntu、Debian、Fedora、openSUSE 等包管理器场景，优先使用 DEB/RPM：
+在 Linux 上，`npm run desktop:build` 和 `npm run desktop:build:linux` 默认生成**当前主机架构的 DEB 和 RPM**，不调用 AppImage 工具。在 Ubuntu 26.04 x64 主机上构建 ARM64 前，请先完成[多架构环境准备与安装包检查指南](LINUX_ARM64_BUILD.md)中的一次性配置。
+
+| 命令 | `release/` 中的产物 |
+| --- | --- |
+| `npm run desktop:build:linux:x64` | x64 的 DEB 和 RPM |
+| `npm run desktop:build:linux:arm64` | ARM64 的 DEB 和 RPM |
+| `npm run desktop:build:linux:all` | 先 x64 后 ARM64，共四个包 |
+
+如果需要干净构建，请先另存旧安装包。双架构命令在开始时清理 `release/`，构建 ARM64 时保留本轮的 x64 产物。
+
+```Shell
+npm run clean &&
+npm install --registry=https://registry.npmmirror.com &&
+npm run desktop:build:linux:all
+```
+
+每个架构只调用一次 Tauri。任一必需格式失败时，命令返回非零状态，该架构的产物不会复制到 `release/`。如需单独生成某种格式或使用已有安装包入口，请按需选择以下命令。
 
 ```Shell
 npm run tauri:build:linux:installers:x64
@@ -277,16 +293,28 @@ npm run tauri:build:linux:deb:arm64
 npm run tauri:build:linux:rpm:arm64
 ```
 
-从项目根目录安装生成的 DEB：
+在架构匹配的 Ubuntu/Debian x64 目标机上，从项目根目录安装 DEB。
 
 ```Shell
 sudo apt install ./release/privacy-watermark-codec-linux-x64.deb
 ```
 
-如果当前目录已经是 `release/`，则使用：
+需要卸载时，从原 DEB 文件读取包名并移除。
 
 ```Shell
-sudo apt install ./privacy-watermark-codec-linux-x64.deb
+sudo apt remove "$(dpkg-deb -f ./release/privacy-watermark-codec-linux-x64.deb Package)"
+```
+
+在 Fedora x64 目标机上通过 DNF 安装或卸载。ARM64 目标机请将上述及下列文件名中的 `x64` 换成 `arm64`。Ubuntu 26.04 构建的程序可能依赖较新的 glibc，目标发行版还需核对 WebKitGTK 等运行库，旧系统兼容性以实机结果为准。
+
+```Shell
+sudo dnf install ./release/privacy-watermark-codec-linux-x64.rpm
+```
+
+需要卸载时，从原 RPM 文件读取包名并移除。
+
+```Shell
+sudo dnf remove "$(rpm -qp --qf '%{NAME}' ./release/privacy-watermark-codec-linux-x64.rpm)"
 ```
 
 ### Linux AppImage，可选
@@ -323,7 +351,7 @@ TAURI_BUNDLER_TOOLS_GITHUB_MIRROR_TEMPLATE=https://mirror.example.com/<owner>/<r
 
 AppImage 打包期间，Linux FFmpeg 二进制会临时编码为 `.pwcbin` 非 ELF 资源，避免 linuxdeploy 对大型预编译 FFmpeg 执行 `patchelf`。打包结束后源码目录会自动恢复。运行 AppImage 时，Rust 后端会把 `.pwcbin` 还原到用户可写缓存目录，并继续按清单哈希校验。AppImage 构建会设置 `LDAI_NO_APPSTREAM=1`，因为 appimagetool 可能把可选 AppStream 元数据警告当作致命错误；DEB/RPM 仍会安装系统 metainfo 文件。
 
-### Linux 全量命令
+### Linux 单架构全格式命令
 
 ```Shell
 npm run tauri:build:linux:x64:all
@@ -348,6 +376,8 @@ privacy-watermark-codec-macos-x64.app
 privacy-watermark-codec-macos-x64.dmg
 privacy-watermark-codec-linux-x64.deb
 privacy-watermark-codec-linux-x64.rpm
+privacy-watermark-codec-linux-arm64.deb
+privacy-watermark-codec-linux-arm64.rpm
 privacy-watermark-codec-linux-x64.AppImage
 ```
 
