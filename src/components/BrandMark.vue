@@ -1,3 +1,7 @@
+<script setup lang="ts">
+import logo from "../../src-tauri/icons/icon.svg?no-inline";
+</script>
+
 <template>
-  <img class="brand-mark" src="../../src-tauri/icons/icon.svg" alt="" draggable="false" />
+  <img class="brand-mark" :src="logo" alt="" draggable="false" />
 </template>

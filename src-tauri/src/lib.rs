@@ -74,12 +74,32 @@ pub fn run() {
 
             // 主窗口仍然由 Rust 手动创建，是为了保留绝对 WebView data_directory；其它窗口身份配置放回 tauri.conf.json，避免 Linux Dock 匹配信息分散。
             // The main window is still created from Rust to keep the absolute WebView data_directory; the rest of the window identity stays in tauri.conf.json to avoid scattered Linux Dock matching data.
-            tauri::WebviewWindowBuilder::from_config(app, main_window_config)?
+            let builder = tauri::WebviewWindowBuilder::from_config(app, main_window_config)?
                 // 运行时窗口图标使用更高像素密度的 RGBA 数据，避免 HiDPI 标题栏或任务切换器把小图标放大成模糊位图。
                 // The runtime window icon uses higher-density RGBA data so HiDPI title bars or task switchers do not upscale a small icon into a blurry bitmap.
                 .icon(window_icon)?
-                .data_directory(webview_data_dir)
-                .build()?;
+                .data_directory(webview_data_dir);
+            #[cfg(target_os = "macos")]
+            let builder = builder
+                .decorations(true)
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .visible(false);
+
+            let _window = builder.build()?;
+            #[cfg(target_os = "macos")]
+            {
+                use objc2_app_kit::{NSWindow, NSWindowButton};
+
+                // SAFETY: setup runs on the main thread and the live Tauri window owns this NSWindow.
+                let native = unsafe { &*_window.ns_window()?.cast::<NSWindow>() };
+                for button in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+                    if let Some(control) = native.standardWindowButton(button) {
+                        control.setHidden(true);
+                    }
+                }
+                _window.show()?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

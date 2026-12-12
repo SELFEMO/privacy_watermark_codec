@@ -1,6 +1,6 @@
 [package]
 name = "privacy-watermark-codec"
-version = "1.0.1"
+version = "1.0.2"
 description = "Cross-platform invisible privacy watermark encoder and decoder"
 authors = ["Privacy Watermark Codec Contributors"]
 edition = "2021"
@@ -25,3 +25,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 walkdir = "2"
 watermark-core = { path = "../crates/watermark-core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSButton", "NSControl", "NSView", "NSWindow"] }

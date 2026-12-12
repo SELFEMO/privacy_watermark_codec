@@ -1,447 +1,1037 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="color-scheme" content="light dark" />
-  <meta name="description" content="Privacy Watermark Codec — local invisible encrypted watermarks for images and videos." />
-  <title>Privacy Watermark Codec</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Watermark Codec · Invisible watermarking for photos and videos</title>
+  <meta name="description" content="Embed and recover invisible watermarks in images and videos. Inspect changes locally on macOS, Windows and Linux.">
+  <link rel="icon" type="image/png" href="assets/privacy-watermark-icon.png">
+  <meta property="og:title" content="Privacy Watermark Codec">
+  <meta property="og:description" content="Embed and recover invisible watermarks in images and videos. Inspect changes locally on macOS, Windows and Linux.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://selfemo.github.io/privacy_watermark_codec/">
+  <meta property="og:image" content="https://selfemo.github.io/privacy_watermark_codec/assets/watermark-demo.webp">
+  <meta name="twitter:card" content="summary_large_image">
+  <script>
+    function preference(key) {
+      try { return localStorage.getItem('pwc-doc-' + key) } catch { return null }
+    }
+    const theme = preference('theme')
+    document.documentElement.classList.toggle('dark', theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches)
+  </script>
   <style>
     :root {
-      --bg: #eef4fb;
-      --surface: rgba(255,255,255,.84);
-      --surface-solid: #fff;
-      --ink: #122033;
-      --muted: #66758b;
-      --line: rgba(39,75,119,.14);
-      --brand: #2469d8;
-      --brand-2: #76aaff;
-      --teal: #17a88b;
-      --danger: #d85e71;
-      --shadow: 0 28px 80px rgba(29,63,107,.15);
-      --radius: 28px;
-      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color-scheme: light;
+      --bg: #fff;
+      --wash: #f4f8fe;
+      --paper: #fff;
+      --glass: rgba(255,255,255,.91);
+      --ink: #10223e;
+      --muted: #50627a;
+      --line: #dbe4f0;
+      --accent: #125ed5;
+      --tint: #eaf3ff;
+      --sky: #087eab;
+      --haze: #d7ebff;
+      --shadow: 0 28px 68px -26px #1743784a, 0 4px 15px #0c357811;
+      --bar: 76px;
+      font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
       color: var(--ink);
       background: var(--bg);
-      text-rendering: optimizeLegibility;
+      scroll-behavior: smooth;
+      scroll-padding-top: var(--bar);
+      -webkit-font-smoothing: antialiased;
     }
     :root.dark {
-      --bg: #081321;
-      --surface: rgba(13,27,45,.84);
-      --surface-solid: #10233a;
-      --ink: #eef6ff;
-      --muted: #9fb2c9;
-      --line: rgba(132,176,230,.18);
-      --brand: #77afff;
-      --brand-2: #3e78d8;
-      --teal: #64d8bb;
-      --danger: #ff91a2;
-      --shadow: 0 28px 90px rgba(0,0,0,.34);
+      color-scheme: dark;
+      --bg: #081322;
+      --wash: #0c1a2d;
+      --paper: #102138;
+      --glass: rgba(8,19,34,.93);
+      --ink: #f2f7ff;
+      --muted: #aec1d9;
+      --line: #253c58;
+      --accent: #80baff;
+      --tint: #162f51;
+      --sky: #57d9ef;
+      --haze: #15365d;
+      --shadow: 0 28px 78px -22px #000a;
     }
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body {
-      margin: 0;
-      min-width: 320px;
-      background:
-        radial-gradient(circle at 8% -5%, rgba(71,130,217,.28), transparent 31rem),
-        radial-gradient(circle at 94% 8%, rgba(48,188,160,.16), transparent 27rem),
-        var(--bg);
+    * { box-sizing: border-box }
+    body, h1, h2, h3, p, figure, ol { margin: 0 }
+    a, button, summary { color: inherit; -webkit-tap-highlight-color: transparent }
+    a { text-decoration: none }
+    button, select { background: none; font: inherit; color: inherit; padding: 0; border: 0 }
+    button, summary, select { cursor: pointer }
+    button, a { transition: background-color .18s, color .18s, border-color .18s, box-shadow .18s }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 4px }
+    [hidden] { display: none !important }
+    .wrap { width: min(1240px, 90%); margin-inline: auto }
+    .row, .brand, .btn, .tools, .platforms, .navlinks, .tag, .platforms span, .os, .action, .guide, .command {
+      display: flex; align-items: center; gap: 10px;
     }
-    a { color: inherit; text-decoration: none; }
-    button { font: inherit; color: inherit; }
-    .wrap { width: min(1280px, calc(100% - 48px)); margin: 0 auto; }
-    .topbar {
-      position: sticky; top: 0; z-index: 20;
-      backdrop-filter: blur(18px);
-      background: color-mix(in srgb, var(--bg) 78%, transparent);
-      border-bottom: 1px solid var(--line);
+    .row { justify-content: space-between }
+    .ic { width: 1.2em; height: 1.2em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+    .solid { fill: currentColor; stroke: none }
+    .sprite { position: absolute; width: 0; height: 0; overflow: hidden }
+    .brand { font-size: 18px; font-weight: 730; letter-spacing: -.035em; line-height: 1.1 }
+    .brand img { width: 45px; height: 45px; margin-left: -3px }
+    .topbar { position: sticky; top: 0; background: var(--glass); backdrop-filter: blur(18px); z-index: 8; border-bottom: 1px solid var(--line) }
+    .topbar .wrap { height: var(--bar) }
+    .navlinks { gap: clamp(20px,2.5vw,36px); font-size: 15px; color: var(--muted); font-weight: 550 }
+    .navlinks a:hover, footer a:hover, .tools a:hover { color: var(--accent) }
+    .tools { gap: 5px; font-size: 14px; font-weight: 600 }
+    .tools button, .tools a, .reset, .copy {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 39px; min-width: 39px;
+      padding: 0 8px; border-radius: 10px;
     }
-    .nav { height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 22px; }
-    .brand { display: flex; align-items: center; gap: 12px; font-weight: 850; }
-    .logo { width: 44px; height: 44px; }
-    .brand small { display: block; color: var(--muted); font-size: 10px; letter-spacing: .12em; font-weight: 700; }
-    .navlinks { display: flex; gap: 22px; color: var(--muted); font-size: 14px; }
-    .navlinks a:hover { color: var(--ink); }
-    .toolbar { display: flex; gap: 8px; }
-    .icon-button { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 8px 11px; cursor: pointer; }
-    .hero { padding: 82px 0 58px; display: grid; grid-template-columns: minmax(0, .94fr) minmax(540px, 1.06fr); gap: clamp(38px, 5vw, 72px); align-items: center; }
-    .kicker { color: var(--brand); font-size: 13px; font-weight: 850; letter-spacing: .15em; text-transform: uppercase; }
-    h1 { margin: 16px 0 20px; max-width: 720px; font-size: clamp(42px, 5vw, 70px); line-height: 1.05; letter-spacing: -.05em; text-wrap: balance; }
-    .lead { margin: 0; color: var(--muted); font-size: clamp(17px, 1.7vw, 21px); line-height: 1.75; }
-    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; padding: 0 19px; border-radius: 14px; border: 1px solid var(--line); font-weight: 760; }
-    .btn.primary { color: #fff; border-color: transparent; background: linear-gradient(135deg, #2469d8, #3b8deb); box-shadow: 0 14px 30px rgba(36,105,216,.25); }
-    .btn.ghost { background: var(--surface); }
-    .trust { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 24px; color: var(--muted); font-size: 13px; }
-
-    .watermark-stage { min-height: 520px; display: flex; align-items: stretch; }
-    .lab-card {
-      position: relative; width: 100%; margin: 18px 0; border: 1px solid var(--line); border-radius: 32px;
-      display: flex; flex-direction: column;
-      background: linear-gradient(145deg, color-mix(in srgb, var(--surface-solid) 90%, transparent), color-mix(in srgb, var(--surface) 76%, transparent));
-      box-shadow: var(--shadow); overflow: hidden;
+    .tools .ic { width: 20px; height: 20px }
+    .tools a .ic { width: 22px; height: 22px }
+    .tools button:hover, .reset:hover, .tools a:hover { background: var(--tint); color: var(--accent) }
+    .tools a { margin-right: 9px; position: relative }
+    .tools a::after { content: ""; height: 18px; width: 1px; background: var(--line); position: absolute; right: -7px }
+    .tools .menu, .dark .moon, :root:not(.dark) .sun { display: none }
+    .intro { position: relative; isolation: isolate; overflow: hidden; background: radial-gradient(ellipse at 78% 62%, var(--haze), transparent 58%),linear-gradient(180deg,var(--bg),var(--wash)); border-bottom: 1px solid var(--line) }
+    .contours { position: absolute; inset: auto 0 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; color: var(--accent); opacity: .12; mask-image: linear-gradient(95deg,transparent 2%,#0003 28%,#000 70%) }
+    .hero { display: grid; grid-template-columns: .94fr 1.06fr; gap: 5%; padding: clamp(56px,6.3vw,98px) 0; align-items: center }
+    .hero > *, .download-grid > *, .row > *, .command code { min-width: 0 }
+    .tag { width: fit-content; max-width: 100%; padding: 5px 12px; border-radius: 24px; background: var(--tint); color: var(--accent); font-weight: 650; font-size: 13px; gap: 8px; overflow-wrap: anywhere }
+    .tag::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none }
+    .tag:hover { box-shadow: 0 0 0 1px var(--accent) }
+    h1 { font-size: clamp(44px,4.65vw,70px); line-height: 1.09; letter-spacing: -.047em; font-weight: 770; margin: 24px 0 20px }
+    :lang(zh-CN) h1 { font-size: clamp(42px,4.55vw,68px); letter-spacing: -.038em; line-height: 1.22 }
+    h1 span { display: block }
+    h1 span + span { color: var(--accent); background: linear-gradient(110deg,var(--accent) 23%,var(--sky)); background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent }
+    .lead { color: var(--muted); font-size: clamp(17px,1.34vw,20px); max-width: 49ch; line-height: 1.7 }
+    .action { gap: 13px; flex-wrap: wrap; margin: 32px 0 24px }
+    .btn { min-height: 50px; justify-content: center; padding: 10px 21px; border-radius: 12px; border: 1px solid var(--line); font-weight: 650; background: var(--paper) }
+    .btn:hover { border-color: var(--accent); color: var(--accent) }
+    .primary { background: #155fdb; color: white; border-color: transparent; box-shadow: 0 6px 15px #135eca26 }
+    .primary:hover { background: #084dbd; color: white; border-color: transparent; box-shadow: 0 8px 20px #1758c23d }
+    .platforms { font-size: 14px; color: var(--muted); gap: 21px }
+    .platforms span { gap: 7px }
+    .platforms .ic { width: 18px; height: 18px }
+    .lab { border: 1px solid var(--line); border-radius: 23px; background: var(--paper); padding: 0 14px 14px; box-shadow: var(--shadow) }
+    .lab .bar { height: 53px; padding-inline: 5px 0 }
+    .lab h2 { display:flex; align-items:center; gap:8px; font-size: 15px; font-weight: 650; letter-spacing: 0 }
+    .lab h2 .ic { color: var(--accent) }
+    .reset { font-size: 13px; color: var(--muted) }
+    .picture { position: relative; border-radius: 13px; overflow: hidden; isolation: isolate; aspect-ratio: 1.78; color: white; background: #112e4d }
+    .picture img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 24% }
+    .picture::after { position: absolute; content: ""; inset: 0; background: linear-gradient(transparent 45%,#02122d18 61%,#02142cce); pointer-events: none }
+    .photo-status, .compare { position: absolute; top: 14px; right: 14px; display: flex; gap: 6px; background: #061c35bf; border: 1px solid #ffffff45; padding: 5px 11px; border-radius: 22px; align-items: center; z-index: 1; font-size: 12px; font-weight: 600; backdrop-filter: blur(12px) }
+    .compare { padding: 3px; gap: 0 }
+    .compare button { padding: 6px 12px; border-radius: 18px; font-size: 13px }
+    .compare [aria-pressed="true"] { background: white; color: #10223e }
+    .caption { position: absolute; bottom: 18px; left: 21px; right: 14px; z-index: 1; text-shadow: 0 1px 4px #00102780 }
+    .caption b { display:block; line-height:1.3; font-size: clamp(18px,1.5vw,22px); letter-spacing: -.018em }
+    .caption span { display: block; margin-top: 3px; font-size: 14px; color:#ecf6ff }
+    .boat { position:absolute; top:46%; left:65%; width:22%; height:32%; z-index: 1; border: 2px dashed #ffe192; border-radius: 5px; background: #ffa21312 }
+    .beam { position: absolute; left: 0; right: 0; height: 2px; background: #6dfcff; box-shadow: 0 -7px 24px 6px #43edff9e; animation: scan .85s ease both; z-index: 2 }
+    @keyframes scan { 0% { top: 0; opacity: 0 } 25%,80% { opacity: 1 } 100% { top: 100%; opacity: 0 } }
+    .switches { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; margin-top: 13px }
+    .switches button, .os { min-height: 44px; padding: 5px 8px; font-weight: 630; font-size: 14px; color: var(--muted); background: var(--wash); border-radius: 10px; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; gap: 7px }
+    .switches button:hover, .os:hover { border-color: var(--accent); color:var(--accent) }
+    .switches button[aria-pressed="true"], .os[aria-pressed="true"], .lab[data-step="original"] .switches button:first-child { color:var(--accent); background:var(--tint); border-color:color-mix(in srgb,var(--accent) 44%,var(--line)) }
+    .demo-note { display: block; text-align: center; color: var(--muted); font-size: 13px; margin: 10px auto 0; line-height: 1.4 }
+    .section { padding-block: clamp(64px,6.5vw,100px) }
+    .soft { background: var(--wash); border-block: 1px solid var(--line) }
+    .overline { font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin-bottom: 13px }
+    h2 { font-weight: 720; line-height: 1.2; font-size: clamp(32px,3vw,46px); letter-spacing: -.04em; text-wrap: balance }
+    :lang(zh-CN) h2 { letter-spacing: -.02em }
+    h3 { line-height: 1.3; letter-spacing: -.02em; font-size: 21px }
+    .feature-grid, .steps { display: grid; grid-template-columns: repeat(3,1fr); gap: 36px 48px; margin-top: 46px }
+    .feature-grid article { border-top: 1px solid var(--line); padding-top: 25px }
+    .feature-grid article > .ic { width: 30px; height: 30px; color: var(--accent); margin-bottom: 15px }
+    .section p:not(.overline), .steps li { color: var(--muted); line-height: 1.75 }
+    .section h3 + p, .steps h3 { margin-top: 10px }
+    .guide { display: inline-flex; color: var(--accent); font-weight: 620; font-size: 14px; margin-top: 13px; gap: 5px }
+    .guide:hover { text-decoration: underline; text-underline-offset: 4px }
+    .steps { padding: 0; list-style: none }
+    .steps li { position: relative }
+    .steps li + li::before { content: ""; position: absolute; top: 21px; right: calc(100% + 17px); width: calc(100% - 76px); border-top: 1px dashed var(--line) }
+    .steps strong { display: grid; place-items: center; width: 42px; height: 42px; color: var(--accent); background: var(--paper); border: 1px solid var(--line); border-radius: 50%; font-variant-numeric: tabular-nums }
+    .steps h3 { margin: 17px 0 9px; color: var(--ink) }
+    .download-heading { flex-wrap: wrap }
+    .download-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px; margin-top: 35px; align-items: start }
+    .packages, .brew { padding: 28px; background: var(--paper); border: 1px solid var(--line); border-radius: 20px }
+    .systems { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px }
+    .arch { position: relative; margin: 18px 0; font-size: 14px; gap: 14px; flex-wrap: wrap }
+    select { appearance: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background-color: var(--paper); flex: 1; max-width: 100%; min-width: 0 }
+    .packages p { font-size: 14px }
+    .asset { padding-block: 18px; border-top: 1px solid var(--line); flex-wrap:wrap }
+    .asset div { flex: 1 1 200px }
+    .asset b { display: block; font-size: 16px; overflow-wrap: anywhere }
+    .asset small { display: block; color: var(--muted); font-size: 13px }
+    .asset .btn { min-height: 39px; font-size: 14px; padding: 8px 13px }
+    .brew { background: #0a1d35; color: #f0f8ff; border-color: #1d3c60 }
+    .brew .guide { color:#8cd8ff }
+    .brew .ic { color:#8cd8ff }
+    .brew .row { justify-content: start }
+    .brew .command { flex-wrap: nowrap; justify-content: space-between; padding: 10px 11px 10px 15px; background:#041328; border:1px solid #294361; border-radius:10px }
+    .command code { font: 13px/1.65 ui-monospace, "SFMono-Regular", Consolas, monospace; overflow-wrap: anywhere; color:#cbebff }
+    .copy { color: white; background:#183253; font-size:13px; flex:none }
+    .copy:hover { background:#235089 }
+    .brew p.label { margin:18px 0 7px; font-size: 13px; color:#bbd2ec }
+    .notice .guide { margin: 0 0 0 4px }
+    .asset:first-child { margin-top: 14px }
+    .asset + .asset { padding-top: 14px }
+    .asset:last-child { padding-bottom: 5px }
+    .copy-feedback { margin-left: 10px; color: #98ebde }
+    .notice { display:flex; gap:12px; margin-top:22px; font-size:14px; align-items: baseline }
+    .privacy { padding: clamp(28px,4vw,58px); border-radius:24px; background:linear-gradient(105deg,var(--tint),var(--wash)); display:grid; grid-template-columns: .85fr 1.15fr; gap:34px; border:1px solid var(--line) }
+    .privacy p + p { margin-top:10px }
+    .faq { display:grid; grid-template-columns: .72fr 1.28fr; gap:7%; padding-top:80px }
+    details { border-bottom:1px solid var(--line) }
+    summary { font-weight:640; list-style:none; display:flex; gap:15px; justify-content:space-between; align-items:center; padding:20px 0; line-height:1.45 }
+    summary::-webkit-details-marker { display:none }
+    summary::after { content:"+"; color:var(--accent); font-size:23px; line-height:1; font-weight:400 }
+    details[open] summary::after { content:"−" }
+    details p { padding:0 25px 20px 0 }
+    footer { border-top:1px solid var(--line); padding-block:32px; color:var(--muted); font-size:14px }
+    footer .row, footer nav { display:flex; align-items:center; gap:20px; flex-wrap:wrap }
+    footer .brand { font-size:16px; color:var(--ink) }
+    footer .brand img { width:35px; height:35px }
+    @media (max-width: 1080px) {
+      .wrap { width:92% }
+      .hero { gap: 3%; grid-template-columns: 1fr 1.08fr }
+      .feature-grid { gap: 32px }
+      .brand { font-size:16px }
+      .navlinks { gap:17px; font-size:14px }
+      .lab .caption span { font-size:13px }
+      .download-grid { grid-template-columns:1fr 1fr; gap:17px }
+      .packages,.brew { padding:18px }
     }
-    .lab-head { display: flex; justify-content: space-between; align-items: center; padding: 20px 22px; border-bottom: 1px solid var(--line); }
-    .lab-head strong { font-size: 14px; }
-    .local-pill { padding: 7px 10px; border-radius: 999px; color: var(--teal); background: color-mix(in srgb, var(--teal) 12%, transparent); font-size: 11px; font-weight: 800; }
-    .lab-body { display: grid; grid-template-columns: 1.1fr .9fr; gap: 14px; padding: 18px; flex: 1; min-height: 0; }
-    .media-canvas { position: relative; min-height: 360px; border-radius: 22px; overflow: hidden; background: linear-gradient(155deg, #78a7da 0 37%, #315579 37% 52%, #142c45 52%); }
-    .media-canvas::before { content: ""; position: absolute; left: -10%; right: -10%; bottom: -22%; height: 57%; background: linear-gradient(140deg, #142e3c 0 43%, #274c57 43% 68%, #17313b 68%); clip-path: polygon(0 74%, 18% 32%, 36% 67%, 57% 10%, 78% 66%, 100% 36%, 100% 100%, 0 100%); }
-    .media-canvas::after { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.09) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.09) 1px, transparent 1px); background-size: 16px 16px; mask-image: radial-gradient(circle at center, #000, transparent 78%); }
-    .signal-orbit { position: absolute; left: 50%; top: 45%; width: 174px; height: 174px; transform: translate(-50%,-50%); border: 1px solid rgba(255,255,255,.46); border-radius: 50%; box-shadow: 0 0 0 15px rgba(255,255,255,.06), 0 0 0 31px rgba(255,255,255,.035); }
-    .signal-orbit::before, .signal-orbit::after { content: ""; position: absolute; border-radius: 50%; background: #fff; box-shadow: 0 0 18px rgba(255,255,255,.82); }
-    .signal-orbit::before { width: 9px; height: 9px; left: 21px; top: 23px; }
-    .signal-orbit::after { width: 7px; height: 7px; right: 17px; bottom: 30px; }
-    .payload-chip { position: absolute; left: 18px; bottom: 18px; z-index: 2; padding: 11px 13px; border-radius: 13px; color: #fff; background: rgba(7,19,33,.72); backdrop-filter: blur(10px); font-size: 12px; }
-    .payload-chip strong { display: block; margin-bottom: 3px; }
-    .decode-stack { display: grid; gap: 12px; align-content: start; }
-    .decode-panel { padding: 17px; border: 1px solid var(--line); border-radius: 20px; background: color-mix(in srgb, var(--surface-solid) 78%, transparent); }
-    .decode-panel h3 { margin: 10px 0 6px; font-size: 20px; }
-    .decode-panel p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
-    .status-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
-    .detected { color: var(--teal); font-size: 11px; font-weight: 850; }
-    .lock { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 10px; background: color-mix(in srgb, var(--brand) 13%, transparent); }
-    .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
-    .metric { padding: 11px; border-radius: 13px; background: color-mix(in srgb, var(--brand) 7%, transparent); }
-    .metric span { display: block; color: var(--muted); font-size: 10px; }
-    .metric strong { display: block; margin-top: 4px; font-size: 12px; }
-    .tamper-map { display: grid; grid-template-columns: repeat(4,1fr); gap: 5px; margin-top: 12px; }
-    .tamper-map i { height: 26px; border-radius: 7px; background: color-mix(in srgb, var(--teal) 16%, transparent); }
-    .tamper-map i.warn { background: color-mix(in srgb, var(--danger) 30%, transparent); }
-    .key-panel { display: flex; align-items: center; gap: 11px; padding: 14px; border-radius: 18px; color: #eaf4ff; background: linear-gradient(135deg, #17385d, #20587a); }
-    .key-panel b { font-size: 13px; }
-    .key-panel span { display: block; color: #bed0e4; font-size: 10px; margin-top: 3px; }
-    .stage-format-row { display: flex; align-items: center; gap: 9px; padding: 13px 20px; border-top: 1px solid var(--line); color: var(--muted); background: color-mix(in srgb, var(--surface-solid) 66%, transparent); font-size: 12px; font-weight: 760; }
-    .stage-format-row::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 5px color-mix(in srgb, var(--teal) 12%, transparent); }
-
-    section { padding: 68px 0; }
-    .section-head { width: 100%; max-width: none; margin-bottom: 32px; }
-    .section-head h2 { margin: 12px 0; max-width: 1120px; font-size: clamp(31px, 3.55vw, 47px); letter-spacing: -.035em; line-height: 1.12; text-wrap: balance; }
-    .section-head p { margin: 0; max-width: 1040px; color: var(--muted); font-size: 17px; line-height: 1.7; }
-    #features .section-head h2 { max-width: 1220px; }
-    .feature-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 15px; }
-    .feature { padding: 24px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); }
-    .feature .num { color: var(--brand); font-size: 12px; font-weight: 850; }
-    .feature h3 { margin: 14px 0 9px; font-size: 19px; }
-    .feature p { margin: 0; color: var(--muted); line-height: 1.65; font-size: 14px; }
-
-    .download-shell { padding: 34px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
-    .release-status { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
-    .recommended-download {
-      display: grid; grid-template-columns: 1fr auto; gap: 22px; align-items: center; padding: 26px;
-      border-radius: 22px; color: #fff; background: linear-gradient(135deg, #1d5fc9, #287fd8 58%, #1da58e);
-      box-shadow: 0 20px 44px rgba(36,105,216,.25);
+    @media (max-width: 920px) {
+      :root { --bar: 66px }
+      .wrap { width:min(90%,740px) }
+      .tools .menu { display:inline-flex }
+      .navlinks { display:none; position:absolute; top:100%; inset-inline:0; padding:10px 5% 20px; background:var(--bg); border-bottom:1px solid var(--line); box-shadow:var(--shadow) }
+      .navlinks.open { display:grid; gap:0 }
+      .navlinks a { padding:12px 0; font-size:16px }
+      .hero { grid-template-columns:1fr; gap:36px; padding:44px 0 }
+      .hero-copy { text-align:center }
+      .lead, .tag { margin-inline:auto }
+      .action, .platforms { justify-content:center }
+      .feature-grid { grid-template-columns:repeat(2,1fr) }
+      .download-grid,.faq { grid-template-columns:1fr; gap:24px }
+      .privacy { grid-template-columns:1fr; gap:18px }
+      .steps { gap:23px }
+      .steps li + li::before { right:calc(100% + 9px) }
     }
-    .recommended-download .eyebrow { color: rgba(255,255,255,.76); font-size: 11px; letter-spacing: .14em; }
-    .recommended-download h3 { margin: 7px 0; font-size: clamp(23px, 3vw, 34px); }
-    .recommended-download p { margin: 0; color: rgba(255,255,255,.8); font-size: 13px; }
-    .recommended-download .btn { background: #fff; color: #174d9d; border: 0; min-width: 156px; }
-    .alternatives-title { display: flex; justify-content: space-between; align-items: center; margin: 24px 0 11px; }
-    .alternatives-title h4 { margin: 0; font-size: 14px; }
-    .alternative-list { display: grid; grid-template-columns: repeat(2,1fr); gap: 9px; }
-    .asset-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 13px 14px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--surface-solid) 68%, transparent); }
-    .asset-row div { min-width: 0; }
-    .asset-row strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-    .asset-row span { color: var(--muted); font-size: 10px; }
-    .asset-row a { flex: 0 0 auto; color: var(--brand); font-size: 12px; font-weight: 800; }
-    .download-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; margin-top: 18px; color: var(--muted); font-size: 12px; }
-    .download-foot a { color: var(--brand); font-weight: 750; }
-    footer { padding: 38px 0 52px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-
-    @media (max-width: 900px) {
-      .navlinks { display: none; }
-      .hero { grid-template-columns: 1fr; padding-top: 62px; }
-      .watermark-stage { min-height: 500px; }
-      .feature-grid { grid-template-columns: 1fr 1fr; }
+    @media (max-width: 620px) {
+      .wrap { width:calc(100% - 36px) }
+      .topbar .brand { font-size:14px; gap:6px; text-wrap:balance; line-height:1.18 }
+      .topbar .brand img { width:39px; height:39px }
+      .tools { gap:1px; font-size:13px }
+      .tools button { min-width:36px; padding:0 6px }
+      .tools a,.tools button .globe { display:none }
+      h1, :lang(zh-CN) h1 { font-size:clamp(32px,9.8vw,46px); margin:19px 0 14px }
+      .lead { font-size:16px; line-height:1.65 }
+      .hero { padding:34px 0 38px; gap:29px }
+      .action { gap:8px; margin:22px 0 19px }
+      .action .btn { padding:9px 12px; font-size:14px; min-height:45px; gap:7px }
+      .platforms { font-size:12px; gap:14px }
+      .lab { padding:0 9px 10px; border-radius:17px }
+      .lab .bar { height:45px }
+      .lab h2 { font-size:14px }
+      .picture { aspect-ratio:1.38 }
+      .caption { bottom:11px; left:12px; right:10px }
+      .caption b { font-size:16px }
+      .lab .caption span { font-size:12px }
+      .photo-status,.compare { top:9px; right:9px }
+      .switches { gap:5px; margin-top:9px }
+      .switches button, .os { font-size:13px; padding:5px; gap:4px }
+      .demo-note { font-size:12px }
+      .feature-grid, .steps { grid-template-columns:1fr; margin-top:24px; gap:18px }
+      .steps li { display:grid; grid-template-columns:42px 1fr; gap:4px 14px }
+      .steps strong { grid-row:span 2 }
+      .steps h3 { margin:5px 0 0 }
+      .steps li + li::before { display:none }
+      .section { padding-block:50px }
+      h2 { font-size:28px }
+      .feature-grid article { padding-top:18px }
+      .feature-grid article > .ic { margin-bottom:8px }
+      .faq { padding-top:52px }
+      footer nav { gap:12px 18px }
+      .arch { gap:7px }
+      .packages,.brew { padding:14px }
+      .packages .os { flex-direction:column }
+      .packages .os .ic { width:18px; height:18px }
+      .notice { gap:8px; font-size:13px }
     }
-    @media (max-width: 650px) {
-      .wrap { width: min(100% - 24px, 1280px); }
-      .hero { gap: 30px; }
-      .watermark-stage { min-height: 660px; }
-      .lab-card { margin: 0; }
-      .lab-body { grid-template-columns: 1fr; overflow: auto; }
-      .media-canvas { min-height: 300px; }
-      .feature-grid, .alternative-list { grid-template-columns: 1fr; }
-      .download-shell { padding: 20px; }
-      .recommended-download { grid-template-columns: 1fr; }
-      .recommended-download .btn { width: 100%; }
-      .brand span { font-size: 13px; }
+    @media (max-width: 364px) {
+      .action .btn { flex:1 0 100% }
+      .switches button { flex-direction:column; gap:2px }
+      .copy span { display:none }
+      .copy { min-width:34px }
+      .tools button { min-width:32px }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      :root { scroll-behavior:auto }
+      *, *::before, *::after { transition:none !important; animation:none !important }
     }
   </style>
 </head>
-<body>
+<body id="top">
+  <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4" fill-rule="evenodd"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6" fill-rule="evenodd"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11" fill-rule="evenodd"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><path d="M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0ZM2 12h20M12 2c-5 5-5 15 0 20 5-5 5-15 0-20Z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" fill-rule="evenodd"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18" fill-rule="evenodd"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v15q6-2 10 1 4-3 10-1V5q-6-2-10 1v15" fill-rule="evenodd"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 10h12q2 0 2 2v8q0 2-2 2H6q-2 0-2-2v-8q0-2 2-2Zm1 0V7a5 5 0 0 1 10 0v3m-5 5v2" fill-rule="evenodd"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><path d="M19.5 4.5A5.8 5.8 0 0 0 10 11L2 19v3h4v-3h3v-3l4-3a5.8 5.8 0 0 0 6.5-8.5ZM16.8 7.2h.1" fill-rule="evenodd"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3m-8 0H5q-2 0-2-2v-3m-1-4h20M8 8h5m-2 8h5" fill-rule="evenodd"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8" fill-rule="evenodd"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5" fill-rule="evenodd"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l6-6 4 4 3-3 5 5M17 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 8h4l2-5 5 18 3-11 2 4h3" fill-rule="evenodd"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 6l6 6-6 6m9 0h7" fill-rule="evenodd"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h12v12H9zM15 5V3H3v12h2" fill-rule="evenodd"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12l5 5 11-11" fill-rule="evenodd"/></symbol>
+    <symbol id="i-windows" viewBox="0 0 24 24"><path d="M2 5 10.5 3.7v7.6H2zm10-1.6L22 2v9.3H12zM2 12.7h8.5v7.6L2 19zm10 0h10V22l-10-1.4z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-macos" viewBox="0 0 24 24"><path d="M16.8 1c.2 1.6-.6 3.1-1.4 4-1 1.1-2.5 1.9-4 1.7-.2-1.5.6-3.1 1.5-4C13.9 1.7 15.5 1 16.8 1ZM20.9 8.2c-2.1 1.3-2.7 3.2-2.6 4.6 0 2.3 1.6 3.8 3.1 4.5-.5 1.4-1.2 2.7-2.2 4-1.1 1.4-2 2-3.6 1.5-1.2-.4-2.2-1-3.5-1-1.5 0-2.3.6-3.5 1-1.7.5-2.8-.5-3.7-1.8C2.5 17.9 1 12.5 3.1 9.2c1.5-2.6 4.3-3.4 6.3-2.8 1 .3 2 1 2.8 1 1.1 0 2.6-1.3 4.6-1.3 1.5 0 3 .7 4.1 2.1Z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-linux" viewBox="0 0 24 24"><path d="M16.7 7.5C16.7 4.4 15.6 1 12 1S7.4 4.1 7.4 7.5c0 3.1-4.6 5.8-4.1 10.3L1 21.3l7 1.4 1.6-1.4h4.8l1.6 1.4 7-1.4-2.3-3.5c.5-4.5-4-7.4-4-10.3Zm-7 3.4 2.3 1.5 2.3-1.5c3 4.5 4.4 8.9-2.3 8.9s-5.3-4.4-2.3-8.9Zm-.3-4c0-2.4 2-2.4 2 0s-2 2.4-2 0Zm3.2 0c0-2.4 2-2.4 2 0s-2 2.4-2 0ZM10 9.5l2-1 2 1-2 1.2z" fill-rule="evenodd"/></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path d="M12 .8A11.5 11.5 0 0 0 8.36 23.2c.57.1.78-.24.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.95.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.44-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.76 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.12 3.04.73.81 1.18 1.84 1.18 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v2.97c0 .31.21.66.79.55A11.5 11.5 0 0 0 12 .8Z" fill-rule="evenodd"/></symbol>
+  </svg>
   <header class="topbar">
-    <div class="wrap nav">
-      <a class="brand" href="#top"><img class="logo" src="assets/privacy-watermark-icon.png" alt=""><span>Privacy Watermark Codec<small data-i18n="brandSub">INVISIBLE · ENCRYPTED · LOCAL</small></span></a>
-      <nav class="navlinks"><a href="#features" data-i18n="navFeatures">Features</a><a href="#download" data-i18n="navDownload">Download</a><a href="#security" data-i18n="navSecurity">Security</a></nav>
-      <div class="toolbar"><button id="languageToggle" class="icon-button" type="button">中文</button><button id="themeToggle" class="icon-button" type="button" aria-label="Toggle theme">☾</button></div>
+    <div class="wrap row">
+      <a class="brand" href="#top"><img src="assets/privacy-watermark-icon.png" alt="" width="45" height="45"><span>Privacy Watermark Codec</span></a>
+      <nav id="nav" class="navlinks" aria-label="Main navigation" data-label="nav">
+        <a href="#demo" data-i18n="navDemo">Demo</a>
+        <a href="#features" data-i18n="navFeatures">Features</a>
+        <a href="#steps" data-i18n="navSteps">How it works</a>
+        <a href="#download" data-i18n="navDownload">Download</a>
+        <a href="#faq" data-i18n="navFAQ">FAQ</a>
+        <a data-wiki="Getting-Started" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started" data-i18n="wiki">Wiki</a>
+      </nav>
+      <div class="tools">
+        <a href="https://github.com/SELFEMO/privacy_watermark_codec" aria-label="GitHub"><svg class="ic solid" aria-hidden="true"><use href="#i-github"/></svg></a>
+        <button id="languageToggle" data-label="language" aria-label="Use Simplified Chinese"><svg class="ic globe" aria-hidden="true"><use href="#i-globe"/></svg><span>中文</span></button>
+        <button id="themeToggle" aria-label="Switch to dark mode"><svg class="ic moon" aria-hidden="true"><use href="#i-moon"/></svg><svg class="ic sun" aria-hidden="true"><use href="#i-sun"/></svg></button>
+        <button id="menu" class="menu" data-label="menu" aria-label="Menu" aria-controls="nav" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg></button>
+      </div>
     </div>
   </header>
 
-  <main id="top">
-    <div class="wrap hero">
-      <div>
-        <div class="kicker" data-i18n="heroKicker">Invisible ownership, kept with the media</div>
-        <h1 data-i18n="heroTitle">Encrypted provenance that survives beyond the original file.</h1>
-        <p class="lead" data-i18n="heroLead">Embed private text into image and video frequency coefficients, recover it after common edits, and inspect possible tampering without uploading the media.</p>
-        <div class="actions"><a class="btn primary" href="#download" data-i18n="heroDownload">Download desktop app</a><a class="btn ghost" href="https://github.com/SELFEMO/privacy_watermark_codec" data-i18n="heroSource">View source</a></div>
-        <div class="trust"><span data-i18n="trustLocal">● Local media processing</span><span data-i18n="trustCrypto">● Authenticated encryption</span><span data-i18n="trustCross">● Windows · macOS · Linux</span></div>
-      </div>
-
-      <div class="watermark-stage" aria-hidden="true">
-        <div class="lab-card">
-          <div class="lab-head"><strong data-i18n="stageTitle">Invisible watermark laboratory</strong><span class="local-pill" data-i18n="stageLocal">OFFLINE PIPELINE</span></div>
-          <div class="lab-body">
-            <div class="media-canvas">
-              <div class="signal-orbit"></div>
-              <div class="payload-chip"><strong data-i18n="stagePayload">Encrypted payload embedded</strong><span>PBKDF2 · ChaCha20-Poly1305</span></div>
-            </div>
-            <div class="decode-stack">
-              <div class="decode-panel">
-                <div class="status-row"><span class="detected" data-i18n="stageRecovered">WATERMARK RECOVERED</span><span class="lock">⌁</span></div>
-                <h3 data-i18n="stageRecord">Private ownership record</h3>
-                <p data-i18n="stageRecordHint">The readable text is released only after the matching key is selected.</p>
-                <div class="metrics"><div class="metric"><span data-i18n="stageGeometry">Geometry</span><strong>+2.50° · ×0.67</strong></div><div class="metric"><span data-i18n="stageIntegrity">Integrity</span><strong data-i18n="stageReview">Review 1 region</strong></div></div>
-                <div class="tamper-map"><i></i><i></i><i></i><i></i><i></i><i class="warn"></i><i></i><i></i></div>
-              </div>
-              <div class="key-panel"><div class="lock">⌘</div><div><b data-i18n="stageKeys">Independent, shared, or password key</b><span data-i18n="stageKeysHint">Batch keys are matched to media automatically.</span></div></div>
-            </div>
+  <main>
+    <div class="intro">
+      <svg class="contours" viewBox="0 0 1440 680" preserveAspectRatio="none" aria-hidden="true">
+        <defs><path id="contour" d="M-30 570C350 810 540 262 817 465S1250 745 1500 130" fill="none" stroke="currentColor" stroke-width=".9"/></defs>
+        <g><use href="#contour" transform="translate(0 -85)"/><use href="#contour" transform="translate(3 -75)"/><use href="#contour" transform="translate(6 -65)"/><use href="#contour" transform="translate(9 -55)"/><use href="#contour" transform="translate(12 -45)"/><use href="#contour" transform="translate(15 -35)"/><use href="#contour" transform="translate(18 -25)"/><use href="#contour" transform="translate(21 -15)"/><use href="#contour" transform="translate(24 -5)"/><use href="#contour" transform="translate(27 5)"/><use href="#contour" transform="translate(30 15)"/><use href="#contour" transform="translate(33 25)"/><use href="#contour" transform="translate(36 35)"/><use href="#contour" transform="translate(39 45)"/><use href="#contour" transform="translate(42 55)"/><use href="#contour" transform="translate(45 65)"/><use href="#contour" transform="translate(48 75)"/><use href="#contour" transform="translate(51 85)"/></g>
+      </svg>
+      <div class="wrap hero">
+        <div class="hero-copy">
+          <a href="https://github.com/SELFEMO/privacy_watermark_codec/releases" class="tag release-link"><span class="version-label">GitHub Releases</span><svg class="ic external" aria-hidden="true"><use href="#i-external"/></svg></a>
+          <h1><span data-i18n="heroA">Invisible marks.</span> <span data-i18n="heroB">Visible protection.</span></h1>
+          <p class="lead" data-i18n="heroLead">Embed encrypted watermarks in photos and videos. Recover your message and check for edits, all on your own device.</p>
+          <div class="action">
+            <a class="btn primary" href="#download"><svg class="ic download" aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="get">Download app</span></a>
+            <a class="btn" data-wiki="Getting-Started" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started"><svg class="ic book" aria-hidden="true"><use href="#i-book"/></svg><span data-i18n="guide">User guide</span></a>
           </div>
-          <div class="stage-format-row" data-i18n="stageFormats">Supports images, folders, and frame-by-frame video processing</div>
+          <div class="platforms"><span><svg class="ic solid" aria-hidden="true"><use href="#i-macos"/></svg>macOS</span><span><svg class="ic solid" aria-hidden="true"><use href="#i-windows"/></svg>Windows</span><span><svg class="ic solid" aria-hidden="true"><use href="#i-linux"/></svg>Linux</span></div>
         </div>
+
+        <section class="lab" id="demo" aria-labelledby="demoTitle" data-step="original">
+          <div class="row bar">
+            <h2 id="demoTitle"><svg class="ic layers" aria-hidden="true"><use href="#i-layers"/></svg><span data-i18n="demo">Interactive demo</span></h2>
+            <button class="reset" id="reset"><svg class="ic" aria-hidden="true"><use href="#i-reset"/></svg><span data-i18n="reset">Reset</span></button>
+          </div>
+          <div class="picture">
+            <img src="assets/watermark-demo.webp" alt="Sunlit peaks reflected in a blue mountain lake" width="1536" height="1024" fetchpriority="high">
+            <div class="photo-status"><svg class="ic image" aria-hidden="true"><use href="#i-image"/></svg><span id="badge">Original</span></div>
+            <div class="compare" role="group" aria-label="View sample" data-label="preview" hidden>
+              <button data-view="original" aria-pressed="false" data-i18n="original">Original</button>
+              <button data-view="edited" aria-pressed="true" data-i18n="edited">Edited</button>
+            </div>
+            <div class="boat" hidden>
+              <svg viewBox="0 0 120 100" width="100%" height="100%" aria-hidden="true">
+                <ellipse cx="62" cy="78" rx="42" ry="2.5" fill="#032443" opacity=".4"/>
+                <path d="M25 69h73l-11 8H36Z" fill="#682925"/>
+                <path d="M23 68h76l-4 3H27Z" fill="#fff3dc"/>
+                <path d="M61 12v56" stroke="#422c23" stroke-width="2"/>
+                <path d="M58 16 29 64h29Z" fill="#f8ece0"/>
+                <path d="M64 21Q88 48 91 64H64Z" fill="#fa5d35"/>
+                <path d="M62 12h14l-14 5Z" fill="#d4381e"/>
+                <path d="M36 81h52m-49 4h42m-35 5h26" opacity=".5" stroke="#f5c9ad" stroke-width="2"/>
+              </svg>
+            </div>
+            <div class="caption" aria-live="polite" aria-atomic="true"><b>Mountain Lake</b><span>Try embedding a private note in this photo.</span></div>
+          </div>
+          <div class="switches">
+            <button data-action="embed" aria-pressed="false"><svg class="ic lock" aria-hidden="true"><use href="#i-lock"/></svg><span data-i18n="embed">Embed</span></button>
+            <button data-action="decode" aria-pressed="false"><svg class="ic key" aria-hidden="true"><use href="#i-key"/></svg><span data-i18n="decode">Decode</span></button>
+            <button data-action="inspect" aria-pressed="false"><svg class="ic scan" aria-hidden="true"><use href="#i-scan"/></svg><span data-i18n="inspect">Inspect</span></button>
+          </div>
+          <small class="demo-note" data-i18n="demoNote">Simulated results on a fixed sample. Use the desktop app for real files.</small>
+        </section>
       </div>
     </div>
 
-    <section id="features">
+    <section class="section wrap" id="features">
+      <p class="overline" data-i18n="featuresK">Features</p>
+      <h2 data-i18n="featuresH">From the first export to the final check</h2>
+      <div class="feature-grid">
+        <article>
+          <svg class="ic image" aria-hidden="true"><use href="#i-image"/></svg>
+          <h3 data-i18n="photos">Invisible watermarking</h3>
+          <p data-i18n="photosBody">Write a project ID or credit into the image itself. Save a marked PNG or a frame-by-frame watermarked MP4.</p>
+          <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Image-Encoding" data-wiki="Image-Encoding"><span data-i18n="more">Read the guide</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        </article>
+        <article>
+          <svg class="ic key" aria-hidden="true"><use href="#i-key"/></svg>
+          <h3 data-i18n="keys">Control who can read it</h3>
+          <p data-i18n="keysBody">Give each file its own key, share one across a batch, or use a password. The embedded text is encrypted locally.</p>
+          <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Key-Management" data-wiki="Key-Management"><span data-i18n="more">Read the guide</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        </article>
+        <article>
+          <svg class="ic" aria-hidden="true"><use href="#i-reset"/></svg>
+          <h3 data-i18n="recovery">Recover after edits</h3>
+          <p data-i18n="recoveryBody">Try standard recovery first. For a rotated, cropped or resized copy, use deep recovery when offered.</p>
+          <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Decoding" data-wiki="Decoding"><span data-i18n="more">Read the guide</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        </article>
+        <article>
+          <svg class="ic edit" aria-hidden="true"><use href="#i-edit"/></svg>
+          <h3 data-i18n="changes">Review changes</h3>
+          <p data-i18n="changesBody">Find regions worth a closer look and check video timelines for missing, inserted, repeated or reordered frames.</p>
+          <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Tamper-Detection" data-wiki="Tamper-Detection"><span data-i18n="more">Read the guide</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        </article>
+        <article>
+          <svg class="ic layers" aria-hidden="true"><use href="#i-layers"/></svg>
+          <h3 data-i18n="batch">Work in batches</h3>
+          <p data-i18n="batchBody">Drop in a folder and follow each result. The decoder can match multiple independent key files to their media.</p>
+          <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Features" data-wiki="Features"><span data-i18n="more">Read the guide</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        </article>
+        <article>
+          <svg class="ic scan" aria-hidden="true"><use href="#i-scan"/></svg>
+          <h3 data-i18n="scan">Scan without a key</h3>
+          <p data-i18n="scanBody">Look for a public watermark header and readable metadata clues in an unfamiliar image. The private message stays encrypted.</p>
+          <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Scanning" data-wiki="Scanning"><span data-i18n="more">Read the guide</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        </article>
+      </div>
+    </section>
+    <section class="section soft" id="steps">
       <div class="wrap">
-        <div class="section-head"><div class="kicker" data-i18n="featuresKicker">Core workflow</div><h2 data-i18n="featuresTitle">Designed around watermark recovery, not a copied clipboard interface.</h2><p data-i18n="featuresLead">Encoding, credential management, geometry registration, tamper analysis, video timelines, and unknown-image scanning are represented as one local media pipeline.</p></div>
-        <div class="feature-grid">
-          <article class="feature"><span class="num">01</span><h3 data-i18n="featureEncodeTitle">Frequency-domain encoding</h3><p data-i18n="featureEncodeBody">Encrypted text is routed repeatedly through coarse-scale directional coefficients while image quality remains guarded by a PSNR threshold.</p></article>
-          <article class="feature"><span class="num">02</span><h3 data-i18n="featureRecoverTitle">Geometry and resize recovery</h3><p data-i18n="featureRecoverBody">Staged angle and scale search prioritizes common edits, then refines arbitrary decimal rotations and downscaled images.</p></article>
-          <article class="feature"><span class="num">03</span><h3 data-i18n="featureBatchTitle">True batch decoding</h3><p data-i18n="featureBatchBody">Shared credentials, passwords, and multiple independent key files can be processed together without one failed image cancelling the rest.</p></article>
-          <article class="feature"><span class="num">04</span><h3 data-i18n="featureTamperTitle">Tamper evidence</h3><p data-i18n="featureTamperBody">Perceptual fingerprints and spatial partitions report suspicious image regions; videos add insertion, deletion, replacement, duplicate, and ordering checks.</p></article>
-          <article class="feature"><span class="num">05</span><h3 data-i18n="featureLocalTitle">Local cryptography</h3><p data-i18n="featureLocalBody">PBKDF2-HMAC-SHA256 derives keys and ChaCha20-Poly1305 authenticates the embedded private payload on the device.</p></article>
-          <article class="feature"><span class="num">06</span><h3 data-i18n="featureCrossTitle">Cross-platform packaging</h3><p data-i18n="featureCrossBody">The Tauri desktop project includes release tooling for Windows installers, macOS applications, and Linux packages.</p></article>
-        </div>
+        <p class="overline" data-i18n="stepsK">Quick start</p>
+        <h2 data-i18n="stepsH">Your first watermark in three steps</h2>
+        <ol class="steps">
+          <li>
+            <strong>01</strong>
+            <h3 data-i18n="choose">Choose your media</h3>
+            <div><p data-i18n="chooseText">In Encode, select photos, videos or a folder. Choose a separate folder for the finished files.</p>
+              <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Image-Encoding" data-wiki="Image-Encoding"><span data-i18n="imgGuide">Image tutorial</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>　<a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Video-Encoding" data-wiki="Video-Encoding"><span data-i18n="videoGuide">Video tutorial</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            </div>
+          </li>
+          <li>
+            <strong>02</strong>
+            <h3 data-i18n="write">Set a message and key</h3>
+            <div><p data-i18n="writeText">Enter a short note. For your first image, keep Mode A and the default strength, then start encoding.</p>
+              <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Key-Management" data-wiki="Key-Management"><span data-i18n="keyGuide">Choosing a key</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            </div>
+          </li>
+          <li>
+            <strong>03</strong>
+            <h3 data-i18n="save">Check the result</h3>
+            <div><p data-i18n="saveText">Decode the output with its key. Archive the key and evidence manifest separately from the media you send.</p>
+              <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Tamper-Detection" data-wiki="Tamper-Detection"><span data-i18n="verifyGuide">Reading results</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            </div>
+          </li>
+        </ol>
       </div>
     </section>
 
-    <section id="download">
-      <div class="wrap">
-        <div class="section-head"><div class="kicker" data-i18n="downloadKicker">Download</div><h2 data-i18n="downloadTitle">The right installer is placed first automatically.</h2><p data-i18n="downloadLead">The page detects your operating system and processor architecture. The recommended installer is emphasized; packages for other systems remain available below.</p></div>
-        <div class="download-shell">
-          <p id="releaseStatus" class="release-status" data-i18n="releaseLoading">Checking the latest release…</p>
-          <div class="recommended-download">
-            <div><div class="eyebrow" data-i18n="recommendedLabel">RECOMMENDED FOR THIS DEVICE</div><h3 id="recommendedName" data-i18n="recommendedPending">Detecting your system…</h3><p id="recommendedMeta" data-i18n="recommendedHint">Operating system and architecture are used only in this browser.</p></div>
-            <a id="recommendedDownload" class="btn" href="https://github.com/SELFEMO/privacy_watermark_codec/releases" data-i18n="downloadInstaller">Download installer</a>
+    <section class="section wrap" id="download">
+      <p class="overline" data-i18n="downloadK">Download center</p>
+      <div class="row download-heading">
+        <h2 data-i18n="downloadH">Get the desktop app</h2>
+        <a href="https://github.com/SELFEMO/privacy_watermark_codec/releases" class="tag release-link"><span class="version-label">GitHub Releases</span><svg class="ic external" aria-hidden="true"><use href="#i-external"/></svg></a>
+      </div>
+      <div class="download-grid">
+        <div class="packages">
+          <div class="systems" role="group" aria-label="Operating system" data-label="os">
+            <button class="os" data-os="macos" aria-pressed="false"><svg class="ic solid" aria-hidden="true"><use href="#i-macos"/></svg>macOS</button>
+            <button class="os" data-os="windows" aria-pressed="false"><svg class="ic solid" aria-hidden="true"><use href="#i-windows"/></svg>Windows</button>
+            <button class="os" data-os="linux" aria-pressed="false"><svg class="ic solid" aria-hidden="true"><use href="#i-linux"/></svg>Linux</button>
           </div>
-          <div class="alternatives-title"><h4 data-i18n="otherPackages">Other installer packages</h4><span id="detectedPlatform"></span></div>
-          <div id="alternativeList" class="alternative-list"></div>
-          <div class="download-foot"><span data-i18n="downloadTerminology">“Installer package” is used for executable installation files; “release file” is used for checksums or other downloadable files.</span><span><a href="https://github.com/SELFEMO/privacy_watermark_codec/releases" data-i18n="browseReleases">Browse all releases</a> · <a href="https://github.com/SELFEMO/privacy_watermark_codec" data-i18n="buildSource">Build from source</a></span></div>
+          <div class="row arch">
+            <label for="arch" data-i18n="chip">Processor</label>
+            <select id="arch"><option value="all">All processors</option><option value="arm64">ARM64</option><option value="x64">x64</option></select>
+          </div>
+          <div id="downloads" aria-live="polite">
+            <p id="releaseStatus"></p>
+            <div id="assets"></div>
+          </div>
+          <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/releases"><span data-i18n="browse">Browse all releases</span><svg class="ic external" aria-hidden="true"><use href="#i-external"/></svg></a>
+        </div>
+        <div class="brew">
+          <div class="row"><svg class="ic terminal" aria-hidden="true"><use href="#i-terminal"/></svg><h3 data-i18n="brew">Homebrew for macOS</h3></div>
+          <p class="label"><span data-i18n="install">Install</span><span id="installFeedback" class="copy-feedback" role="status"></span></p>
+          <div class="command">
+            <code>brew install --cask selfemo/tap/privacy-watermark-codec</code>
+            <button class="copy" aria-controls="installFeedback" data-label="copy" aria-label="Copy"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="copy">Copy</span></button>
+          </div>
+          <p class="label"><span data-i18n="upgrade">Upgrade</span><span id="upgradeFeedback" class="copy-feedback" role="status"></span></p>
+          <div class="command">
+            <code>brew upgrade --cask selfemo/tap/privacy-watermark-codec</code>
+            <button class="copy" aria-controls="upgradeFeedback" data-label="copy" aria-label="Copy"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="copy">Copy</span></button>
+          </div>
+          <a class="guide" href="https://github.com/SELFEMO/homebrew-tap/blob/main/Casks/privacy-watermark-codec.rb"><span data-i18n="tap">Check the version in the tap</span><svg class="ic external" aria-hidden="true"><use href="#i-external"/></svg></a>
         </div>
       </div>
+      <div class="notice"><p><span data-i18n="macNotice">macOS builds lack Apple Developer ID signing and notarization. macOS may block the first launch, including after installation with Homebrew.</span> <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Installation" data-wiki="Installation"><span data-i18n="details">Installation guide</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a></p></div>
     </section>
-
-    <section id="security">
-      <div class="wrap"><div class="section-head"><div class="kicker" data-i18n="securityKicker">Security boundary</div><h2 data-i18n="securityTitle">Private media stays within the desktop workflow.</h2><p data-i18n="securityLead">The application is designed for local encoding and decoding. Robust watermark recovery is probabilistic: severe cropping, repeated recompression, very small output dimensions, or destroyed carrier regions can still make recovery impossible.</p></div></div>
+    <section class="section soft" id="security">
+      <div class="wrap">
+        <div class="privacy">
+          <div>
+            <p class="overline" data-i18n="securityK">Privacy and limits</p>
+            <h2 data-i18n="securityH">Keep your files and keys close.</h2>
+          </div>
+          <div>
+            <p data-i18n="securityA">The desktop app encrypts your note with ChaCha20-Poly1305. The picture or video itself remains viewable. Anyone with the matching .key file can read the note.</p>
+            <p data-i18n="securityB">A readable watermark can survive a visual change. Compare the integrity findings and the archived file digest before drawing conclusions.</p>
+            <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Privacy-and-Storage" data-wiki="Privacy-and-Storage"><span data-i18n="privacyGuide">Privacy and storage</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+          </div>
+        </div>
+        <div class="faq" id="faq">
+          <div>
+            <p class="overline" data-i18n="faqK">FAQ</p>
+            <h2 data-i18n="faqH">Questions before you start</h2>
+            <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/FAQ" data-wiki="FAQ"><span data-i18n="help">Troubleshooting</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+          </div>
+          <div>
+            <details><summary data-i18n="q1">Can I see the watermark?</summary><p data-i18n="a1">The app embeds a signal in the pixels without adding visible text. It changes the pixels and requires an RGB PSNR above 40 dB for the output.</p></details>
+            <details><summary data-i18n="q2">Are my files uploaded?</summary><p data-i18n="a2">The desktop app processes media and credentials locally. This site requests public release information from GitHub. The demo only uses the supplied photograph.</p></details>
+            <details><summary data-i18n="q3">What if I lose my key?</summary><p data-i18n="a3">Check your backups. A Mode C password works without the exported key. If all valid credentials are lost, scanning and the evidence manifest cannot recover the text.</p></details>
+            <details><summary data-i18n="q4">Will compression or cropping break it?</summary><p data-i18n="a4">Some edited copies remain readable. Severe cropping, resizing and repeated compression can destroy the signal. Try a less processed copy or deep recovery if available.</p></details>
+            <details><summary data-i18n="q5">Can I process a whole folder?</summary><p data-i18n="a5">Yes. Drop a folder onto the media area. The app adds supported files from subfolders and reports the outcome for each file.</p></details>
+            <details><summary data-i18n="q6">Does successful decoding prove nothing changed?</summary><p data-i18n="a6">No. Message authentication checks the embedded text. Perceptual fingerprints help evaluate changes to the picture. Neither establishes legal ownership.</p></details>
+            <details><summary data-i18n="q7">Why might macOS block the app?</summary><p data-i18n="a7">The release process does not include Apple notarization. Check the download source and review the installation guide before opening the app.</p></details>
+            <details><summary data-i18n="q8">How do I upgrade with Homebrew?</summary><p data-i18n="a8">Use the install command in the download center once. For later versions, copy the upgrade command. The tap may update after GitHub publishes a release.</p></details>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
-
-  <footer><div class="wrap" data-i18n="footerText">Privacy Watermark Codec · Local-first invisible watermarking for images and videos.</div></footer>
+  <footer>
+    <div class="wrap row">
+      <a class="brand" href="#top"><img src="assets/privacy-watermark-icon.png" alt="" width="45" height="45"><span>Privacy Watermark Codec</span></a>
+      <nav>
+        <a data-wiki="Getting-Started" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started" data-i18n="wiki">Wiki</a>
+        <a href="https://github.com/SELFEMO/privacy_watermark_codec" data-i18n="source">Source code</a>
+        <a href="https://github.com/SELFEMO/privacy_watermark_codec/releases">Releases</a>
+        <a href="https://github.com/SELFEMO/privacy_watermark_codec/issues" data-i18n="issues">Report an issue</a>
+        <a href="#top" data-i18n="back">Back to top</a>
+      </nav>
+    </div>
+  </footer>
 
   <script>
     const translations = {
-      en: {
-        brandSub: "INVISIBLE · ENCRYPTED · LOCAL", navFeatures: "Features", navDownload: "Download", navSecurity: "Security",
-        heroKicker: "Invisible ownership, kept with the media", heroTitle: "Encrypted provenance that survives beyond the original file.", heroLead: "Embed private text into image and video frequency coefficients, recover it after common edits, and inspect possible tampering without uploading the media.", heroDownload: "Download desktop app", heroSource: "View source", trustLocal: "● Local media processing", trustCrypto: "● Authenticated encryption", trustCross: "● Windows · macOS · Linux",
-        stageTitle: "Invisible watermark laboratory", stageLocal: "OFFLINE PIPELINE", stagePayload: "Encrypted payload embedded", stageRecovered: "WATERMARK RECOVERED", stageRecord: "Private ownership record", stageRecordHint: "The readable text is released only after the matching key is selected.", stageGeometry: "Geometry", stageIntegrity: "Integrity", stageReview: "Review 1 region", stageKeys: "Independent, shared, or password key", stageKeysHint: "Batch keys are matched to media automatically.", stageFormats: "Supports images, folders, and frame-by-frame video processing",
-        featuresKicker: "Core workflow", featuresTitle: "Designed around watermark recovery, not a copied clipboard interface.", featuresLead: "Encoding, credential management, geometry registration, tamper analysis, video timelines, and unknown-image scanning are represented as one local media pipeline.",
-        featureEncodeTitle: "Frequency-domain encoding", featureEncodeBody: "Encrypted text is routed repeatedly through coarse-scale directional coefficients while image quality remains guarded by a PSNR threshold.", featureRecoverTitle: "Geometry and resize recovery", featureRecoverBody: "Staged angle and scale search prioritizes common edits, then refines arbitrary decimal rotations and downscaled images.", featureBatchTitle: "True batch decoding", featureBatchBody: "Shared credentials, passwords, and multiple independent key files can be processed together without one failed image cancelling the rest.", featureTamperTitle: "Tamper evidence", featureTamperBody: "Perceptual fingerprints and spatial partitions report suspicious image regions; videos add insertion, deletion, replacement, duplicate, and ordering checks.", featureLocalTitle: "Local cryptography", featureLocalBody: "PBKDF2-HMAC-SHA256 derives keys and ChaCha20-Poly1305 authenticates the embedded private payload on the device.", featureCrossTitle: "Cross-platform packaging", featureCrossBody: "The Tauri desktop project includes release tooling for Windows installers, macOS applications, and Linux packages.",
-        downloadKicker: "Download", downloadTitle: "The right installer is placed first automatically.", downloadLead: "The page detects your operating system and processor architecture. The recommended installer is emphasized; packages for other systems remain available below.", releaseLoading: "Checking the latest release…", recommendedLabel: "RECOMMENDED FOR THIS DEVICE", recommendedPending: "Detecting your system…", recommendedHint: "Operating system and architecture are used only in this browser.", downloadInstaller: "Download installer", otherPackages: "Other installer packages", downloadTerminology: "“Installer package” is used for executable installation files; “release file” is used for checksums or other downloadable files.", browseReleases: "Browse all releases", buildSource: "Build from source", releaseLatest: "Latest release: {tag}", releaseUnavailable: "Release metadata is unavailable. The Releases page remains accessible.", releaseEmpty: "No installer package is attached to the latest release yet.", detected: "Detected: {platform} {arch}", assetDownload: "Download", fallbackName: "Open GitHub Releases", fallbackMeta: "Choose a package manually",
-        securityKicker: "Security boundary", securityTitle: "Private media stays within the desktop workflow.", securityLead: "The application is designed for local encoding and decoding. Robust watermark recovery is probabilistic: severe cropping, repeated recompression, very small output dimensions, or destroyed carrier regions can still make recovery impossible.", footerText: "Privacy Watermark Codec · Local-first invisible watermarking for images and videos."
+      "en": {
+        "nav": "Main navigation",
+        "menu": "Menu",
+        "navFeatures": "Features",
+        "navDemo": "Demo",
+        "navSteps": "How it works",
+        "navDownload": "Download",
+        "navFAQ": "FAQ",
+        "wiki": "Wiki",
+        "themeLight": "Switch to light mode",
+        "themeDark": "Switch to dark mode",
+        "language": "Use Simplified Chinese",
+        "releases": "GitHub Releases",
+        "latest": "Latest release",
+        "loading": "Checking GitHub Releases…",
+        "heroA": "Invisible marks.",
+        "heroB": "Visible protection.",
+        "heroLead": "Embed encrypted watermarks in photos and videos. Recover your message and check for edits, all on your own device.",
+        "get": "Download app",
+        "guide": "User guide",
+        "demo": "Interactive demo",
+        "reset": "Reset",
+        "lake": "Sunlit peaks reflected in a blue mountain lake",
+        "embed": "Embed",
+        "decode": "Decode",
+        "inspect": "Inspect",
+        "original": "Original",
+        "edited": "Edited",
+        "preview": "View sample",
+        "sample": "Mountain Lake",
+        "tryDemo": "Try embedding a private note in this photo.",
+        "added": "Embedded",
+        "embedTitle": "Watermark embedded",
+        "embedHint": "The photo looks the same. Decode it to read the note.",
+        "read": "Decoded",
+        "decodedTitle": "Message recovered with the sample key",
+        "note": "© SELFEMO · Mountain Lake · PWC-2026-001",
+        "change": "One region changed",
+        "changeHint": "A sailboat was added. The note is still readable.",
+        "unchanged": "Original reference",
+        "compareHint": "Switch to Edited to reveal the added boat.",
+        "demoNote": "Simulated results on a fixed sample. Use the desktop app for real files.",
+        "featuresK": "Features",
+        "featuresH": "From the first export to the final check",
+        "photos": "Invisible watermarking",
+        "photosBody": "Write a project ID or credit into the image itself. Save a marked PNG or a frame-by-frame watermarked MP4.",
+        "keys": "Control who can read it",
+        "keysBody": "Give each file its own key, share one across a batch, or use a password. The embedded text is encrypted locally.",
+        "recovery": "Recover after edits",
+        "recoveryBody": "Try standard recovery first. For a rotated, cropped or resized copy, use deep recovery when offered.",
+        "changes": "Review changes",
+        "changesBody": "Find regions worth a closer look and check video timelines for missing, inserted, repeated or reordered frames.",
+        "batch": "Work in batches",
+        "batchBody": "Drop in a folder and follow each result. The decoder can match multiple independent key files to their media.",
+        "scan": "Scan without a key",
+        "scanBody": "Look for a public watermark header and readable metadata clues in an unfamiliar image. The private message stays encrypted.",
+        "more": "Read the guide",
+        "stepsK": "Quick start",
+        "stepsH": "Your first watermark in three steps",
+        "choose": "Choose your media",
+        "chooseText": "In Encode, select photos, videos or a folder. Choose a separate folder for the finished files.",
+        "write": "Set a message and key",
+        "writeText": "Enter a short note. For your first image, keep Mode A and the default strength, then start encoding.",
+        "save": "Check the result",
+        "saveText": "Decode the output with its key. Archive the key and evidence manifest separately from the media you send.",
+        "imgGuide": "Image tutorial",
+        "videoGuide": "Video tutorial",
+        "keyGuide": "Choosing a key",
+        "verifyGuide": "Reading results",
+        "downloadK": "Download center",
+        "downloadH": "Get the desktop app",
+        "os": "Operating system",
+        "chip": "Processor",
+        "all": "All processors",
+        "pick": "Select your desktop system and processor to narrow the list.",
+        "selectMac": "On your Mac, check About This Mac for Apple silicon or Intel.",
+        "recommended": "Recommended",
+        "noMatch": "No matching installer in this release. Try another selection or browse all releases.",
+        "empty": "This release has no desktop installers attached.",
+        "unavailable": "Could not load the latest release. Visit GitHub for available downloads.",
+        "browse": "Browse all releases",
+        "download": "Download",
+        "unknown": "Architecture unspecified",
+        "macHelp": "Open the DMG and drag the app into Applications.",
+        "winHelp": "Choose one installer and follow its prompts.",
+        "linuxHelp": "Use DEB for Debian or Ubuntu, RPM for Fedora, or run the AppImage directly.",
+        "brew": "Homebrew for macOS",
+        "install": "Install",
+        "upgrade": "Upgrade",
+        "copy": "Copy",
+        "copied": "Copied",
+        "copyFail": "Select the command and copy it manually.",
+        "tap": "Check the version in the tap",
+        "macNotice": "macOS builds lack Apple Developer ID signing and notarization. macOS may block the first launch, including after installation with Homebrew.",
+        "details": "Installation guide",
+        "securityK": "Privacy and limits",
+        "securityH": "Keep your files and keys close.",
+        "securityA": "The desktop app encrypts your note with ChaCha20-Poly1305. The picture or video itself remains viewable. Anyone with the matching .key file can read the note.",
+        "securityB": "A readable watermark can survive a visual change. Compare the integrity findings and the archived file digest before drawing conclusions.",
+        "privacyGuide": "Privacy and storage",
+        "faqK": "FAQ",
+        "faqH": "Questions before you start",
+        "help": "Troubleshooting",
+        "q1": "Can I see the watermark?",
+        "a1": "The app embeds a signal in the pixels without adding visible text. It changes the pixels and requires an RGB PSNR above 40 dB for the output.",
+        "q2": "Are my files uploaded?",
+        "a2": "The desktop app processes media and credentials locally. This site requests public release information from GitHub. The demo only uses the supplied photograph.",
+        "q3": "What if I lose my key?",
+        "a3": "Check your backups. A Mode C password works without the exported key. If all valid credentials are lost, scanning and the evidence manifest cannot recover the text.",
+        "q4": "Will compression or cropping break it?",
+        "a4": "Some edited copies remain readable. Severe cropping, resizing and repeated compression can destroy the signal. Try a less processed copy or deep recovery if available.",
+        "q5": "Can I process a whole folder?",
+        "a5": "Yes. Drop a folder onto the media area. The app adds supported files from subfolders and reports the outcome for each file.",
+        "q6": "Does successful decoding prove nothing changed?",
+        "a6": "No. Message authentication checks the embedded text. Perceptual fingerprints help evaluate changes to the picture. Neither establishes legal ownership.",
+        "q7": "Why might macOS block the app?",
+        "a7": "The release process does not include Apple notarization. Check the download source and review the installation guide before opening the app.",
+        "q8": "How do I upgrade with Homebrew?",
+        "a8": "Use the install command in the download center once. For later versions, copy the upgrade command. The tap may update after GitHub publishes a release.",
+        "issues": "Report an issue",
+        "source": "Source code",
+        "back": "Back to top",
+        "meta": "Embed and recover invisible watermarks in images and videos. Inspect changes locally on macOS, Windows and Linux."
       },
-      zh: {
-        brandSub: "不可见 · 加密 · 本地", navFeatures: "功能", navDownload: "下载", navSecurity: "安全",
-        heroKicker: "让不可见权属随媒体流转", heroTitle: "即使离开原文件，仍可恢复的加密权属凭证。", heroLead: "把私密文本写入图片与视频的频域系数，在常见编辑后尝试恢复，并在不上传媒体的前提下分析潜在篡改。", heroDownload: "下载桌面应用", heroSource: "查看源码", trustLocal: "● 媒体本地处理", trustCrypto: "● 认证加密载荷", trustCross: "● Windows · macOS · Linux",
-        stageTitle: "隐形水印实验室", stageLocal: "离线处理链路", stagePayload: "加密载荷已嵌入", stageRecovered: "已恢复水印", stageRecord: "私密权属记录", stageRecordHint: "只有匹配密钥后才释放可读正文。", stageGeometry: "几何恢复", stageIntegrity: "完整性", stageReview: "需复核 1 个区域", stageKeys: "独立、共享或密码密钥", stageKeysHint: "批量密钥会自动匹配对应媒体。", stageFormats: "支持图片、文件夹与视频逐帧处理",
-        featuresKicker: "核心工作流", featuresTitle: "围绕水印恢复设计，而不是复制剪切板界面。", featuresLead: "编码、凭据管理、几何配准、篡改分析、视频时间轴和未知图片扫描被统一表现为本地媒体处理链路。",
-        featureEncodeTitle: "频域隐形编码", featureEncodeBody: "加密文本被重复路由到粗尺度方向系数中，同时由 PSNR 阈值约束可见质量。", featureRecoverTitle: "角度与缩放恢复", featureRecoverBody: "分阶段搜索先验证常见编辑，再细化任意小数旋转和分辨率变小的图片。", featureBatchTitle: "真正的批量解码", featureBatchBody: "共享密钥、密码和多个独立密钥文件可在同一任务中处理，单张失败不会取消后续图片。", featureTamperTitle: "篡改证据分析", featureTamperBody: "感知指纹与空间分区报告图片可疑区域；视频还会检查插入、删除、替换、重复和错序。", featureLocalTitle: "本地密码学", featureLocalBody: "PBKDF2-HMAC-SHA256 派生密钥，ChaCha20-Poly1305 在设备上认证嵌入的私密载荷。", featureCrossTitle: "跨平台打包", featureCrossBody: "Tauri 桌面项目包含 Windows 安装程序、macOS 应用与 Linux 软件包的发行工具。",
-        downloadKicker: "下载安装", downloadTitle: "自动把适合当前设备的安装包放在首位。", downloadLead: "网页检测操作系统与处理器架构。推荐安装包以大卡片突出显示，其他系统的软件包保留为较小的辅助选项。", releaseLoading: "正在检查最新发行版…", recommendedLabel: "适合当前设备", recommendedPending: "正在识别系统…", recommendedHint: "操作系统与架构信息仅在当前浏览器中用于匹配。", downloadInstaller: "下载安装包", otherPackages: "其他系统安装包", downloadTerminology: "可执行安装文件统一称为“安装包”；校验文件、源代码归档等其他下载内容统一称为“发行文件”。", browseReleases: "浏览全部发行版", buildSource: "从源码构建", releaseLatest: "最新发行版：{tag}", releaseUnavailable: "暂时无法读取发行信息，仍可打开 Releases 页面手动选择。", releaseEmpty: "最新发行版尚未附带可下载安装包。", detected: "识别结果：{platform} {arch}", assetDownload: "下载", fallbackName: "打开 GitHub Releases", fallbackMeta: "手动选择安装包",
-        securityKicker: "安全边界", securityTitle: "私密媒体保留在桌面处理链路内。", securityLead: "应用按本地编码与解码设计。鲁棒恢复不是绝对保证：严重裁剪、反复重压缩、输出尺寸过小或载波区域被破坏，仍可能导致无法恢复。", footerText: "图隐私水印编解码器 · 面向图片与视频的本地优先隐形水印。"
+      "zh": {
+        "nav": "主导航",
+        "menu": "菜单",
+        "navFeatures": "功能",
+        "navDemo": "交互演示",
+        "navSteps": "使用流程",
+        "navDownload": "下载",
+        "navFAQ": "常见问题",
+        "wiki": "使用手册",
+        "themeLight": "切换浅色模式",
+        "themeDark": "切换深色模式",
+        "language": "切换为英文",
+        "releases": "查看发行版",
+        "latest": "最新正式版",
+        "loading": "正在查询 GitHub 发行版…",
+        "heroA": "看不见的水印，",
+        "heroB": "看得见的保护。",
+        "heroLead": "把加密水印写进图片与视频，凭密钥读回文字，查看画面与时间轴的变化。整个过程都在本机完成。",
+        "get": "下载桌面应用",
+        "guide": "快速上手",
+        "demo": "交互演示",
+        "reset": "重置",
+        "lake": "晨光照亮雪峰，山影映在蓝色湖面上",
+        "embed": "写入水印",
+        "decode": "解码水印",
+        "inspect": "修改检测",
+        "original": "原图",
+        "edited": "修改版",
+        "preview": "查看示例",
+        "sample": "山间湖泊",
+        "tryDemo": "点击「写入水印」，给这张照片添加一段私密文字。",
+        "added": "已写入",
+        "embedTitle": "已写入隐形水印",
+        "embedHint": "画面看起来没有变化。点击「解码水印」读回文字。",
+        "read": "已解码",
+        "decodedTitle": "已使用示例密钥读回正文",
+        "note": "© SELFEMO · Mountain Lake · PWC-2026-001",
+        "change": "发现一处变化",
+        "changeHint": "湖面多了一艘帆船，水印正文仍可读取。",
+        "unchanged": "原始画面",
+        "compareHint": "切换到「修改版」，看看新增的帆船。",
+        "demoNote": "仅用预设图片模拟结果。处理自己的文件请使用桌面应用。",
+        "featuresK": "核心功能",
+        "featuresH": "从交付作品到复核副本",
+        "photos": "隐形水印",
+        "photosBody": "将项目编号或署名嵌入画面。图片输出为 PNG，视频逐帧写入后输出为 MP4。",
+        "keys": "密钥与密码",
+        "keysBody": "可以每个文件单独配钥、整批共享密钥，或使用自定义密码。水印正文在本机加密。",
+        "recovery": "编辑后尝试恢复",
+        "recoveryBody": "先用标准恢复读取。遇到旋转、裁剪或缩放过的副本，可对符合条件的失败项单独尝试深入恢复。",
+        "changes": "检查画面与时间轴",
+        "changesBody": "定位值得复核的画面分区，检查视频是否出现帧缺失、插入、重复或错序。",
+        "batch": "批量处理",
+        "batchBody": "拖入文件夹，逐项查看处理结果。批量解码时可同时选择多份独立密钥，由应用匹配对应媒体。",
+        "scan": "无密钥扫描",
+        "scanBody": "从未知图片中查找公开水印头与可读的元数据线索。没有匹配凭据时，私密正文仍然保密。",
+        "more": "查看教程",
+        "stepsK": "快速开始",
+        "stepsH": "三步写入第一份水印",
+        "choose": "选择媒体",
+        "chooseText": "在「编码水印」中选择照片、视频或文件夹，另选一个目录存放成品。",
+        "write": "设置水印和密钥",
+        "writeText": "输入一段简短文字。第一次处理图片时，保留模式 A 和默认强度，点击「开始编码」。",
+        "save": "保存并核对成品",
+        "saveText": "用配套密钥解码成品。单独归档密钥与证据清单，只发送需要交付的媒体。",
+        "imgGuide": "图片教程",
+        "videoGuide": "视频教程",
+        "keyGuide": "密钥选择",
+        "verifyGuide": "判读结果",
+        "downloadK": "下载中心",
+        "downloadH": "获取桌面应用",
+        "os": "操作系统",
+        "chip": "处理器",
+        "all": "全部架构",
+        "pick": "选择桌面系统及处理器，查看匹配的安装包。",
+        "selectMac": "请在 Mac 的「关于本机」中查看是 Apple 芯片还是 Intel 处理器。",
+        "recommended": "推荐",
+        "noMatch": "这个发行版没有与当前选择匹配的安装包。请切换选项或查看全部发行版。",
+        "empty": "该发行版暂未附带桌面安装包。",
+        "unavailable": "暂时无法读取最新发行版，请前往 GitHub 查看可用下载。",
+        "browse": "查看全部发行版",
+        "download": "下载",
+        "unknown": "架构未标明",
+        "macHelp": "打开 DMG，将应用拖到「应用程序」。",
+        "winHelp": "选择一个安装包，按向导完成安装。",
+        "linuxHelp": "Debian、Ubuntu 选 DEB，Fedora 选 RPM，也可直接运行有执行权限的 AppImage。",
+        "brew": "macOS 通过 Homebrew 安装",
+        "install": "安装",
+        "upgrade": "升级",
+        "copy": "复制",
+        "copied": "已复制",
+        "copyFail": "请选中命令手动复制。",
+        "tap": "查看 Tap 中的实际版本",
+        "macNotice": "macOS 安装包尚未使用 Apple Developer ID 签名和公证。即使使用 Homebrew 安装，首次打开时也可能受到系统限制。",
+        "details": "安装指南",
+        "securityK": "隐私与能力边界",
+        "securityH": "媒体留在本机，密钥单独保管。",
+        "securityA": "桌面应用使用 ChaCha20-Poly1305 加密水印文字。图片和视频本身仍可查看，拥有匹配 .key 文件的人可以读取正文。",
+        "securityB": "画面变化后，水印仍可能被读出。请结合完整性提示和归档文件摘要比对后再做判断。",
+        "privacyGuide": "隐私与存储",
+        "faqK": "常见问题",
+        "faqH": "使用前，先了解这些",
+        "help": "故障排查",
+        "q1": "能用肉眼看到水印吗？",
+        "a1": "水印通过像素中的信号携带文字，不会给画面叠加可见的文字标签。写入会改变像素，成品 RGB PSNR 必须高于 40 dB。",
+        "q2": "图片和视频会上传吗？",
+        "a2": "桌面应用在本机处理媒体和凭据。官网会向 GitHub 查询公开发行信息，演示只使用页面自带的照片。",
+        "q3": "密钥丢失后还能恢复吗？",
+        "a3": "请先检查备份。使用模式 C 时，仍可用原密码读取。如果所有有效凭据都已丢失，无密钥扫描和证据清单也无法恢复正文。",
+        "q4": "压缩或裁剪后还能解码吗？",
+        "a4": "部分编辑后的副本仍可读取。严重裁剪、缩放或反复压缩可能破坏信号，可尝试处理更少的副本，或在有入口时尝试深入恢复。",
+        "q5": "能一次处理整个文件夹吗？",
+        "a5": "可以。将文件夹拖入媒体区域，应用会递归添加受支持的文件，逐项报告处理结果。",
+        "q6": "解码成功就表示图片没被修改吗？",
+        "a6": "不能这样判断。正文认证核对嵌入的信息，感知指纹帮助判断画面变化。两者都不能单独证明法律权属。",
+        "q7": "为什么 macOS 可能阻止首次启动？",
+        "a7": "当前发布流程未包含 Apple 公证。请先核实安装包来源，查看安装指南，再决定是否打开。",
+        "q8": "如何通过 Homebrew 安装和升级？",
+        "a8": "首次使用下载区的安装命令，后续更新使用升级命令。Tap 同步可能晚于 GitHub 正式版发布。",
+        "issues": "问题反馈",
+        "source": "源代码",
+        "back": "返回顶部",
+        "meta": "在 macOS、Windows 和 Linux 上为图片与视频嵌入、提取加密隐形水印，在本机检查画面变化。"
       }
-    };
-
-    let language = (() => { try { return localStorage.getItem("pwc-doc-language") || (navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en"); } catch (_) { return "en"; } })();
-    let latestRelease = null;
-    let client = { platform: "unknown", arch: "unknown" };
-    const t = (key) => translations[language]?.[key] || translations.en[key] || key;
-
-    function applyLanguage(next) {
-      language = next === "zh" ? "zh" : "en";
-      document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
-      document.querySelectorAll("[data-i18n]").forEach((node) => { node.textContent = t(node.dataset.i18n); });
-      document.getElementById("languageToggle").textContent = language === "zh" ? "EN" : "中文";
-      try { localStorage.setItem("pwc-doc-language", language); } catch (_) {}
-      renderRelease();
     }
 
-    function normalizePlatform(value) {
-      const text = String(value || "").toLowerCase();
-      if (text.includes("mac") || text.includes("darwin")) return "macos";
-      if (text.includes("win")) return "windows";
-      if (text.includes("linux") || text.includes("x11")) return "linux";
-      return "unknown";
+    const $ = selector => document.querySelector(selector)
+    const all = selector => document.querySelectorAll(selector)
+    const repo = 'https://github.com/SELFEMO/privacy_watermark_codec'
+    const queryLanguage = new URLSearchParams(location.search).get('lang')
+    let language = (queryLanguage || preference('language') || navigator.language).toLowerCase().startsWith('zh') ? 'zh' : 'en'
+    const t = key => translations[language][key]
+    let release = null
+    let step = 'original'
+    let edited = false
+    let selectedOS = ''
+    let selectedArch = 'all'
+    let selectionChanged = false
+    let device = { os: '', arch: 'all' }
+
+    function remember(key, value) {
+      try { localStorage.setItem('pwc-doc-' + key, value) } catch { /* Storage may be disabled. */ }
     }
 
-    function normalizeArchitecture(value) {
-      const text = String(value || "").toLowerCase();
-      if (/arm64|aarch64|armv8/.test(text)) return "arm64";
-      if (/x86_64|x64|amd64|win64/.test(text)) return "x64";
-      return "unknown";
+    function renderDemo() {
+      const inspecting = step === 'inspect'
+      const labels = {
+        original: ['original', 'sample', 'tryDemo'],
+        embed: ['added', 'embedTitle', 'embedHint'],
+        decode: ['read', 'decodedTitle', 'note'],
+        inspect: edited ? ['edited', 'change', 'changeHint'] : ['original', 'unchanged', 'compareHint']
+      }
+      const [badge, title, hint] = labels[step]
+      $('#demo').dataset.step = step
+      $('#badge').textContent = t(badge)
+      $('.caption b').textContent = t(title)
+      $('.caption span').textContent = t(hint)
+      $('.picture img').alt = t('lake')
+      $('.photo-status').hidden = inspecting
+      $('.compare').hidden = !inspecting
+      $('.boat').hidden = !inspecting || !edited
+      all('[data-action]').forEach(button => button.setAttribute('aria-pressed', button.dataset.action === step))
+      all('[data-view]').forEach(button => button.setAttribute('aria-pressed', button.dataset.view === badge))
     }
 
-    async function detectClient() {
-      const ua = navigator.userAgent || "";
-      const platformValue = navigator.userAgentData?.platform || navigator.platform || ua;
-      let architecture = normalizeArchitecture(ua);
-      if (navigator.userAgentData?.getHighEntropyValues) {
+    function setStep(action) {
+      step = action
+      edited = step === 'inspect'
+      $('.beam')?.remove()
+      if (step !== 'original') {
+        const beam = document.createElement('div')
+        beam.className = 'beam'
+        $('.picture').append(beam)
+      }
+      renderDemo()
+    }
+
+    all('[data-action]').forEach(button => button.onclick = () => setStep(button.dataset.action))
+    all('[data-view]').forEach(button => button.onclick = () => {
+      edited = button.dataset.view === 'edited'
+      renderDemo()
+    })
+    $('#reset').onclick = () => setStep('original')
+
+    const systems = { macos: 'macOS', windows: 'Windows', linux: 'Linux' }
+    const formats = { macos: ['dmg', 'pkg'], windows: ['exe', 'msi'], linux: ['appimage', 'deb', 'rpm'] }
+
+    async function detectDevice() {
+      const ua = navigator.userAgent
+      const hints = navigator.userAgentData
+      if (hints?.mobile || /Android|iPhone|iPad|iPod/i.test(ua) ||
+          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return
+      const platform = hints?.platform || navigator.platform || ua
+      const os = /mac|darwin/i.test(platform) ? 'macos' : /win/i.test(platform) ? 'windows' : /linux|x11/i.test(platform) ? 'linux' : ''
+      if (!os) return
+      // Many Apple silicon browsers also report MacIntel.
+      let arch = /arm64|aarch64/i.test(ua) ? 'arm64' : os !== 'macos' && /win64|x86_64|amd64/i.test(ua) ? 'x64' : 'all'
+      if (hints?.getHighEntropyValues) {
         try {
-          const hints = await navigator.userAgentData.getHighEntropyValues(["architecture", "bitness"]);
-          const hintedArchitecture = normalizeArchitecture(`${hints.architecture || ""}${hints.bitness || ""}`);
-          // 只有高熵提示给出明确架构时才覆盖 UA 回退值，避免浏览器返回空提示后把已识别的 x64/arm64 降级成 unknown。
-          // High-entropy hints replace the UA fallback only when they resolve to a concrete architecture, preventing empty browser hints from downgrading a known x64/arm64 result to unknown.
-          if (hintedArchitecture !== "unknown") architecture = hintedArchitecture;
-        } catch (_) {}
+          const cpu = await hints.getHighEntropyValues(['architecture', 'bitness'])
+          if (cpu.bitness === '64' && cpu.architecture === 'arm') arch = 'arm64'
+          if (cpu.bitness === '64' && cpu.architecture === 'x86') arch = 'x64'
+        } catch { /* Processor details are optional. */ }
       }
-      client = { platform: normalizePlatform(platformValue), arch: architecture };
+      device = { os, arch }
+      if (!selectionChanged) {
+        selectedOS = os
+        selectedArch = arch
+        renderRelease()
+      }
     }
 
-    function packageInfo(asset) {
-      const name = asset.name.toLowerCase();
-      const platform = name.includes("windows") || /\.(exe|msi)$/.test(name) ? "windows" : name.includes("macos") || /\.(dmg|pkg)$/.test(name) ? "macos" : name.includes("linux") || /\.(appimage|deb|rpm)$/.test(name) ? "linux" : "other";
-      const arch = /arm64|aarch64/.test(name) ? "arm64" : /x64|x86_64|amd64/.test(name) ? "x64" : "unknown";
-      const installable = /\.(exe|msi|dmg|pkg|appimage|deb|rpm)$/.test(name);
-      return { platform, arch, installable };
+    function installer(asset) {
+      const format = asset.name.split('.').pop().toLowerCase()
+      const os = Object.keys(formats).find(key => formats[key].includes(format))
+      if (!os || asset.state !== 'uploaded' || !asset.browser_download_url.startsWith(repo + '/releases/download/')) return null
+      const arch = /arm64|aarch64/i.test(asset.name) ? 'arm64' : /x64|x86_64|amd64/i.test(asset.name) ? 'x64' : ''
+      return { os, arch, format, name: asset.name, url: asset.browser_download_url, size: asset.size }
     }
 
-    function scoreAsset(asset) {
-      const info = packageInfo(asset);
-      if (!info.installable) return -1000;
-      let score = 0;
-      if (info.platform === client.platform) score += 100; else if (info.platform !== "other") score += 8;
-      if (client.arch !== "unknown" && info.arch === client.arch) score += 35;
-      if (info.arch === "unknown") score += 5;
-      const name = asset.name.toLowerCase();
-      const preferences = client.platform === "windows"
-        ? [".exe", ".msi"]
-        : client.platform === "macos"
-          ? [".dmg", ".pkg"]
-          : client.platform === "linux"
-            ? [".appimage", ".deb", ".rpm"]
-            : [];
-      const index = preferences.findIndex((extension) => name.endsWith(extension));
-      if (index >= 0) score += 15 - index * 3;
-      return score;
-    }
-
-    function platformLabel(value) {
-      return value === "windows" ? "Windows" : value === "macos" ? "macOS" : value === "linux" ? "Linux" : language === "zh" ? "未知系统" : "Unknown OS";
+    function archName(os, arch) {
+      if (arch === 'all') return t('all')
+      if (!arch) return t('unknown')
+      if (os === 'macos') return arch === 'arm64' ? 'Apple Silicon (ARM64)' : 'Intel (x64)'
+      return arch === 'arm64' ? 'ARM64' : 'x64'
     }
 
     function renderRelease() {
-      const status = document.getElementById("releaseStatus");
-      const mainName = document.getElementById("recommendedName");
-      const mainMeta = document.getElementById("recommendedMeta");
-      const mainLink = document.getElementById("recommendedDownload");
-      const recommendedBadge = document.querySelector("[data-i18n='recommendedLabel']");
-      const alternatives = document.getElementById("alternativeList");
-      const detected = document.getElementById("detectedPlatform");
-      detected.textContent = t("detected").replace("{platform}", platformLabel(client.platform)).replace("{arch}", client.arch === "unknown" ? "" : client.arch);
-      alternatives.innerHTML = "";
-      recommendedBadge.hidden = true;
-
-      if (latestRelease === null) {
-        status.textContent = t("releaseLoading");
-        mainName.textContent = t("fallbackName");
-        mainMeta.textContent = t("fallbackMeta");
-        mainLink.href = "https://github.com/SELFEMO/privacy_watermark_codec/releases";
-        return;
+      const tag = release?.tag_name
+      const displayTag = tag?.replace(/^release-v(?=\d)/, 'v')
+      all('.release-link').forEach(link => {
+        link.href = tag ? release.html_url : repo + '/releases'
+        link.querySelector('.version-label').textContent = tag ? t('latest') + ' · ' + displayTag : t('releases')
+      })
+      all('[data-os]').forEach(button => button.setAttribute('aria-pressed', button.dataset.os === selectedOS))
+      for (const option of $('#arch').options) option.textContent = archName(selectedOS, option.value)
+      $('#arch').value = selectedArch
+      const list = $('#assets')
+      list.replaceChildren()
+      const status = $('#releaseStatus')
+      if (!release) {
+        status.textContent = t(release === null ? 'loading' : 'unavailable')
+        return
       }
-
-      const assets = Array.isArray(latestRelease?.assets) ? latestRelease.assets.filter((asset) => packageInfo(asset).installable) : [];
-      if (!latestRelease || assets.length === 0) {
-        status.textContent = latestRelease === false ? t("releaseUnavailable") : t("releaseEmpty");
-        mainName.textContent = t("fallbackName");
-        mainMeta.textContent = t("fallbackMeta");
-        mainLink.href = "https://github.com/SELFEMO/privacy_watermark_codec/releases";
-        return;
+      const matches = release.installers.filter(file =>
+        (!selectedOS || file.os === selectedOS) && (selectedArch === 'all' || file.arch === selectedArch))
+      const rank = file => formats[file.os].indexOf(file.format)
+      matches.sort((a,b) => a.os.localeCompare(b.os) || a.arch.localeCompare(b.arch) || rank(a) - rank(b))
+      if (!matches.length) {
+        status.textContent = t(release.installers.length ? 'noMatch' : 'empty')
+        return
       }
-
-      status.textContent = t("releaseLatest").replace("{tag}", latestRelease.tag_name || latestRelease.name || "latest");
-      const ranked = assets.slice().sort((left, right) => scoreAsset(right) - scoreAsset(left));
-      // 只有系统和架构均确定且一致时才推荐，避免误导用户下载不兼容的包。
-      // Recommend only a known matching platform and architecture to avoid incompatible downloads.
-      const recommended = ranked.find((asset) => client.platform !== "unknown" && client.arch !== "unknown" && packageInfo(asset).platform === client.platform && packageInfo(asset).arch === client.arch);
-      if (recommended) {
-        recommendedBadge.hidden = false;
-        const recommendedInfo = packageInfo(recommended);
-        mainName.textContent = recommended.name;
-        mainMeta.textContent = `${platformLabel(recommendedInfo.platform)} · ${recommendedInfo.arch} · ${Math.max(.01, recommended.size / 1024 / 1024).toFixed(1)} MB`;
-        mainLink.href = recommended.browser_download_url;
-      } else {
-        mainName.textContent = t("fallbackName");
-        mainMeta.textContent = t("fallbackMeta");
-        mainLink.href = "https://github.com/SELFEMO/privacy_watermark_codec/releases";
+      const help = { macos: 'macHelp', windows: 'winHelp', linux: 'linuxHelp' }
+      status.textContent = t(!selectedOS ? 'pick' : selectedOS === 'macos' && selectedArch === 'all' ? 'selectMac' : help[selectedOS])
+      let recommended = false
+      for (const file of matches) {
+        const row = document.createElement('div')
+        row.className = 'asset row'
+        const info = document.createElement('div')
+        const title = document.createElement('b')
+        title.textContent = systems[file.os] + ' · ' + archName(file.os, file.arch)
+        const meta = document.createElement('small')
+        const match = !recommended && file.os === device.os && file.arch === device.arch
+        if (match) recommended = true
+        meta.textContent = (match ? t('recommended') + ' · ' : '') + file.format.toUpperCase() + ' · ' + (file.size / 1048576).toFixed(1) + ' MiB'
+        info.append(title, meta)
+        const link = document.createElement('a')
+        link.href = file.url
+        link.title = file.name
+        link.className = 'btn' + (match ? ' primary' : '')
+        link.textContent = t('download')
+        link.setAttribute('aria-label', t('download') + ' ' + file.name)
+        row.append(info, link)
+        list.append(row)
       }
-
-      ranked.filter((asset) => asset !== recommended).slice(0, 10).forEach((asset) => {
-        const info = packageInfo(asset);
-        const row = document.createElement("div");
-        row.className = "asset-row";
-        const detail = document.createElement("div");
-        const name = document.createElement("strong");
-        name.textContent = asset.name;
-        const meta = document.createElement("span");
-        meta.textContent = `${platformLabel(info.platform)} · ${info.arch === "unknown" ? "universal" : info.arch} · ${Math.max(.01, asset.size / 1024 / 1024).toFixed(1)} MB`;
-        detail.append(name, meta);
-        const link = document.createElement("a");
-        link.href = asset.browser_download_url;
-        link.textContent = t("assetDownload");
-        row.append(detail, link);
-        alternatives.append(row);
-      });
     }
 
     async function loadRelease() {
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 6500);
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 6500)
       try {
-        const response = await fetch("https://api.github.com/repos/SELFEMO/privacy_watermark_codec/releases/latest", { headers: { Accept: "application/vnd.github+json" }, signal: controller.signal });
-        if (!response.ok) throw new Error(String(response.status));
-        latestRelease = await response.json();
-      } catch (_) {
-        latestRelease = false;
+        const response = await fetch('https://api.github.com/repos/SELFEMO/privacy_watermark_codec/releases/latest', { signal: controller.signal })
+        if (!response.ok) throw new Error(String(response.status))
+        const data = await response.json()
+        if (!data.tag_name || data.prerelease || data.draft) throw new Error('No published release')
+        release = {
+          tag_name: data.tag_name,
+          html_url: data.html_url,
+          installers: data.assets.map(installer).filter(Boolean)
+        }
+      } catch {
+        release = false
       } finally {
-        window.clearTimeout(timer);
+        clearTimeout(timer)
       }
-      renderRelease();
+      renderRelease()
     }
 
-    const storedTheme = (() => { try { return localStorage.getItem("pwc-doc-theme"); } catch (_) { return null; } })();
-    if (storedTheme === "dark" || (!storedTheme && window.matchMedia?.("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
-    document.getElementById("themeToggle").textContent = document.documentElement.classList.contains("dark") ? "☀" : "☾";
-    document.getElementById("languageToggle").addEventListener("click", () => applyLanguage(language === "zh" ? "en" : "zh"));
-    document.getElementById("themeToggle").addEventListener("click", () => {
-      const dark = document.documentElement.classList.toggle("dark");
-      document.getElementById("themeToggle").textContent = dark ? "☀" : "☾";
-      try { localStorage.setItem("pwc-doc-theme", dark ? "dark" : "light"); } catch (_) {}
-    });
+    all('[data-os]').forEach(button => button.onclick = () => {
+      selectionChanged = true
+      selectedOS = button.dataset.os
+      selectedArch = 'all'
+      renderRelease()
+    })
+    $('#arch').onchange = event => {
+      selectionChanged = true
+      selectedArch = event.target.value
+      renderRelease()
+    }
 
-    // 系统识别与发行信息并行读取，是为了让首屏无需等待网络即可完成布局，同时在数据到达后只更新下载区域。
-    // System detection and release loading run in parallel so the first screen can lay out without waiting for the network and only the download area updates when data arrives.
-    applyLanguage(language);
-    Promise.all([detectClient(), loadRelease()]).then(renderRelease);
+    all('button.copy').forEach(button => {
+      const feedback = document.getElementById(button.getAttribute('aria-controls'))
+      let timer
+      button.onclick = async () => {
+        clearTimeout(timer)
+        try {
+          await navigator.clipboard.writeText(button.previousElementSibling.textContent)
+          feedback.textContent = t('copied')
+        } catch {
+          feedback.textContent = t('copyFail')
+        }
+        timer = setTimeout(() => { feedback.textContent = '' }, 2500)
+      }
+    })
+
+    function setMenu(open) {
+      $('#menu').setAttribute('aria-expanded', open)
+      $('#nav').classList.toggle('open', open)
+    }
+    $('#menu').onclick = () => setMenu(!$('#nav').classList.contains('open'))
+    document.addEventListener('click', event => {
+      if (!event.target.closest('#menu')) setMenu(false)
+    })
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && $('#nav').classList.contains('open')) {
+        setMenu(false)
+        $('#menu').focus()
+      }
+    })
+    function themeLabel() {
+      $('#themeToggle').setAttribute('aria-label', t(document.documentElement.classList.contains('dark') ? 'themeLight' : 'themeDark'))
+    }
+    $('#themeToggle').onclick = () => {
+      const dark = document.documentElement.classList.toggle('dark')
+      remember('theme', dark ? 'dark' : 'light')
+      themeLabel()
+    }
+
+    function applyLanguage() {
+      document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en'
+      document.title = language === 'zh' ? '图隐私水印编解码器 · Privacy Watermark Codec' : 'Privacy Watermark Codec · Invisible watermarking for photos and videos'
+      $('meta[name="description"]').content = t('meta')
+      all('[data-i18n]').forEach(node => node.textContent = t(node.dataset.i18n))
+      all('[data-label]').forEach(node => node.setAttribute('aria-label', t(node.dataset.label)))
+      all('[data-wiki]').forEach(link => link.href = repo + '/wiki/' + link.dataset.wiki + (language === 'zh' ? '-zh-CN' : ''))
+      $('#languageToggle span').textContent = language === 'zh' ? 'EN' : '中文'
+      all('.copy-feedback').forEach(node => node.textContent = '')
+      themeLabel()
+      renderDemo()
+      renderRelease()
+    }
+    $('#languageToggle').onclick = () => {
+      language = language === 'zh' ? 'en' : 'zh'
+      remember('language', language)
+      if (queryLanguage && location.protocol !== 'file:') {
+        const url = new URL(location.href)
+        url.searchParams.set('lang', language)
+        history.replaceState(null, '', url)
+      }
+      applyLanguage()
+    }
+
+    applyLanguage()
+    detectDevice()
+    loadRelease()
   </script>
 </body>
 </html>
