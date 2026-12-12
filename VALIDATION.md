@@ -1,6 +1,6 @@
 # 水印恢复与界面优化验证记录
 
-最新的 [macOS 1.0.3 打包与启动验收](#macos-103) 记录在文末。下方的媒体样本、性能和历史平台结论仅适用于各节记录的版本与环境。
+最新的 [Windows 1.0.3](#windows-103) 和 [macOS 1.0.3](#macos-103) 打包与启动验收记录在文末。下方的媒体样本、性能和历史平台结论仅适用于各节记录的版本与环境。
 
 ## 交付结果与环境
 
@@ -271,3 +271,27 @@ CARGO_NET_OFFLINE=true npm_config_offline=true npm run desktop:build:macos:all
 - 两个版本均从 `tauri://localhost` 加载编码页，左上角 B2 标识、窗口圆角和右上角自定义控件可见。均观察到最大化与还原状态切换，并通过关闭按钮退出。
 
 本轮未在 Intel Mac 真机上运行，未将应用复制到 Applications，也未复测媒体编解码、签名公证、在线分发或 Homebrew 安装。
+
+## Windows 1.0.3
+
+2026-12-12，在 Windows x64（10.0.26300.10248）上对提交 `abc52ec` 执行 NSIS 和 MSI 打包。使用 Node.js 22.18.0、npm 11.21.1 和 Cargo 1.96.1。两个包内的程序均通过启动、编码页和窗口操作验收。
+
+```cmd
+set "CARGO_NET_OFFLINE=true"
+set "npm_config_offline=true"
+npm.cmd run tauri:build:windows:all -- --keep-release
+```
+
+首次在沙盒中启动 `makensis.exe` 时遇到 Windows 系统 DLL 重定位错误 623，构建退出码为 `1`。在本机重试同一命令，两个目标均通过前端类型检查、Vite 生产构建和 Rust release 编译，打包命令退出码为 `0`。Cargo 和 npm 使用离线模式，Tauri 在 MSI 打包阶段另行下载并校验了 WiX 工具包。
+
+| 本机 release 目录中的安装包 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `privacy-watermark-codec-windows-x64.exe`（NSIS） | 169,716,017 | `3d961ff93f175bce6de44570555ed9dbdfedee5305817bca994df112b8cff845` |
+| `privacy-watermark-codec-windows-x64.msi`（WiX，简体中文） | 170,176,512 | `267cbec8cbf59b2101a07d8438d06c8d2754612849287b2ad1b0514be8099d4d` |
+
+使用 7-Zip 提取 NSIS 包内的程序和资源，使用 Windows Installer 的 `msiexec /a` 将 MSI 提取到另一目录。MSI 日志中的产品版本为 `1.0.3`。分别启动两份 `privacy-watermark-codec.exe`，按进程路径确认来源，待上一实例退出后再启动下一份。
+
+- 两个窗口均从 `http://tauri.localhost/` 加载中文编码页。Windows 辅助功能树中可见“选择图片或视频”、水印文本输入框和“开始编码”按钮，未选择文件时按钮处于禁用状态。
+- 分别点击自定义窗口按钮，均观察到“最大化 → 还原窗口 → 最大化”的状态变化。点击关闭后窗口消失，两个进程的退出码均为 `0`。
+
+本轮覆盖 x64 包内程序的启动及窗口交互。未执行安装向导、系统注册、升级或卸载，也未复测 ARM64、媒体编解码或签名。
