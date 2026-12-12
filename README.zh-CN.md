@@ -1,6 +1,6 @@
 # 图隐私水印编解码器
 
-[English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · 使用手册](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started-zh-CN)
+**版本 1.0.3** | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · 使用手册](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started-zh-CN)
 
 图隐私水印编解码器是一款本地优先的桌面应用，用于把加密后的隐形隐私水印嵌入图片或视频，也可以使用匹配的 `.key` 文件或自定义密码提取水印文本，并通过感知指纹报告疑似篡改状态。
 
@@ -256,12 +256,12 @@ npm run tauri:build:macos:arm64:dmg
 
 1. 首次发布前，创建带初始提交的公开仓库 `SELFEMO/homebrew-tap`。在应用仓库的 Actions Secrets 中设置 `HOMEBREW_TAP_TOKEN`，使用仅对该 Tap 仓库有 Contents 读写权限、可直接提交到默认分支的细粒度令牌。
 2. 准备好 `aarch64-apple-darwin`、`x86_64-apple-darwin` 两个 Rust 目标和对应的 FFmpeg 资源，运行 `npm run desktop:build:macos:all`。命令只在开始时清理一次 `release/`，依次生成 arm64 和 x64 的两对安装包。
-3. 在 Finder 检查两个镜像的安装指引，将 `privacy-watermark-codec-macos-arm64.dmg` 和 `privacy-watermark-codec-macos-x64.dmg` 原名上传到应用仓库的 Release 草稿，再以 `release-vX.Y.Z` 标签发布正式版。例如，应用版本 `1.0.1` 使用标签 `release-v1.0.1`。
+3. 在 Finder 检查两个镜像的安装指引，将 `privacy-watermark-codec-macos-arm64.dmg` 和 `privacy-watermark-codec-macos-x64.dmg` 原名上传到应用仓库的 Release 草稿，再以 `release-vX.Y.Z` 标签发布正式版。例如，应用版本 `1.0.3` 使用标签 `release-v1.0.3`。
 4. [Homebrew 工作流](.github/workflows/homebrew.yml) 跳过预发布版，读取两个 DMG 的 GitHub SHA-256 摘要。缺少镜像或有效摘要时更新失败。成功时工作流直接将 `Casks/privacy-watermark-codec.rb` 提交到 Tap 默认分支。用户可运行 `brew upgrade --cask selfemo/tap/privacy-watermark-codec` 升级。
 
 ### Linux 稳定安装包
 
-在 Linux 上，`npm run desktop:build` 和 `npm run desktop:build:linux` 默认生成**当前主机架构的 DEB 和 RPM**，不调用 AppImage 工具。在 Ubuntu 26.04 x64 主机上构建 ARM64 前，请先完成[多架构环境准备与安装包检查指南](LINUX_ARM64_BUILD.md)中的一次性配置。
+在 Linux 上，`npm run desktop:build` 和 `npm run desktop:build:linux` 默认生成**当前主机架构的 DEB 和 RPM**，不调用 AppImage 工具。在 Ubuntu 26.04 x64 主机上首次交叉编译 ARM64 前，依次执行 `rustup target add aarch64-unknown-linux-gnu` 和 `bash scripts/prepare-linux-arm64.sh`。脚本将交叉编译器和独立的 sysroot 放在 `temp/linux-arm64/` 下。详见 [ARM64 环境准备与安装包检查指南](LINUX_ARM64_BUILD.md)。
 
 | 命令 | `release/` 中的产物 |
 | --- | --- |
@@ -444,7 +444,7 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 | Linux x64 / amd64 DEB      | 已验证                      | 安装包可安装并启动；系统安装路径不可写时运行数据会回退到用户数据目录。                                                                     |
 | Linux x64 / amd64 RPM      | 已通过本地转换/安装流程验证 | 安装后可启动；仍建议在原生 RPM 发行版上复核。                                                                                              |
 | Linux x64 / amd64 AppImage | 可选格式                    | 当前失败已经进入 appimagetool 阶段，并卡在可选 AppStream 校验。AppImage 构建现在设置`LDAI_NO_APPSTREAM=1`；DEB/RPM 仍保留系统 metainfo。 |
-| Linux ARM64                | 已支持，待真机复核          | 脚本和 FFmpeg 目录名已预留，需要在目标硬件上用 ARM64 FFmpeg 测试。                                                                         |
+| Linux ARM64 | DEB 和 RPM 交叉打包成功 | 在 Ubuntu 26.04 x64 上完成打包，尚未在 ARM64 真机上验证安装和运行。 |
 
 ## 安全提醒、
 

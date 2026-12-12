@@ -188,11 +188,16 @@ function tauriBuildArgs(bundleName) {
 
 function environmentForBundle(bundleName) {
   if (process.platform === "linux" && process.arch === "x64" && targetTriple === "aarch64-unknown-linux-gnu" && bundleName !== "appimage") {
-    // Ubuntu Multiarch installs target libraries under /usr/lib, alongside the host libraries.
+    const root = join(projectRoot, "temp", "linux-arm64");
+    const sysroot = join(root, "sysroot");
+    const libdir = join(sysroot, "usr/lib/aarch64-linux-gnu");
     return {
+      PATH: `${root}/toolchain/usr/bin:${process.env.PATH}`,
+      LD_LIBRARY_PATH: [`${root}/toolchain/usr/lib/x86_64-linux-gnu`, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":"),
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: `-C link-arg=--sysroot=${sysroot} -C link-arg=-B${libdir}/`,
       PKG_CONFIG_ALLOW_CROSS_aarch64_unknown_linux_gnu: "1",
-      PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu: "/",
-      PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu: "/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig",
+      PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu: sysroot,
+      PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu: `${libdir}/pkgconfig:${sysroot}/usr/share/pkgconfig`,
       PKG_CONFIG_PATH_aarch64_unknown_linux_gnu: "",
     };
   }

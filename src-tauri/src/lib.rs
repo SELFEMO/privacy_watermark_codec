@@ -79,6 +79,8 @@ pub fn run() {
                 // The runtime window icon uses higher-density RGBA data so HiDPI title bars or task switchers do not upscale a small icon into a blurry bitmap.
                 .icon(window_icon)?
                 .data_directory(webview_data_dir);
+            #[cfg(target_os = "linux")]
+            let builder = builder.transparent(true);
             #[cfg(target_os = "macos")]
             let builder = builder
                 .decorations(true)

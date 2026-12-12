@@ -1,6 +1,6 @@
 # Privacy Watermark Codec
 
-[English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · User guide](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started)
+**Version 1.0.3** | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · User guide](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started)
 
 Privacy Watermark Codec is a local-first desktop app for invisible privacy watermarking. It embeds encrypted watermark text into images or videos, extracts the watermark with the matching key file or custom password, and reports likely tampering with perceptual fingerprints.
 
@@ -256,12 +256,12 @@ npm run tauri:build:macos:arm64:dmg
 
 1. Before the first release, create the public `SELFEMO/homebrew-tap` repository with an initial commit. Set `HOMEBREW_TAP_TOKEN` in the app repository’s Actions secrets. Use a fine-grained token with Contents read and write access only to the tap and permission to push to its default branch.
 2. Install the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets and prepare the corresponding FFmpeg files. Run `npm run desktop:build:macos:all`. It clears `release/` once, then builds the arm64 and x64 pairs in sequence.
-3. Inspect both disk images in Finder. Attach `privacy-watermark-codec-macos-arm64.dmg` and `privacy-watermark-codec-macos-x64.dmg` to a draft GitHub Release in the app repository, keeping both filenames intact. Use the tag `release-vX.Y.Z` for stable releases (for example, `release-v1.0.1` for app version `1.0.1`).
+3. Inspect both disk images in Finder. Attach `privacy-watermark-codec-macos-arm64.dmg` and `privacy-watermark-codec-macos-x64.dmg` to a draft GitHub Release in the app repository, keeping both filenames intact. Use the tag `release-vX.Y.Z` for stable releases (for example, `release-v1.0.3` for app version `1.0.3`).
 4. The [Homebrew workflow](.github/workflows/homebrew.yml) skips prereleases and reads GitHub’s SHA-256 digests for both DMGs. A missing asset or invalid digest stops the update. On success, the workflow commits `Casks/privacy-watermark-codec.rb` directly to the tap’s default branch. Users can upgrade with `brew upgrade --cask selfemo/tap/privacy-watermark-codec`.
 
 ### Linux stable installers
 
-On Linux, `npm run desktop:build` and `npm run desktop:build:linux` build **DEB and RPM for the host architecture**. They do not run AppImage tooling. On an Ubuntu 26.04 x64 host, follow the [one-time Multiarch setup and package inspection guide](LINUX_ARM64_BUILD.md) before building ARM64.
+On Linux, `npm run desktop:build` and `npm run desktop:build:linux` build **DEB and RPM for the host architecture**. They do not run AppImage tooling. Before cross-compiling for ARM64 on Ubuntu 26.04 x64, run `rustup target add aarch64-unknown-linux-gnu` and `bash scripts/prepare-linux-arm64.sh` once. The script prepares the cross-compiler and sysroot under `temp/linux-arm64/`. See the [ARM64 setup and package inspection guide](LINUX_ARM64_BUILD.md).
 
 | Command | Packages in `release/` |
 | --- | --- |
@@ -444,7 +444,7 @@ The sample-by-sample results and test scope for this change are in [VALIDATION.m
 | Linux x64 / amd64 DEB      | Verified                                       | Package installs and launches; runtime data falls back to the user data directory when system install paths are not writable.                                               |
 | Linux x64 / amd64 RPM      | Verified through local conversion/install flow | Package launches after install; distribution-native RPM testing is still recommended.                                                                                       |
 | Linux x64 / amd64 AppImage | Optional                                       | Previous failures reached appimagetool and failed on optional AppStream validation. The AppImage build now sets`LDAI_NO_APPSTREAM=1`; DEB/RPM still keep system metadata. |
-| Linux ARM64                | Supported, pending device review               | Scripts and FFmpeg directory names are present; test with ARM64 FFmpeg binaries on target hardware.                                                                         |
+| Linux ARM64 | DEB and RPM cross-builds succeeded | Both packages were built on Ubuntu 26.04 x64. Installation and runtime on ARM64 hardware remain unverified. |
 
 ## Security notes
 

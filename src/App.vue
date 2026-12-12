@@ -543,6 +543,7 @@ const strength = ref(8);
 const frameParallelism = ref(1);
 const decodeFrameParallelism = ref(1);
 const decodeKeyFiles = ref<string[]>([]);
+const isLinuxWindow = navigator.platform.startsWith("Linux");
 const isWindowMaximized = ref(false);
 const decodePassword = ref("");
 const busy = ref(false);
@@ -1478,9 +1479,8 @@ async function minimizeWindow() {
 }
 
 async function toggleWindowMaximize() {
-  const window = getCurrentWindow();
-  await window.toggleMaximize();
-  isWindowMaximized.value = await window.isMaximized();
+  await getCurrentWindow().toggleMaximize();
+  await syncWindowState();
 }
 
 async function closeWindow() {
@@ -1488,7 +1488,12 @@ async function closeWindow() {
 }
 
 async function syncWindowState() {
-  isWindowMaximized.value = await getCurrentWindow().isMaximized();
+  const appWindow = getCurrentWindow();
+  isWindowMaximized.value = await appWindow.isMaximized();
+  if (isLinuxWindow) {
+    const rounded = !isWindowMaximized.value && !(await appWindow.isFullscreen());
+    document.documentElement.toggleAttribute("data-rounded-window", rounded);
+  }
 }
 
 async function runEncode() {
@@ -1747,6 +1752,7 @@ onMounted(() => {
     // Final command results remain available if live events fail, preventing listener registration from locking tasks in preparation forever.
   });
   window.addEventListener("resize", updateViewportScale);
+  if (isLinuxWindow) window.addEventListener("resize", syncWindowState);
   window.visualViewport?.addEventListener("resize", updateViewportScale);
 });
 
@@ -1760,6 +1766,7 @@ onBeforeUnmount(() => {
   unlistenScaleChanged?.();
   unlistenDragDrop?.();
   window.removeEventListener("resize", updateViewportScale);
+  if (isLinuxWindow) window.removeEventListener("resize", syncWindowState);
   window.visualViewport?.removeEventListener("resize", updateViewportScale);
 });
 </script>

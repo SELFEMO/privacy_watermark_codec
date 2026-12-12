@@ -1,40 +1,13 @@
 # Build Linux DEB and RPM packages on Ubuntu 26.04 x64
 
-Use an Ubuntu 26.04 (Resolute) amd64 build host. Build x64 natively and cross-compile ARM64 on the same machine. Neither target needs Docker, QEMU or AppImage tooling for DEB/RPM. The commands below assume Bash and a project checkout. Only the one-time machine setup and package installation/removal need administrator privileges.
+Use an Ubuntu 26.04 (Resolute) amd64 build host. Build x64 natively and cross-compile ARM64 on the same machine. Neither target needs Docker, QEMU or AppImage tooling for DEB/RPM. The commands below assume Bash and a project checkout. Only host package installation and removal need administrator privileges.
 
 | Output suffix | Rust target | DEB architecture | RPM architecture | Bundled tools |
 | --- | --- | --- | --- | --- |
 | x64 | `x86_64-unknown-linux-gnu` | `amd64` | `x86_64` | `linux_x64` |
 | arm64 | `aarch64-unknown-linux-gnu` | `arm64` | `aarch64` | `linux_arm64` |
 
-## 1. Prepare APT once
-
-For x64-only builds, skip ARM64 sources, the foreign architecture and the ARM64 packages below. For a dual build, configure both archives with the **same Ubuntu suites**. The stock amd64 archive does not serve ARM64 binaries.
-
-Open the existing Ubuntu source file with `sudoedit /etc/apt/sources.list.d/ubuntu.sources`. In each amd64 archive and security stanza, add or update this field. Keep the existing URIs, suites, signing key and any other supported architectures you already use, such as i386. Enable at least `main` and `universe`.
-
-```text
-Architectures: amd64
-```
-
-If the machine has third-party amd64-only sources, restrict those to their supported architectures too. If an ARM64 Ubuntu Ports source already exists, update it instead of adding a duplicate. On a stock installation, create the following new file. Include backports on both sides only if you use them.
-
-```bash
-sudo dpkg --add-architecture arm64
-sudo tee /etc/apt/sources.list.d/ubuntu-arm64.sources >/dev/null <<'SOURCES'
-Types: deb
-URIs: https://ports.ubuntu.com/ubuntu-ports
-Suites: resolute resolute-updates resolute-security
-Components: main restricted universe multiverse
-Architectures: arm64
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-SOURCES
-sudo apt update
-```
-
-If APT requests arm64 from an amd64 mirror or amd64 from Ports, correct the `Architectures` fields before installing packages. When APT reports incompatible versions, compare `apt-cache policy libwebkit2gtk-4.1-dev:amd64 libwebkit2gtk-4.1-dev:arm64` and align the enabled suites. See the [Ubuntu source format](https://manpages.ubuntu.com/manpages/resolute/man5/sources.list.5.html).
-
-## 2. Install the toolchain and development libraries
+## 1. Install the host tools and native development libraries
 
 Install the host tools and native headers. If you already manage Node.js and Rust with version managers, omit the corresponding APT packages. Use Node.js 22.12+ in the Node 22 line and a stable Rust toolchain managed by rustup.
 
@@ -47,16 +20,27 @@ rustup default stable
 rustup target add x86_64-unknown-linux-gnu
 ```
 
-For ARM64 cross-compilation, keep the compiler itself on the amd64 host and install the target headers and libraries using the `:arm64` qualifier.
+## 2. Prepare the ARM64 sysroot on x64
+
+For x64-only builds, skip this section. For a dual build, run these commands from the project root as your regular user.
 
 ```bash
-sudo apt install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
-  libgtk-3-dev:arm64 libwebkit2gtk-4.1-dev:arm64 libssl-dev:arm64 \
-  libdbus-1-dev:arm64 libxdo-dev:arm64 libayatana-appindicator3-dev:arm64 librsvg2-dev:arm64
 rustup target add aarch64-unknown-linux-gnu
+bash scripts/prepare-linux-arm64.sh
 ```
 
-Run the build from a fresh shell if you previously exported cross-compilation variables globally. The existing Cargo configuration selects `aarch64-linux-gnu-gcc`. The release script scopes pkg-config settings to the ARM64 target in the Tauri child process. Ubuntu Multiarch puts the libraries in `/usr/lib/aarch64-linux-gnu` under the host root `/`. The target search path includes that directory's `pkgconfig` subdirectory and `/usr/share/pkgconfig`, with the extra search path cleared. Do not prepend a second sysroot to those installed paths.
+The script downloads the amd64 cross-compiler from the configured Ubuntu host archive. It uses an isolated APT database and the Tsinghua mirror of Ubuntu Ports for Resolute ARM64 packages, with signatures verified by the Ubuntu archive keyring. It extracts packages locally without running package installation scripts, changing system sources or adding a foreign architecture. This keeps the x64 WebKitGTK development package installed.
+
+Keep `temp/linux-arm64/toolchain` and `temp/linux-arm64/sysroot` for subsequent builds. The release script selects the cross-compiler and passes this sysroot to the linker and pkg-config only for ARM64 DEB/RPM cross-builds. The project clean command preserves both directories.
+
+To check the target libraries offline, run the following command from the project root.
+
+```bash
+sysroot="$PWD/temp/linux-arm64/sysroot"
+PKG_CONFIG_PATH= PKG_CONFIG_SYSROOT_DIR="$sysroot" \
+  PKG_CONFIG_LIBDIR="$sysroot/usr/lib/aarch64-linux-gnu/pkgconfig:$sysroot/usr/share/pkgconfig" \
+  pkg-config --print-errors --modversion 'glib-2.0 >= 2.70' 'gio-2.0 >= 2.70' 'gobject-2.0 >= 2.70' 'gdk-3.0 >= 3.22' gtk+-3.0 webkit2gtk-4.1 dbus-1
+```
 
 ## 3. Restore media tools and build
 
@@ -115,7 +99,7 @@ for arch in x64 arm64; do
 done
 ```
 
-For this checkout, expect version `1.0.2` plus any packaging revision. Match the architecture table above. Look for `/usr/bin/privacy-watermark-codec`, `com.privacywatermark.codec.desktop`, hicolor icons, AppStream metadata, the FFmpeg manifest and only the matching Linux runtime directory.
+For this checkout, expect version `1.0.3` plus any packaging revision. Match the architecture table above. Look for `/usr/bin/privacy-watermark-codec`, `com.privacywatermark.codec.desktop`, hicolor icons, AppStream metadata, the FFmpeg manifest and only the matching Linux runtime directory.
 
 To inspect the actual binaries without executing them, unpack each package into a separate temporary directory. Keep the extracted trees outside the project.
 

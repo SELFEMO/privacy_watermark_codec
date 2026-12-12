@@ -24,7 +24,7 @@ export default defineConfig({
     // A fixed loopback address avoids Windows resolving localhost through IPv6, a proxy, or an unexpected adapter without exposing the development server to the LAN.
     host: devHost,
     watch: {
-      ignored: ["**/src-tauri/**", "**/crates/**"],
+      ignored: ["**/src-tauri/**", "**/crates/**", "**/temp/linux-arm64/**"],
     },
   },
 });
