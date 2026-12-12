@@ -433,14 +433,14 @@ A positive project-header scan means an encrypted project watermark may be prese
 
 ## Current validation status
 
-The sample-by-sample results and test scope for this change are in [VALIDATION.md](VALIDATION.md). Other platform entries below describe earlier validation and do not mean they were repeated for this change.
+See [macOS 1.0.3 build and launch results](VALIDATION.md#macos-103) for the latest Mac checks. [VALIDATION.md](VALIDATION.md) records earlier media tests separately. Platform checks apply only to the versions and environments indicated.
 
 | Platform                   | Current status                                 | Notes                                                                                                                                                                       |
 | -------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Windows x64                | Verified                                       | Encoding, decoding, packaging, and NSIS installer flow have passed in earlier validation.                                                                                   |
 | Windows ARM64              | Supported, pending device review               | Scripts and FFmpeg directory names are present; test on real hardware before release.                                                                                       |
-| macOS ARM64                | Verified                                       | Apple Silicon build flow and local runtime were validated earlier.                                                                                                          |
-| macOS x64                  | Supported                                      | `macos_x64` is the preferred Intel Mac folder; `macos_amd64` remains as a compatibility alias.                                                                          |
+| macOS ARM64 | 1.0.3 built and launched natively | Built the APP and DMG on macOS 27.2.1. Launched the app from the mounted DMG on Apple silicon and checked the main window. |
+| macOS x64 | 1.0.3 built and launched under Rosetta | Built the Intel APP and DMG. Launched the app from the mounted DMG on Apple silicon. Native Intel hardware remains unverified. |
 | Linux x64 / amd64 DEB      | Verified                                       | Package installs and launches; runtime data falls back to the user data directory when system install paths are not writable.                                               |
 | Linux x64 / amd64 RPM      | Verified through local conversion/install flow | Package launches after install; distribution-native RPM testing is still recommended.                                                                                       |
 | Linux x64 / amd64 AppImage | Optional                                       | Previous failures reached appimagetool and failed on optional AppStream validation. The AppImage build now sets`LDAI_NO_APPSTREAM=1`; DEB/RPM still keep system metadata. |

@@ -433,14 +433,14 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 
 ## 当前验证状态
 
-本次变更的逐张真实样本、性能与测试范围以 [VALIDATION.md](VALIDATION.md) 为准；下表中的其他平台状态来自之前的验证，并不表示本次已重新验证。
+本轮 Mac 验收见 [macOS 1.0.3 打包与启动记录](VALIDATION.md#macos-103)。[VALIDATION.md](VALIDATION.md) 单独保留了历史媒体样本与性能数据。各平台结论仅适用于所列版本和环境。
 
 | 平台                       | 当前状态                    | 说明                                                                                                                                       |
 | -------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Windows x64                | 已验证                      | 编码、解码、打包和 NSIS 安装器流程已在早期验证中通过。                                                                                     |
 | Windows ARM64              | 已支持，待真机复核          | 脚本和 FFmpeg 目录名已预留，发布前需要真机测试。                                                                                           |
-| macOS ARM64                | 已验证                      | Apple Silicon 构建流程和本地运行已在早期验证中通过。                                                                                       |
-| macOS x64                  | 已支持                      | `macos_x64` 是推荐的 Intel Mac 目录；`macos_amd64` 作为兼容别名保留。                                                                  |
+| macOS ARM64 | 1.0.3 打包与原生启动通过 | 在 macOS 27.2.1 上生成 APP 和 DMG，直接从挂载的镜像在 Apple Silicon 上启动并检查主窗口。 |
+| macOS x64 | 1.0.3 打包与 Rosetta 启动通过 | 已生成 Intel 版 APP 和 DMG，在 Apple Silicon 上从挂载的镜像转译启动。尚未在 Intel Mac 真机上验证。 |
 | Linux x64 / amd64 DEB      | 已验证                      | 安装包可安装并启动；系统安装路径不可写时运行数据会回退到用户数据目录。                                                                     |
 | Linux x64 / amd64 RPM      | 已通过本地转换/安装流程验证 | 安装后可启动；仍建议在原生 RPM 发行版上复核。                                                                                              |
 | Linux x64 / amd64 AppImage | 可选格式                    | 当前失败已经进入 appimagetool 阶段，并卡在可选 AppStream 校验。AppImage 构建现在设置`LDAI_NO_APPSTREAM=1`；DEB/RPM 仍保留系统 metainfo。 |

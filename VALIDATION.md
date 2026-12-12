@@ -1,5 +1,7 @@
 # 水印恢复与界面优化验证记录
 
+最新的 [macOS 1.0.3 打包与启动验收](#macos-103) 记录在文末。下方的媒体样本、性能和历史平台结论仅适用于各节记录的版本与环境。
+
 ## 交付结果与环境
 
 本次应用发布元数据统一为 0.2.12，保留构建、依赖与密钥/数据协议必需字段。完整实现已经写入项目文件，未生成 diff / patch 文件。原有品牌、中英文、三种密钥与图片/视频入口保留。
@@ -247,3 +249,25 @@ npm run test:ui
 - [中文说明](README.zh-CN.md)
 - [开发工作流技能](.cursor/skills/pwc-dev-workflow/SKILL.md)
 - [本验证记录](VALIDATION.md)
+
+## macOS 1.0.3
+
+2026-12-12，在 Apple Silicon 主机（macOS 27.2.1）上对根仓库提交 `d16db43` 执行了一次离线双架构构建。命令退出码为 `0`。
+
+```sh
+CARGO_NET_OFFLINE=true npm_config_offline=true npm run desktop:build:macos:all
+```
+
+两个目标均通过前端类型检查、Vite 生产构建和 Rust release 编译。构建脚本先生成 ARM64 产物，再保留第一组产物并生成 x64 版。下表中的文件均位于本机 `release/`，大小只对应本次生成的镜像。
+
+| 目标 | APP 与 DMG 的文件名前缀 | DMG 大小（字节） | Finder 显示的镜像内应用 | 启动结果 |
+| --- | --- | ---: | --- | --- |
+| `aarch64-apple-darwin` | `privacy-watermark-codec-macos-arm64` | 94,247,661 | Apple Silicon，1.0.3 | 原生启动通过 |
+| `x86_64-apple-darwin` | `privacy-watermark-codec-macos-x64` | 92,008,782 | Intel，1.0.3 | 在同一台 Apple Silicon 主机上通过 Rosetta 启动 |
+
+分别挂载两个 DMG，核对 Finder 中的应用类型、版本和来源镜像后，直接打开卷内的 `Privacy Watermark Codec.app`。切换架构前已确认上一实例退出并弹出镜像。
+
+- 两份安装窗口均显示应用图标、指向 Applications 的箭头和完整的中英文拖拽提示。
+- 两个版本均从 `tauri://localhost` 加载编码页，左上角 B2 标识、窗口圆角和右上角自定义控件可见。均观察到最大化与还原状态切换，并通过关闭按钮退出。
+
+本轮未在 Intel Mac 真机上运行，未将应用复制到 Applications，也未复测媒体编解码、签名公证、在线分发或 Homebrew 安装。
