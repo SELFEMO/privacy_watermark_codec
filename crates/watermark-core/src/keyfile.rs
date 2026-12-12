@@ -1,4 +1,4 @@
-use std::{fs, path::Path};
+use std::{fs, io::Write, path::Path};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::Utc;
@@ -99,8 +99,21 @@ impl KeyFile {
     pub fn write(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
         let content = serde_json::to_string_pretty(self)?;
-        fs::write(path, content)?;
-        restrict_key_file_acl(path);
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // 创建时即限制权限，避免密钥短暂暴露。
+            // Restrict permissions at creation to avoid exposing the key.
+            options.mode(0o600);
+        }
+        let mut file = options.open(path)?;
+        if let Err(error) = restrict_key_file_acl(path).and_then(|_| file.write_all(content.as_bytes())) {
+            drop(file);
+            let _ = fs::remove_file(path);
+            return Err(error.into());
+        }
         Ok(())
     }
 
@@ -148,19 +161,17 @@ impl KeyFile {
     }
 }
 
-fn restrict_key_file_acl(path: &Path) {
+fn restrict_key_file_acl(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let Ok(user) = std::env::var("USERNAME") else {
-            return;
-        };
-        // 密钥文件只留给当前用户读取；icacls 失败时保留默认 ACL，避免写盘成功后因权限命令失败而删掉文件。
-        // Key files are limited to the current user for reading; if icacls fails the default ACL is kept so a successful write is not undone.
+        let user = std::env::var("USERNAME").map_err(std::io::Error::other)?;
+        // 权限设置失败必须中止，不能报告密钥已安全保存。
+        // Abort on ACL failure rather than claim the key was safely saved.
         // CREATE_NO_WINDOW 避免编码完成写密钥时弹出命令行窗口一闪而过。
         // CREATE_NO_WINDOW prevents a console window from flashing when the key is written after a successful encode.
-        let _ = std::process::Command::new("icacls")
+        let status = std::process::Command::new("icacls")
             .arg(path)
             .arg("/inheritance:r")
             .arg("/grant:r")
@@ -168,9 +179,13 @@ fn restrict_key_file_acl(path: &Path) {
             .creation_flags(CREATE_NO_WINDOW)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
+            .status()?;
+        if !status.success() {
+            return Err(std::io::Error::other("无法限制密钥文件权限 / Failed to restrict key file permissions"));
+        }
     }
     let _ = path;
+    Ok(())
 }
 
 impl std::fmt::Debug for WatermarkKey {
@@ -208,5 +223,27 @@ mod tests {
         assert_eq!(loaded.mode, KeyMode::Independent);
         let _ = fs::remove_file(&path);
         let _ = fs::remove_dir(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn acl_failure_removes_the_unwritten_key() {
+        if std::env::var_os("PWC_ACL_FAILURE_TEST_CHILD").is_some() {
+            let path = std::env::temp_dir().join(format!("pwc-acl-failure-{}.key", std::process::id()));
+            let result = WatermarkKey::random(KeyMode::Independent).to_key_file().write(&path);
+            assert!(result.is_err());
+            assert!(!path.exists());
+            return;
+        }
+        // 在子进程中替换用户名，避免并行测试受到进程环境修改的影响。
+        // Override the account only in a child process so parallel tests keep their environment.
+        use std::os::windows::process::CommandExt;
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact").arg("keyfile::tests::acl_failure_removes_the_unwritten_key")
+            .env("PWC_ACL_FAILURE_TEST_CHILD", "1")
+            .env("USERNAME", format!("pwc-nonexistent-user-{}", std::process::id()))
+            .creation_flags(0x08000000)
+            .status().unwrap();
+        assert!(status.success());
     }
 }

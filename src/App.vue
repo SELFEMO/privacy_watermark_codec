@@ -6,7 +6,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import BrandMark from "./components/BrandMark.vue";
-import { decodeEventSlot, decodeCountDelta } from "./taskState";
+import { decodeEventSlot, decodeCountDelta, decodeFullySucceeded } from "./taskState";
 import ImportedFiles from "./components/ImportedFiles.vue";
 import ResultPager from "./components/ResultPager.vue";
 import TaskProgressPanel from "./components/TaskProgressPanel.vue";
@@ -229,12 +229,13 @@ const messages = {
     progressWritingEvidence: "正在写入证据清单",
     progressCompletedFile: "当前文件已完成",
     progressCompleted: "任务已完成",
-    progressCompletedWithErrors: "任务已结束，部分文件失败",
+    progressCompletedWithErrors: "任务已结束，存在未完全成功的结果",
     progressFiles: "文件",
     progressFrames: "帧",
     progressGeometry: "几何",
     progressSucceeded: "成功",
     progressFailedCount: "失败",
+    progressNotFullySucceeded: "未完全成功",
     selectedFiles: "已选择 {count} 个文件",
     dropRelease: "松开鼠标即可导入",
     dropAppendHint: "可继续拖入追加文件",
@@ -269,13 +270,14 @@ const messages = {
     recoveryNotFound: "未检测到有效水印，可尝试深入恢复旋转或缩放后的图片。",
     recoveryKeyMismatch: "密钥无法通过验证，请检查密钥文件或密码。",
     recoveryInvalidInput: "无法读取此媒体，请检查文件和格式。",
+    imageTooLarge: "图像像素数为 {actual}，超过上限 {limit}，请缩小后再处理。",
     recoveryPayloadCorrupted: "已识别水印结构，但正文未通过认证；可尝试深入恢复。",
     recoveryOtherError: "此文件处理失败，请查看诊断详情。",
     diagnosticDetails: "诊断详情",
     resultDetails: "检测详情",
     mirroredTransform: "已检测到镜像",
     shearTransform: "水平斜切",
-    resultsSummary: "共 {count} 个结果 · 成功 {succeeded} · 失败 {failed}",
+    resultsSummary: "共 {count} 个结果 · 成功 {succeeded} · 部分恢复 {partial} · 失败 {failed}",
     taskElapsed: "已用 {seconds} 秒",
     scanFailed: "扫描失败",
     refreshing: "正在检测…",
@@ -462,12 +464,13 @@ const messages = {
     progressWritingEvidence: "Writing evidence manifest",
     progressCompletedFile: "Current file completed",
     progressCompleted: "Task completed",
-    progressCompletedWithErrors: "Task finished with some files failing",
+    progressCompletedWithErrors: "Task finished with results that were not fully successful",
     progressFiles: "Files",
     progressFrames: "Frames",
     progressGeometry: "Geometry",
     progressSucceeded: "Succeeded",
     progressFailedCount: "Failed",
+    progressNotFullySucceeded: "Not fully successful",
     selectedFiles: "{count} file(s) selected",
     dropRelease: "Release to import",
     dropAppendHint: "Drop more files to append",
@@ -502,13 +505,14 @@ const messages = {
     recoveryNotFound: "No valid watermark was found. Try deep recovery for a rotated or resized image.",
     recoveryKeyMismatch: "The key could not be authenticated. Check your key files or password.",
     recoveryInvalidInput: "This media could not be read. Check the file and its format.",
+    imageTooLarge: "The image has {actual} pixels, exceeding the limit of {limit}. Reduce its size and try again.",
     recoveryPayloadCorrupted: "A watermark structure was found, but its payload could not be authenticated. Try deep recovery.",
     recoveryOtherError: "This file could not be processed. See the diagnostic details.",
     diagnosticDetails: "Diagnostic details",
     resultDetails: "Inspection details",
     mirroredTransform: "Mirror detected",
     shearTransform: "Horizontal shear",
-    resultsSummary: "{count} results · {succeeded} succeeded · {failed} failed",
+    resultsSummary: "{count} results · {succeeded} succeeded · {partial} partially recovered · {failed} failed",
     taskElapsed: "Elapsed {seconds}s",
     scanFailed: "Scan failed",
     refreshing: "Checking…",
@@ -593,7 +597,8 @@ const visibleDecodeItems = computed(() => {
 const decodeSummary = computed(() => t("resultsSummary", {
   count: decodeCompleted.value,
   succeeded: decodeSucceeded.value,
-  failed: decodeCompleted.value - decodeSucceeded.value,
+  partial: decodeResult.value?.items.filter((item) => item && item.succeeded && !decodeFullySucceeded(item)).length || 0,
+  failed: decodeCompleted.value - decodeSucceeded.value - (decodeResult.value?.items.filter((item) => item && item.succeeded && !decodeFullySucceeded(item)).length || 0),
 }));
 const activeTaskLabel = computed(() => {
   if (deepRecoveryRunning.value) return t("deepRecoveryRunning");
@@ -608,7 +613,9 @@ const progressPanelProps = computed(() => ({
   message: displayProgressMessage.value,
   filesLabel: t("progressFiles"),
   succeededLabel: t("progressSucceeded"),
-  failedLabel: t("progressFailedCount"),
+  // 视频部分恢复计入未完全成功，但不能标作解码失败。
+  // Partially recovered video counts as not fully successful, but must not be called a decode failure.
+  failedLabel: t(activeTaskKind.value === "decode" ? "progressNotFullySucceeded" : "progressFailedCount"),
   unitLabel: unitKindLabel(taskProgress.value?.unitKind),
 }));
 
@@ -788,6 +795,16 @@ function basename(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
+function updateWatermarkText(event: Event) {
+  const input = event.target as HTMLTextAreaElement;
+  if ((event as InputEvent).isComposing) return;
+  // 同步输入框和模型，避免超限输入在模型未变化时留在 DOM 中。
+  // Synchronize the input and model even when truncation leaves the model unchanged.
+  const value = Array.from(input.value).slice(0, 800).join("");
+  input.value = value;
+  watermarkText.value = value;
+}
+
 function encodeItemStatus(item: EncodeItemResult): string {
   if (item.succeeded === false) {
     return item.error || t("progressFailed");
@@ -795,7 +812,7 @@ function encodeItemStatus(item: EncodeItemResult): string {
   if (item.mediaType === "image") {
     return `PSNR ${item.psnr?.toFixed(2) ?? "-"} dB`;
   }
-  return `${item.frameCount ?? 0}`;
+  return `${item.frameCount ?? 0} ${language.value === "zh" ? "帧" : "frames"}${item.worstFramePsnrDb != null ? ` · ${language.value === "zh" ? "最差帧" : "Worst frame"} #${item.worstFrameIndex}: PSNR ${item.worstFramePsnrDb.toFixed(2)} dB` : ""}`;
 }
 
 function containsChinese(text: string): boolean {
@@ -1089,14 +1106,16 @@ function finishTask() {
   deepRecoveryRunning.value = false;
 }
 
-function completeTaskProgress(total: number, failed: number) {
-  if (!taskProgress.value) return;
-  const outcome = failed ? "completed_with_errors" : "completed";
+function completeTaskProgress(total: number, failed: number, hasOtherError = false) {
+  // 已确认的取消终态不能被随后到达的命令响应覆盖。
+  // A command response must not overwrite an already confirmed cancellation.
+  if (!taskProgress.value || taskProgress.value.outcome === "cancelled") return;
+  const outcome = failed || hasOtherError ? "completed_with_errors" : "completed";
   taskProgress.value = {
     ...taskProgress.value,
     outcome,
     phase: outcome,
-    message: t(failed ? "progressCompletedWithErrors" : "progressCompleted"),
+    message: t(failed || hasOtherError ? "progressCompletedWithErrors" : "progressCompleted"),
     current: total,
     total,
     percent: 100,
@@ -1495,7 +1514,13 @@ async function runEncode() {
   try {
     encodeResult.value = await invoke<EncodeResponse>("encode_media", { request });
     encodePage.value = 1;
-    completeTaskProgress(encodeResult.value.items.length, encodeResult.value.items.filter((item) => item.succeeded === false).length);
+    // 响应的取消标志覆盖事件顺序，清单失败也必须显示为非全成功。
+    // The response cancellation flag handles event ordering; a manifest failure also prevents a full-success status.
+    if (encodeResult.value.cancelled && taskProgress.value) {
+      taskProgress.value = { ...taskProgress.value, phase: "cancelled", outcome: "cancelled", message: t("progressCancelled") };
+    } else {
+      completeTaskProgress(encodeResult.value.items.length, encodeResult.value.items.filter((item) => item.succeeded === false).length, Boolean(encodeResult.value.manifestError));
+    }
   } catch (error) {
     handleTaskError(error);
   } finally {
@@ -1517,6 +1542,7 @@ function mergeStreamingDecodeItem(event: DecodeItemEvent) {
 }
 
 function decodeErrorLabel(item: DecodeItemResult): string {
+  if (item.errorCode === "image_too_large" && item.imagePixels) return t("imageTooLarge", item.imagePixels);
   if (item.errorCode === "recovery_timeout") return t("recoveryTimedOut");
   if (item.errorCode === "header_not_found") return t("recoveryNotFound");
   if (item.errorCode === "payload_corrupted") return t("recoveryPayloadCorrupted");
@@ -1541,7 +1567,7 @@ async function retryDeepRecovery(index: number) {
       recoveryMode: "deep", taskId,
     } satisfies DecodeRequest });
     if (response.items[0]) mergeStreamingDecodeItem({ taskId, current: 1, total: 1, item: response.items[0] });
-    completeTaskProgress(1, response.items.filter((value) => !value.succeeded).length);
+    completeTaskProgress(1, response.items.length === 1 && decodeFullySucceeded(response.items[0]) ? 0 : 1);
   } catch (error) { handleTaskError(error); }
   finally { finishTask(); }
 }
@@ -1574,7 +1600,7 @@ async function runDecode() {
       // The final response replaces the streamed list as an authoritative snapshot, recovering any event missed by the frontend while preserving backend input order.
       decodeResult.value = response;
       decodeCompleted.value = response.items.length;
-      decodeSucceeded.value = response.items.filter((item) => item.succeeded).length;
+      decodeSucceeded.value = response.items.filter(decodeFullySucceeded).length;
       completeTaskProgress(response.items.length, response.items.length - decodeSucceeded.value);
     }
   } catch (error) {
@@ -1658,6 +1684,12 @@ function mergeLaunchContext(context: LaunchContext) {
 
 async function applyLaunchContext(context: LaunchContext) {
   if (!context.files?.length || !context.action) return;
+  // 忙时拒绝外部扫描，避免覆盖正在运行的输入。
+  // Reject external scans while busy so the active input is not overwritten.
+  if (context.action === "scan" && inputLocked.value) {
+    contextMessage.value = language.value === "zh" ? "当前任务繁忙，已拒绝外部扫描请求，请稍后重试。" : "The app is busy; the external scan request was rejected. Please try again later.";
+    return;
+  }
   const files = context.files;
   contextMessage.value = t("importedFromContext", { count: files.length });
 
@@ -1796,7 +1828,7 @@ onBeforeUnmount(() => {
 
       <article class="card main-card">
         <div class="section-heading"><span>02</span><div><h2>{{ t("contentKey") }}</h2><p>{{ t("contentKeyDesc") }}</p></div></div>
-        <label class="field"><span>{{ t("watermarkText") }}</span><textarea v-model="watermarkText" maxlength="800" :placeholder="t('watermarkPlaceholder')"></textarea><small>{{ watermarkText.length }}/800</small></label>
+        <label class="field"><span>{{ t("watermarkText") }}</span><textarea :value="watermarkText" :placeholder="t('watermarkPlaceholder')" @input="updateWatermarkText" @compositionend="updateWatermarkText"></textarea><small>{{ unicodeScalarCount(watermarkText) }}/800</small></label>
         <div class="key-cards">
           <label :class="['key-card', { selected: keyMode === 'independent' }]"><input v-model="keyMode" type="radio" value="independent" /><strong>{{ t("modeA") }}</strong><span>{{ t("modeADesc") }}</span></label>
           <label :class="['key-card', { selected: keyMode === 'shared' }]"><input v-model="keyMode" type="radio" value="shared" /><strong>{{ t("modeB") }}</strong><span>{{ t("modeBDesc") }}</span></label>
@@ -1815,10 +1847,11 @@ onBeforeUnmount(() => {
           <button class="primary" :disabled="!canEncode || inputLocked" @click="runEncode">{{ isTaskRunning('encode') ? t("encoding") : t("startEncode") }}</button>
           <button v-if="showProgress('encode') && busy && activeTaskId === taskProgress?.taskId" class="secondary-button cancel-button" type="button" :disabled="cancelling" @click="cancelCurrentTask">{{ cancelling ? t("cancellingTask") : t("cancelTask") }}</button>
         </div>
-        <div v-if="encodeResult" :class="['result-card', encodeResult.items.some((item) => item.succeeded === false) ? '' : 'success']">
-          <h3>{{ encodeResult.items.some((item) => item.succeeded === false) ? t("progressCompletedWithErrors") : t("encodeDone") }}</h3>
+        <div v-if="encodeResult" :class="['result-card', encodeResult.cancelled || encodeResult.manifestError || encodeResult.items.some((item) => item.succeeded === false) ? '' : 'success']">
+          <h3>{{ encodeResult.cancelled ? t("progressCancelled") : encodeResult.manifestError || encodeResult.items.some((item) => item.succeeded === false) ? t("progressCompletedWithErrors") : t("encodeDone") }}</h3>
           <p>{{ t("output") }}: {{ encodeResult.outputRoot }}</p>
           <p v-if="encodeResult.manifestPath">{{ t("evidenceManifest") }}: {{ encodeResult.manifestPath }}</p>
+          <p v-if="encodeResult.manifestError" class="field-warning">{{ language === 'zh' ? `证据清单写入失败：${encodeResult.manifestError}` : 'Evidence manifest could not be written.' }}</p>
           <p class="field-warning">{{ t("keyFileWarning") }}</p>
           <ResultPager v-model:page="encodePage" :total="encodeResult.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" /><div class="result-items">
             <article v-for="item in visibleEncodeItems" :key="item.outputPath || item.inputPath">
@@ -1855,13 +1888,14 @@ onBeforeUnmount(() => {
           <p class="result-count">{{ decodeSummary }}</p>
           <ResultPager v-model:page="decodePage" :total="decodeResult.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" />
           <article v-for="{ item, index } in visibleDecodeItems" :key="`${item.inputPath}-${index}`" :class="['decode-item', { failed: !item.succeeded }]">
-            <div class="decode-title"><strong>{{ index + 1 }}. {{ basename(item.inputPath) }}</strong><span v-if="item.succeeded" :class="['integrity', item.integrity]">{{ integrityLabel(item.integrity) }}</span><span v-else class="integrity failed">{{ t("decodeFailed") }}</span></div>
-            <p v-if="item.succeeded" class="watermark-output">{{ item.text }}</p>
+            <div class="decode-title"><strong>{{ index + 1 }}. {{ basename(item.inputPath) }}</strong><span v-if="item.succeeded" :class="['integrity', item.integrity]">{{ integrityLabel(item.integrity) }}<template v-if="item.mediaType === 'video' && item.allFramesAuthenticated === false"> · {{ language === 'zh' ? '部分恢复' : 'Partially recovered' }}</template></span><span v-else class="integrity failed">{{ t("decodeFailed") }}</span></div>
+            <p v-if="item.text" class="watermark-output">{{ item.text }}</p>
             <template v-else><p class="decode-error">{{ decodeErrorLabel(item) }}</p><button v-if="item.errorCode === 'recovery_timeout' || item.errorCode === 'header_not_found' || item.errorCode === 'payload_corrupted'" class="secondary-button" type="button" :disabled="busy" @click="retryDeepRecovery(index)">{{ t("deepRecovery") }}</button></template>
             <details class="result-details"><summary>{{ t("resultDetails") }}</summary><small class="path-line">{{ item.inputPath }}</small><p v-if="item.error">{{ item.error }}</p>
             <small v-if="item.succeeded && item.mediaType === 'image'">{{ t("fingerprintDistance") }} {{ item.fingerprintDistance ?? "-" }} · {{ t("correctedCodewords") }} {{ item.correctedCodewords }}</small>
             <small v-else-if="item.succeeded">{{ t("validFrames") }} {{ item.validFrames ?? 0 }}/{{ item.frameCount ?? 0 }} · {{ t("expectedFrames") }} {{ item.expectedFrameCount ?? "-" }} · {{ t("modifiedFrames") }} {{ item.modifiedFrames ?? 0 }} · {{ t("missingFrames") }} {{ item.missingFrames ?? 0 }} · {{ t("insertedFrames") }} {{ item.insertedFrames ?? 0 }} · {{ t("deletedFrames") }} {{ item.deletedFrames ?? 0 }} · {{ t("replacedFrames") }} {{ item.replacedFrames ?? 0 }} · {{ t("duplicateFrames") }} {{ item.duplicateFrames ?? 0 }} · {{ t("outOfOrderFrames") }} {{ item.outOfOrderFrames ?? 0 }} · {{ t("unreadableFrames") }} {{ item.unreadableFrames ?? 0 }} · {{ t("transformedFrames") }} {{ item.transformedFrames ?? 0 }}</small>
-            <small v-if="item.succeeded && item.timelineAnomalies?.length" class="timeline-summary">{{ t("timelineAnomalies") }}: {{ timelineAnomalySummary(item.timelineAnomalies) }}</small>
+            <small v-if="item.mediaType === 'video' && item.uncertainFrames != null">{{ language === 'zh' ? '不确定帧' : 'Uncertain frames' }}: {{ item.uncertainFrames }}</small>
+            <small v-if="item.timelineAnomalies?.length" class="timeline-summary">{{ t("timelineAnomalies") }}: {{ timelineAnomalySummary(item.timelineAnomalies) }}</small>
             <small v-if="item.succeeded && item.syncRegistration">{{ t("syncRegistration") }} {{ item.syncRegistration.rotationDegrees.toFixed(2) }}° / ×{{ item.syncRegistration.scale.toFixed(3) }} / Δ{{ item.syncRegistration.translationX }},{{ item.syncRegistration.translationY }} / {{ item.syncRegistration.score.toFixed(2) }}</small>
             <small v-if="item.syncRegistration?.mirrored">{{ t("mirroredTransform") }}</small><small v-if="item.syncRegistration?.shearX">{{ t("shearTransform") }} {{ (Math.atan(item.syncRegistration.shearX) * 180 / Math.PI).toFixed(2) }}°</small>
             <small v-if="item.succeeded && item.tamperRegions.length">{{ t("tamperRegions") }} {{ item.tamperRegions.length }}</small></details>
@@ -1873,7 +1907,7 @@ onBeforeUnmount(() => {
 
     <section v-else-if="activeTab === 'scan'" class="panel panel-grid scan-grid">
       <article class="card action-card"><div class="section-heading"><span>01</span><div><h2>{{ t("importUnknown") }}</h2><p>{{ t("importUnknownDesc") }}</p></div></div><button :class="['file-picker tall', { 'drag-active': activeDropTarget === 'scan-inputs' }]" type="button" data-drop-target="scan-inputs" :disabled="inputLocked" @click="chooseScanInputs"><strong>{{ t("chooseUnknown") }}</strong><span>{{ activeDropTarget === "scan-inputs" ? t("dropRelease") : pickerHint(scanInputs, "unknownHint") }}</span></button><ImportedFiles v-model:paths="scanInputs" :disabled="inputLocked" :title="t('currentImport')" :clear-label="t('clearImportedFiles')" :remove-label="t('removeFile')" :previous-label="t('previousPage')" :next-label="t('nextPage')" /><div class="task-actions"><button class="primary" :disabled="!canScan || inputLocked" @click="runScan">{{ isTaskRunning('scan') ? t("scanning") : t("scanWatermark") }}</button><button v-if="showProgress('scan') && busy && activeTaskId === taskProgress?.taskId" class="secondary-button cancel-button" type="button" :disabled="cancelling" @click="cancelCurrentTask">{{ cancelling ? t("cancellingTask") : t("cancelTask") }}</button></div><p class="hint-text">{{ t("scanHint") }}</p></article>
-      <article class="card result-panel wide-result"><div class="section-heading"><span>02</span><div><h2>{{ t("scanFeedback") }}</h2><p>{{ t("scanFeedbackDesc") }}</p></div></div><div v-if="scanResult" class="scan-results"><ResultPager v-model:page="scanPage" :total="scanResult.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" /><article v-for="item in visibleScanItems" :key="item.inputPath" class="scan-item"><div class="decode-title"><strong>{{ basename(item.inputPath) }}</strong><span :class="['scan-status', item.error ? 'failed' : item.status]">{{ item.error ? t("failure") : item.status === "detected" ? t("foundTrace") : t("notDetected") }}</span></div><p class="scan-summary">{{ item.summary }}</p><small v-if="item.width && item.height">{{ t("imageSize") }} {{ item.width }}×{{ item.height }}</small><div v-if="item.detections.length" class="detection-list"><article v-for="detection in item.detections" :key="`${detection.detector}-${detection.label}`"><div><strong>{{ detection.label }}</strong><span>{{ detection.confidence }} · {{ detectionAccessLabel(detection) }}</span></div><p>{{ detection.content }}</p></article></div></article></div><p v-else class="empty-state">{{ t("waitingScan") }}</p></article>
+      <article class="card result-panel wide-result"><div class="section-heading"><span>02</span><div><h2>{{ t("scanFeedback") }}</h2><p>{{ t("scanFeedbackDesc") }}</p></div></div><div v-if="scanResult" class="scan-results"><ResultPager v-model:page="scanPage" :total="scanResult.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" /><article v-for="item in visibleScanItems" :key="item.inputPath" class="scan-item"><div class="decode-title"><strong>{{ basename(item.inputPath) }}</strong><span :class="['scan-status', item.error ? 'failed' : item.status]">{{ item.error ? t("failure") : item.status === "detected" ? t("foundTrace") : t("notDetected") }}</span></div><p class="scan-summary">{{ (item.error ? (item.errorCode === 'image_too_large' && item.imagePixels ? t('imageTooLarge', item.imagePixels) : (language === 'zh' ? item.error : t('scanFailed'))) : (item.status === 'detected' ? (language === 'zh' ? '发现公开水印头；内容尚未使用密钥验证。' : 'Public watermark header found; content has not been authenticated with a key.') : (language === 'zh' ? '未发现公开水印头；这不能证明不存在水印。' : 'No public watermark header found; this does not prove the absence of a watermark.'))) }}</p><small v-if="item.width && item.height">{{ t("imageSize") }} {{ item.width }}×{{ item.height }}</small><div v-if="item.detections.length" class="detection-list"><article v-for="detection in item.detections" :key="`${detection.detector}-${detection.label}`"><div><strong>{{ detection.kind === 'public_header' ? (language === 'zh' ? '公开水印头' : 'Public watermark header') : (language === 'zh' ? '关键词线索' : 'Keyword clue') }}</strong><span>{{ detectionAccessLabel(detection) }}</span></div><p v-if="detection.header">{{ detection.header.algorithm }} · salt {{ detection.header.saltHex }} · {{ language === 'zh' ? '载荷字节' : 'Payload bytes' }} {{ detection.header.bodyLen }} · {{ language === 'zh' ? '步长' : 'Route step' }} {{ detection.header.routeStep }} · {{ language === 'zh' ? '强度' : 'Strength' }} {{ detection.header.strength }} · {{ detection.header.originalWidth ?? '–' }}×{{ detection.header.originalHeight ?? '–' }}</p><p v-else>{{ language === 'en' && detection.label === 'Stable Diffusion 参数块' ? 'Stable Diffusion parameter block' : detection.label }}: {{ detection.content }}</p></article></div></article></div><p v-else class="empty-state">{{ t("waitingScan") }}</p></article>
     </section>
 
     <section v-else class="panel panel-grid ffmpeg-grid">

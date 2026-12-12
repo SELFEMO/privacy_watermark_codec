@@ -1,0 +1,9 @@
+{
+  "language": "en",
+  "notes": "Copy all keys from translations.en in docs/index.html and translate values without changing keys.",
+  "strings": {
+    "brandSub": "Invisible · Encrypted · Local",
+    "heroTitle": "Invisible ownership proof that stays with your media.",
+    "heroLead": "Encode encrypted text into images and videos, recover it after common edits, and inspect likely tampering locally."
+  }
+}

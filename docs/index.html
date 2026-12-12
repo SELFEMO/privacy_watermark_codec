@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="description" content="Privacy Watermark Codec — local invisible encrypted watermarks for images and videos." />
+  <title>Privacy Watermark Codec</title>
+  <style>
+    :root {
+      --bg: #eef4fb;
+      --surface: rgba(255,255,255,.84);
+      --surface-solid: #fff;
+      --ink: #122033;
+      --muted: #66758b;
+      --line: rgba(39,75,119,.14);
+      --brand: #2469d8;
+      --brand-2: #76aaff;
+      --teal: #17a88b;
+      --danger: #d85e71;
+      --shadow: 0 28px 80px rgba(29,63,107,.15);
+      --radius: 28px;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      text-rendering: optimizeLegibility;
+    }
+    :root.dark {
+      --bg: #081321;
+      --surface: rgba(13,27,45,.84);
+      --surface-solid: #10233a;
+      --ink: #eef6ff;
+      --muted: #9fb2c9;
+      --line: rgba(132,176,230,.18);
+      --brand: #77afff;
+      --brand-2: #3e78d8;
+      --teal: #64d8bb;
+      --danger: #ff91a2;
+      --shadow: 0 28px 90px rgba(0,0,0,.34);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background:
+        radial-gradient(circle at 8% -5%, rgba(71,130,217,.28), transparent 31rem),
+        radial-gradient(circle at 94% 8%, rgba(48,188,160,.16), transparent 27rem),
+        var(--bg);
+    }
+    a { color: inherit; text-decoration: none; }
+    button { font: inherit; color: inherit; }
+    .wrap { width: min(1280px, calc(100% - 48px)); margin: 0 auto; }
+    .topbar {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(18px);
+      background: color-mix(in srgb, var(--bg) 78%, transparent);
+      border-bottom: 1px solid var(--line);
+    }
+    .nav { height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 22px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 850; }
+    .logo {
+      width: 38px; height: 38px; border-radius: 13px; display: grid; place-items: center;
+      background: linear-gradient(145deg, var(--brand), #54d1b3); color: #fff;
+      box-shadow: 0 10px 24px rgba(36,105,216,.25); font-size: 18px;
+    }
+    .brand small { display: block; color: var(--muted); font-size: 10px; letter-spacing: .12em; font-weight: 700; }
+    .navlinks { display: flex; gap: 22px; color: var(--muted); font-size: 14px; }
+    .navlinks a:hover { color: var(--ink); }
+    .toolbar { display: flex; gap: 8px; }
+    .icon-button { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 8px 11px; cursor: pointer; }
+    .hero { padding: 82px 0 58px; display: grid; grid-template-columns: minmax(0, .94fr) minmax(540px, 1.06fr); gap: clamp(38px, 5vw, 72px); align-items: center; }
+    .kicker { color: var(--brand); font-size: 13px; font-weight: 850; letter-spacing: .15em; text-transform: uppercase; }
+    h1 { margin: 16px 0 20px; max-width: 720px; font-size: clamp(42px, 5vw, 70px); line-height: 1.05; letter-spacing: -.05em; text-wrap: balance; }
+    .lead { margin: 0; color: var(--muted); font-size: clamp(17px, 1.7vw, 21px); line-height: 1.75; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; padding: 0 19px; border-radius: 14px; border: 1px solid var(--line); font-weight: 760; }
+    .btn.primary { color: #fff; border-color: transparent; background: linear-gradient(135deg, #2469d8, #3b8deb); box-shadow: 0 14px 30px rgba(36,105,216,.25); }
+    .btn.ghost { background: var(--surface); }
+    .trust { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 24px; color: var(--muted); font-size: 13px; }
+
+    .watermark-stage { min-height: 520px; display: flex; align-items: stretch; }
+    .lab-card {
+      position: relative; width: 100%; margin: 18px 0; border: 1px solid var(--line); border-radius: 32px;
+      display: flex; flex-direction: column;
+      background: linear-gradient(145deg, color-mix(in srgb, var(--surface-solid) 90%, transparent), color-mix(in srgb, var(--surface) 76%, transparent));
+      box-shadow: var(--shadow); overflow: hidden;
+    }
+    .lab-head { display: flex; justify-content: space-between; align-items: center; padding: 20px 22px; border-bottom: 1px solid var(--line); }
+    .lab-head strong { font-size: 14px; }
+    .local-pill { padding: 7px 10px; border-radius: 999px; color: var(--teal); background: color-mix(in srgb, var(--teal) 12%, transparent); font-size: 11px; font-weight: 800; }
+    .lab-body { display: grid; grid-template-columns: 1.1fr .9fr; gap: 14px; padding: 18px; flex: 1; min-height: 0; }
+    .media-canvas { position: relative; min-height: 360px; border-radius: 22px; overflow: hidden; background: linear-gradient(155deg, #78a7da 0 37%, #315579 37% 52%, #142c45 52%); }
+    .media-canvas::before { content: ""; position: absolute; left: -10%; right: -10%; bottom: -22%; height: 57%; background: linear-gradient(140deg, #142e3c 0 43%, #274c57 43% 68%, #17313b 68%); clip-path: polygon(0 74%, 18% 32%, 36% 67%, 57% 10%, 78% 66%, 100% 36%, 100% 100%, 0 100%); }
+    .media-canvas::after { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.09) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.09) 1px, transparent 1px); background-size: 16px 16px; mask-image: radial-gradient(circle at center, #000, transparent 78%); }
+    .signal-orbit { position: absolute; left: 50%; top: 45%; width: 174px; height: 174px; transform: translate(-50%,-50%); border: 1px solid rgba(255,255,255,.46); border-radius: 50%; box-shadow: 0 0 0 15px rgba(255,255,255,.06), 0 0 0 31px rgba(255,255,255,.035); }
+    .signal-orbit::before, .signal-orbit::after { content: ""; position: absolute; border-radius: 50%; background: #fff; box-shadow: 0 0 18px rgba(255,255,255,.82); }
+    .signal-orbit::before { width: 9px; height: 9px; left: 21px; top: 23px; }
+    .signal-orbit::after { width: 7px; height: 7px; right: 17px; bottom: 30px; }
+    .payload-chip { position: absolute; left: 18px; bottom: 18px; z-index: 2; padding: 11px 13px; border-radius: 13px; color: #fff; background: rgba(7,19,33,.72); backdrop-filter: blur(10px); font-size: 12px; }
+    .payload-chip strong { display: block; margin-bottom: 3px; }
+    .decode-stack { display: grid; gap: 12px; align-content: start; }
+    .decode-panel { padding: 17px; border: 1px solid var(--line); border-radius: 20px; background: color-mix(in srgb, var(--surface-solid) 78%, transparent); }
+    .decode-panel h3 { margin: 10px 0 6px; font-size: 20px; }
+    .decode-panel p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+    .status-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .detected { color: var(--teal); font-size: 11px; font-weight: 850; }
+    .lock { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 10px; background: color-mix(in srgb, var(--brand) 13%, transparent); }
+    .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+    .metric { padding: 11px; border-radius: 13px; background: color-mix(in srgb, var(--brand) 7%, transparent); }
+    .metric span { display: block; color: var(--muted); font-size: 10px; }
+    .metric strong { display: block; margin-top: 4px; font-size: 12px; }
+    .tamper-map { display: grid; grid-template-columns: repeat(4,1fr); gap: 5px; margin-top: 12px; }
+    .tamper-map i { height: 26px; border-radius: 7px; background: color-mix(in srgb, var(--teal) 16%, transparent); }
+    .tamper-map i.warn { background: color-mix(in srgb, var(--danger) 30%, transparent); }
+    .key-panel { display: flex; align-items: center; gap: 11px; padding: 14px; border-radius: 18px; color: #eaf4ff; background: linear-gradient(135deg, #17385d, #20587a); }
+    .key-panel b { font-size: 13px; }
+    .key-panel span { display: block; color: #bed0e4; font-size: 10px; margin-top: 3px; }
+    .stage-format-row { display: flex; align-items: center; gap: 9px; padding: 13px 20px; border-top: 1px solid var(--line); color: var(--muted); background: color-mix(in srgb, var(--surface-solid) 66%, transparent); font-size: 12px; font-weight: 760; }
+    .stage-format-row::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 5px color-mix(in srgb, var(--teal) 12%, transparent); }
+
+    section { padding: 68px 0; }
+    .section-head { width: 100%; max-width: none; margin-bottom: 32px; }
+    .section-head h2 { margin: 12px 0; max-width: 1120px; font-size: clamp(31px, 3.55vw, 47px); letter-spacing: -.035em; line-height: 1.12; text-wrap: balance; }
+    .section-head p { margin: 0; max-width: 1040px; color: var(--muted); font-size: 17px; line-height: 1.7; }
+    #features .section-head h2 { max-width: 1220px; }
+    .feature-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 15px; }
+    .feature { padding: 24px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); }
+    .feature .num { color: var(--brand); font-size: 12px; font-weight: 850; }
+    .feature h3 { margin: 14px 0 9px; font-size: 19px; }
+    .feature p { margin: 0; color: var(--muted); line-height: 1.65; font-size: 14px; }
+
+    .download-shell { padding: 34px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    .release-status { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
+    .recommended-download {
+      display: grid; grid-template-columns: 1fr auto; gap: 22px; align-items: center; padding: 26px;
+      border-radius: 22px; color: #fff; background: linear-gradient(135deg, #1d5fc9, #287fd8 58%, #1da58e);
+      box-shadow: 0 20px 44px rgba(36,105,216,.25);
+    }
+    .recommended-download .eyebrow { color: rgba(255,255,255,.76); font-size: 11px; letter-spacing: .14em; }
+    .recommended-download h3 { margin: 7px 0; font-size: clamp(23px, 3vw, 34px); }
+    .recommended-download p { margin: 0; color: rgba(255,255,255,.8); font-size: 13px; }
+    .recommended-download .btn { background: #fff; color: #174d9d; border: 0; min-width: 156px; }
+    .alternatives-title { display: flex; justify-content: space-between; align-items: center; margin: 24px 0 11px; }
+    .alternatives-title h4 { margin: 0; font-size: 14px; }
+    .alternative-list { display: grid; grid-template-columns: repeat(2,1fr); gap: 9px; }
+    .asset-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 13px 14px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--surface-solid) 68%, transparent); }
+    .asset-row div { min-width: 0; }
+    .asset-row strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+    .asset-row span { color: var(--muted); font-size: 10px; }
+    .asset-row a { flex: 0 0 auto; color: var(--brand); font-size: 12px; font-weight: 800; }
+    .download-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; margin-top: 18px; color: var(--muted); font-size: 12px; }
+    .download-foot a { color: var(--brand); font-weight: 750; }
+    footer { padding: 38px 0 52px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+
+    @media (max-width: 900px) {
+      .navlinks { display: none; }
+      .hero { grid-template-columns: 1fr; padding-top: 62px; }
+      .watermark-stage { min-height: 500px; }
+      .feature-grid { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 650px) {
+      .wrap { width: min(100% - 24px, 1280px); }
+      .hero { gap: 30px; }
+      .watermark-stage { min-height: 660px; }
+      .lab-card { margin: 0; }
+      .lab-body { grid-template-columns: 1fr; overflow: auto; }
+      .media-canvas { min-height: 300px; }
+      .feature-grid, .alternative-list { grid-template-columns: 1fr; }
+      .download-shell { padding: 20px; }
+      .recommended-download { grid-template-columns: 1fr; }
+      .recommended-download .btn { width: 100%; }
+      .brand span { font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap nav">
+      <a class="brand" href="#top"><span class="logo">◈</span><span>Privacy Watermark Codec<small data-i18n="brandSub">INVISIBLE · ENCRYPTED · LOCAL</small></span></a>
+      <nav class="navlinks"><a href="#features" data-i18n="navFeatures">Features</a><a href="#download" data-i18n="navDownload">Download</a><a href="#security" data-i18n="navSecurity">Security</a></nav>
+      <div class="toolbar"><button id="languageToggle" class="icon-button" type="button">中文</button><button id="themeToggle" class="icon-button" type="button" aria-label="Toggle theme">☾</button></div>
+    </div>
+  </header>
+
+  <main id="top">
+    <div class="wrap hero">
+      <div>
+        <div class="kicker" data-i18n="heroKicker">Invisible ownership, kept with the media</div>
+        <h1 data-i18n="heroTitle">Encrypted provenance that survives beyond the original file.</h1>
+        <p class="lead" data-i18n="heroLead">Embed private text into image and video frequency coefficients, recover it after common edits, and inspect possible tampering without uploading the media.</p>
+        <div class="actions"><a class="btn primary" href="#download" data-i18n="heroDownload">Download desktop app</a><a class="btn ghost" href="https://github.com/SELFEMO/privacy_watermark_codec" data-i18n="heroSource">View source</a></div>
+        <div class="trust"><span data-i18n="trustLocal">● Local media processing</span><span data-i18n="trustCrypto">● Authenticated encryption</span><span data-i18n="trustCross">● Windows · macOS · Linux</span></div>
+      </div>
+
+      <div class="watermark-stage" aria-hidden="true">
+        <div class="lab-card">
+          <div class="lab-head"><strong data-i18n="stageTitle">Invisible watermark laboratory</strong><span class="local-pill" data-i18n="stageLocal">OFFLINE PIPELINE</span></div>
+          <div class="lab-body">
+            <div class="media-canvas">
+              <div class="signal-orbit"></div>
+              <div class="payload-chip"><strong data-i18n="stagePayload">Encrypted payload embedded</strong><span>PBKDF2 · ChaCha20-Poly1305</span></div>
+            </div>
+            <div class="decode-stack">
+              <div class="decode-panel">
+                <div class="status-row"><span class="detected" data-i18n="stageRecovered">WATERMARK RECOVERED</span><span class="lock">⌁</span></div>
+                <h3 data-i18n="stageRecord">Private ownership record</h3>
+                <p data-i18n="stageRecordHint">The readable text is released only after the matching key is selected.</p>
+                <div class="metrics"><div class="metric"><span data-i18n="stageGeometry">Geometry</span><strong>+2.50° · ×0.67</strong></div><div class="metric"><span data-i18n="stageIntegrity">Integrity</span><strong data-i18n="stageReview">Review 1 region</strong></div></div>
+                <div class="tamper-map"><i></i><i></i><i></i><i></i><i></i><i class="warn"></i><i></i><i></i></div>
+              </div>
+              <div class="key-panel"><div class="lock">⌘</div><div><b data-i18n="stageKeys">Independent, shared, or password key</b><span data-i18n="stageKeysHint">Batch keys are matched to media automatically.</span></div></div>
+            </div>
+          </div>
+          <div class="stage-format-row" data-i18n="stageFormats">Supports images, folders, and frame-by-frame video processing</div>
+        </div>
+      </div>
+    </div>
+
+    <section id="features">
+      <div class="wrap">
+        <div class="section-head"><div class="kicker" data-i18n="featuresKicker">Core workflow</div><h2 data-i18n="featuresTitle">Designed around watermark recovery, not a copied clipboard interface.</h2><p data-i18n="featuresLead">Encoding, credential management, geometry registration, tamper analysis, video timelines, and unknown-image scanning are represented as one local media pipeline.</p></div>
+        <div class="feature-grid">
+          <article class="feature"><span class="num">01</span><h3 data-i18n="featureEncodeTitle">Frequency-domain encoding</h3><p data-i18n="featureEncodeBody">Encrypted text is routed repeatedly through coarse-scale directional coefficients while image quality remains guarded by a PSNR threshold.</p></article>
+          <article class="feature"><span class="num">02</span><h3 data-i18n="featureRecoverTitle">Geometry and resize recovery</h3><p data-i18n="featureRecoverBody">Staged angle and scale search prioritizes common edits, then refines arbitrary decimal rotations and downscaled images.</p></article>
+          <article class="feature"><span class="num">03</span><h3 data-i18n="featureBatchTitle">True batch decoding</h3><p data-i18n="featureBatchBody">Shared credentials, passwords, and multiple independent key files can be processed together without one failed image cancelling the rest.</p></article>
+          <article class="feature"><span class="num">04</span><h3 data-i18n="featureTamperTitle">Tamper evidence</h3><p data-i18n="featureTamperBody">Perceptual fingerprints and spatial partitions report suspicious image regions; videos add insertion, deletion, replacement, duplicate, and ordering checks.</p></article>
+          <article class="feature"><span class="num">05</span><h3 data-i18n="featureLocalTitle">Local cryptography</h3><p data-i18n="featureLocalBody">PBKDF2-HMAC-SHA256 derives keys and ChaCha20-Poly1305 authenticates the embedded private payload on the device.</p></article>
+          <article class="feature"><span class="num">06</span><h3 data-i18n="featureCrossTitle">Cross-platform packaging</h3><p data-i18n="featureCrossBody">The Tauri desktop project includes release tooling for Windows installers, macOS applications, and Linux packages.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="download">
+      <div class="wrap">
+        <div class="section-head"><div class="kicker" data-i18n="downloadKicker">Download</div><h2 data-i18n="downloadTitle">The right installer is placed first automatically.</h2><p data-i18n="downloadLead">The page detects your operating system and processor architecture. The recommended installer is emphasized; packages for other systems remain available below.</p></div>
+        <div class="download-shell">
+          <p id="releaseStatus" class="release-status" data-i18n="releaseLoading">Checking the latest release…</p>
+          <div class="recommended-download">
+            <div><div class="eyebrow" data-i18n="recommendedLabel">RECOMMENDED FOR THIS DEVICE</div><h3 id="recommendedName" data-i18n="recommendedPending">Detecting your system…</h3><p id="recommendedMeta" data-i18n="recommendedHint">Operating system and architecture are used only in this browser.</p></div>
+            <a id="recommendedDownload" class="btn" href="https://github.com/SELFEMO/privacy_watermark_codec/releases" data-i18n="downloadInstaller">Download installer</a>
+          </div>
+          <div class="alternatives-title"><h4 data-i18n="otherPackages">Other installer packages</h4><span id="detectedPlatform"></span></div>
+          <div id="alternativeList" class="alternative-list"></div>
+          <div class="download-foot"><span data-i18n="downloadTerminology">“Installer package” is used for executable installation files; “release file” is used for checksums or other downloadable files.</span><span><a href="https://github.com/SELFEMO/privacy_watermark_codec/releases" data-i18n="browseReleases">Browse all releases</a> · <a href="https://github.com/SELFEMO/privacy_watermark_codec" data-i18n="buildSource">Build from source</a></span></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="security">
+      <div class="wrap"><div class="section-head"><div class="kicker" data-i18n="securityKicker">Security boundary</div><h2 data-i18n="securityTitle">Private media stays within the desktop workflow.</h2><p data-i18n="securityLead">The application is designed for local encoding and decoding. Robust watermark recovery is probabilistic: severe cropping, repeated recompression, very small output dimensions, or destroyed carrier regions can still make recovery impossible.</p></div></div>
+    </section>
+  </main>
+
+  <footer><div class="wrap" data-i18n="footerText">Privacy Watermark Codec · Local-first invisible watermarking for images and videos.</div></footer>
+
+  <script>
+    const translations = {
+      en: {
+        brandSub: "INVISIBLE · ENCRYPTED · LOCAL", navFeatures: "Features", navDownload: "Download", navSecurity: "Security",
+        heroKicker: "Invisible ownership, kept with the media", heroTitle: "Encrypted provenance that survives beyond the original file.", heroLead: "Embed private text into image and video frequency coefficients, recover it after common edits, and inspect possible tampering without uploading the media.", heroDownload: "Download desktop app", heroSource: "View source", trustLocal: "● Local media processing", trustCrypto: "● Authenticated encryption", trustCross: "● Windows · macOS · Linux",
+        stageTitle: "Invisible watermark laboratory", stageLocal: "OFFLINE PIPELINE", stagePayload: "Encrypted payload embedded", stageRecovered: "WATERMARK RECOVERED", stageRecord: "Private ownership record", stageRecordHint: "The readable text is released only after the matching key is selected.", stageGeometry: "Geometry", stageIntegrity: "Integrity", stageReview: "Review 1 region", stageKeys: "Independent, shared, or password key", stageKeysHint: "Batch keys are matched to media automatically.", stageFormats: "Supports images, folders, and frame-by-frame video processing",
+        featuresKicker: "Core workflow", featuresTitle: "Designed around watermark recovery, not a copied clipboard interface.", featuresLead: "Encoding, credential management, geometry registration, tamper analysis, video timelines, and unknown-image scanning are represented as one local media pipeline.",
+        featureEncodeTitle: "Frequency-domain encoding", featureEncodeBody: "Encrypted text is routed repeatedly through coarse-scale directional coefficients while image quality remains guarded by a PSNR threshold.", featureRecoverTitle: "Geometry and resize recovery", featureRecoverBody: "Staged angle and scale search prioritizes common edits, then refines arbitrary decimal rotations and downscaled images.", featureBatchTitle: "True batch decoding", featureBatchBody: "Shared credentials, passwords, and multiple independent key files can be processed together without one failed image cancelling the rest.", featureTamperTitle: "Tamper evidence", featureTamperBody: "Perceptual fingerprints and spatial partitions report suspicious image regions; videos add insertion, deletion, replacement, duplicate, and ordering checks.", featureLocalTitle: "Local cryptography", featureLocalBody: "PBKDF2-HMAC-SHA256 derives keys and ChaCha20-Poly1305 authenticates the embedded private payload on the device.", featureCrossTitle: "Cross-platform packaging", featureCrossBody: "The Tauri desktop project includes release tooling for Windows installers, macOS applications, and Linux packages.",
+        downloadKicker: "Download", downloadTitle: "The right installer is placed first automatically.", downloadLead: "The page detects your operating system and processor architecture. The recommended installer is emphasized; packages for other systems remain available below.", releaseLoading: "Checking the latest release…", recommendedLabel: "RECOMMENDED FOR THIS DEVICE", recommendedPending: "Detecting your system…", recommendedHint: "Operating system and architecture are used only in this browser.", downloadInstaller: "Download installer", otherPackages: "Other installer packages", downloadTerminology: "“Installer package” is used for executable installation files; “release file” is used for checksums or other downloadable files.", browseReleases: "Browse all releases", buildSource: "Build from source", releaseLatest: "Latest release: {tag}", releaseUnavailable: "Release metadata is unavailable. The Releases page remains accessible.", releaseEmpty: "No installer package is attached to the latest release yet.", detected: "Detected: {platform} {arch}", assetDownload: "Download", fallbackName: "Open GitHub Releases", fallbackMeta: "Choose a package manually",
+        securityKicker: "Security boundary", securityTitle: "Private media stays within the desktop workflow.", securityLead: "The application is designed for local encoding and decoding. Robust watermark recovery is probabilistic: severe cropping, repeated recompression, very small output dimensions, or destroyed carrier regions can still make recovery impossible.", footerText: "Privacy Watermark Codec · Local-first invisible watermarking for images and videos."
+      },
+      zh: {
+        brandSub: "不可见 · 加密 · 本地", navFeatures: "功能", navDownload: "下载", navSecurity: "安全",
+        heroKicker: "让不可见权属随媒体流转", heroTitle: "即使离开原文件，仍可恢复的加密权属凭证。", heroLead: "把私密文本写入图片与视频的频域系数，在常见编辑后尝试恢复，并在不上传媒体的前提下分析潜在篡改。", heroDownload: "下载桌面应用", heroSource: "查看源码", trustLocal: "● 媒体本地处理", trustCrypto: "● 认证加密载荷", trustCross: "● Windows · macOS · Linux",
+        stageTitle: "隐形水印实验室", stageLocal: "离线处理链路", stagePayload: "加密载荷已嵌入", stageRecovered: "已恢复水印", stageRecord: "私密权属记录", stageRecordHint: "只有匹配密钥后才释放可读正文。", stageGeometry: "几何恢复", stageIntegrity: "完整性", stageReview: "需复核 1 个区域", stageKeys: "独立、共享或密码密钥", stageKeysHint: "批量密钥会自动匹配对应媒体。", stageFormats: "支持图片、文件夹与视频逐帧处理",
+        featuresKicker: "核心工作流", featuresTitle: "围绕水印恢复设计，而不是复制剪切板界面。", featuresLead: "编码、凭据管理、几何配准、篡改分析、视频时间轴和未知图片扫描被统一表现为本地媒体处理链路。",
+        featureEncodeTitle: "频域隐形编码", featureEncodeBody: "加密文本被重复路由到粗尺度方向系数中，同时由 PSNR 阈值约束可见质量。", featureRecoverTitle: "角度与缩放恢复", featureRecoverBody: "分阶段搜索先验证常见编辑，再细化任意小数旋转和分辨率变小的图片。", featureBatchTitle: "真正的批量解码", featureBatchBody: "共享密钥、密码和多个独立密钥文件可在同一任务中处理，单张失败不会取消后续图片。", featureTamperTitle: "篡改证据分析", featureTamperBody: "感知指纹与空间分区报告图片可疑区域；视频还会检查插入、删除、替换、重复和错序。", featureLocalTitle: "本地密码学", featureLocalBody: "PBKDF2-HMAC-SHA256 派生密钥，ChaCha20-Poly1305 在设备上认证嵌入的私密载荷。", featureCrossTitle: "跨平台打包", featureCrossBody: "Tauri 桌面项目包含 Windows 安装程序、macOS 应用与 Linux 软件包的发行工具。",
+        downloadKicker: "下载安装", downloadTitle: "自动把适合当前设备的安装包放在首位。", downloadLead: "网页检测操作系统与处理器架构。推荐安装包以大卡片突出显示，其他系统的软件包保留为较小的辅助选项。", releaseLoading: "正在检查最新发行版…", recommendedLabel: "适合当前设备", recommendedPending: "正在识别系统…", recommendedHint: "操作系统与架构信息仅在当前浏览器中用于匹配。", downloadInstaller: "下载安装包", otherPackages: "其他系统安装包", downloadTerminology: "可执行安装文件统一称为“安装包”；校验文件、源代码归档等其他下载内容统一称为“发行文件”。", browseReleases: "浏览全部发行版", buildSource: "从源码构建", releaseLatest: "最新发行版：{tag}", releaseUnavailable: "暂时无法读取发行信息，仍可打开 Releases 页面手动选择。", releaseEmpty: "最新发行版尚未附带可下载安装包。", detected: "识别结果：{platform} {arch}", assetDownload: "下载", fallbackName: "打开 GitHub Releases", fallbackMeta: "手动选择安装包",
+        securityKicker: "安全边界", securityTitle: "私密媒体保留在桌面处理链路内。", securityLead: "应用按本地编码与解码设计。鲁棒恢复不是绝对保证：严重裁剪、反复重压缩、输出尺寸过小或载波区域被破坏，仍可能导致无法恢复。", footerText: "图隐私水印编解码器 · 面向图片与视频的本地优先隐形水印。"
+      }
+    };
+
+    let language = (() => { try { return localStorage.getItem("pwc-doc-language") || (navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en"); } catch (_) { return "en"; } })();
+    let latestRelease = null;
+    let client = { platform: "unknown", arch: "unknown" };
+    const t = (key) => translations[language]?.[key] || translations.en[key] || key;
+
+    function applyLanguage(next) {
+      language = next === "zh" ? "zh" : "en";
+      document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
+      document.querySelectorAll("[data-i18n]").forEach((node) => { node.textContent = t(node.dataset.i18n); });
+      document.getElementById("languageToggle").textContent = language === "zh" ? "EN" : "中文";
+      try { localStorage.setItem("pwc-doc-language", language); } catch (_) {}
+      renderRelease();
+    }
+
+    function normalizePlatform(value) {
+      const text = String(value || "").toLowerCase();
+      if (text.includes("mac") || text.includes("darwin")) return "macos";
+      if (text.includes("win")) return "windows";
+      if (text.includes("linux") || text.includes("x11")) return "linux";
+      return "unknown";
+    }
+
+    function normalizeArchitecture(value) {
+      const text = String(value || "").toLowerCase();
+      if (/arm64|aarch64|armv8/.test(text)) return "arm64";
+      if (/x86_64|x64|amd64|win64/.test(text)) return "x64";
+      return "unknown";
+    }
+
+    async function detectClient() {
+      const ua = navigator.userAgent || "";
+      const platformValue = navigator.userAgentData?.platform || navigator.platform || ua;
+      let architecture = normalizeArchitecture(ua);
+      if (navigator.userAgentData?.getHighEntropyValues) {
+        try {
+          const hints = await navigator.userAgentData.getHighEntropyValues(["architecture", "bitness"]);
+          const hintedArchitecture = normalizeArchitecture(`${hints.architecture || ""}${hints.bitness || ""}`);
+          // 只有高熵提示给出明确架构时才覆盖 UA 回退值，避免浏览器返回空提示后把已识别的 x64/arm64 降级成 unknown。
+          // High-entropy hints replace the UA fallback only when they resolve to a concrete architecture, preventing empty browser hints from downgrading a known x64/arm64 result to unknown.
+          if (hintedArchitecture !== "unknown") architecture = hintedArchitecture;
+        } catch (_) {}
+      }
+      client = { platform: normalizePlatform(platformValue), arch: architecture };
+    }
+
+    function packageInfo(asset) {
+      const name = asset.name.toLowerCase();
+      const platform = name.includes("windows") || /\.(exe|msi)$/.test(name) ? "windows" : name.includes("macos") || /\.(dmg|pkg)$/.test(name) ? "macos" : name.includes("linux") || /\.(appimage|deb|rpm)$/.test(name) ? "linux" : "other";
+      const arch = /arm64|aarch64/.test(name) ? "arm64" : /x64|x86_64|amd64/.test(name) ? "x64" : "unknown";
+      const installable = /\.(exe|msi|dmg|pkg|appimage|deb|rpm)$/.test(name);
+      return { platform, arch, installable };
+    }
+
+    function scoreAsset(asset) {
+      const info = packageInfo(asset);
+      if (!info.installable) return -1000;
+      let score = 0;
+      if (info.platform === client.platform) score += 100; else if (info.platform !== "other") score += 8;
+      if (client.arch !== "unknown" && info.arch === client.arch) score += 35;
+      if (info.arch === "unknown") score += 5;
+      const name = asset.name.toLowerCase();
+      const preferences = client.platform === "windows"
+        ? [".exe", ".msi"]
+        : client.platform === "macos"
+          ? [".dmg", ".pkg"]
+          : client.platform === "linux"
+            ? [".appimage", ".deb", ".rpm"]
+            : [];
+      const index = preferences.findIndex((extension) => name.endsWith(extension));
+      if (index >= 0) score += 15 - index * 3;
+      return score;
+    }
+
+    function platformLabel(value) {
+      return value === "windows" ? "Windows" : value === "macos" ? "macOS" : value === "linux" ? "Linux" : language === "zh" ? "未知系统" : "Unknown OS";
+    }
+
+    function renderRelease() {
+      const status = document.getElementById("releaseStatus");
+      const mainName = document.getElementById("recommendedName");
+      const mainMeta = document.getElementById("recommendedMeta");
+      const mainLink = document.getElementById("recommendedDownload");
+      const recommendedBadge = document.querySelector("[data-i18n='recommendedLabel']");
+      const alternatives = document.getElementById("alternativeList");
+      const detected = document.getElementById("detectedPlatform");
+      detected.textContent = t("detected").replace("{platform}", platformLabel(client.platform)).replace("{arch}", client.arch === "unknown" ? "" : client.arch);
+      alternatives.innerHTML = "";
+      recommendedBadge.hidden = true;
+
+      if (latestRelease === null) {
+        status.textContent = t("releaseLoading");
+        mainName.textContent = t("fallbackName");
+        mainMeta.textContent = t("fallbackMeta");
+        mainLink.href = "https://github.com/SELFEMO/privacy_watermark_codec/releases";
+        return;
+      }
+
+      const assets = Array.isArray(latestRelease?.assets) ? latestRelease.assets.filter((asset) => packageInfo(asset).installable) : [];
+      if (!latestRelease || assets.length === 0) {
+        status.textContent = latestRelease === false ? t("releaseUnavailable") : t("releaseEmpty");
+        mainName.textContent = t("fallbackName");
+        mainMeta.textContent = t("fallbackMeta");
+        mainLink.href = "https://github.com/SELFEMO/privacy_watermark_codec/releases";
+        return;
+      }
+
+      status.textContent = t("releaseLatest").replace("{tag}", latestRelease.tag_name || latestRelease.name || "latest");
+      const ranked = assets.slice().sort((left, right) => scoreAsset(right) - scoreAsset(left));
+      // 只有系统和架构均确定且一致时才推荐，避免误导用户下载不兼容的包。
+      // Recommend only a known matching platform and architecture to avoid incompatible downloads.
+      const recommended = ranked.find((asset) => client.platform !== "unknown" && client.arch !== "unknown" && packageInfo(asset).platform === client.platform && packageInfo(asset).arch === client.arch);
+      if (recommended) {
+        recommendedBadge.hidden = false;
+        const recommendedInfo = packageInfo(recommended);
+        mainName.textContent = recommended.name;
+        mainMeta.textContent = `${platformLabel(recommendedInfo.platform)} · ${recommendedInfo.arch} · ${Math.max(.01, recommended.size / 1024 / 1024).toFixed(1)} MB`;
+        mainLink.href = recommended.browser_download_url;
+      } else {
+        mainName.textContent = t("fallbackName");
+        mainMeta.textContent = t("fallbackMeta");
+        mainLink.href = "https://github.com/SELFEMO/privacy_watermark_codec/releases";
+      }
+
+      ranked.filter((asset) => asset !== recommended).slice(0, 10).forEach((asset) => {
+        const info = packageInfo(asset);
+        const row = document.createElement("div");
+        row.className = "asset-row";
+        const detail = document.createElement("div");
+        const name = document.createElement("strong");
+        name.textContent = asset.name;
+        const meta = document.createElement("span");
+        meta.textContent = `${platformLabel(info.platform)} · ${info.arch === "unknown" ? "universal" : info.arch} · ${Math.max(.01, asset.size / 1024 / 1024).toFixed(1)} MB`;
+        detail.append(name, meta);
+        const link = document.createElement("a");
+        link.href = asset.browser_download_url;
+        link.textContent = t("assetDownload");
+        row.append(detail, link);
+        alternatives.append(row);
+      });
+    }
+
+    async function loadRelease() {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 6500);
+      try {
+        const response = await fetch("https://api.github.com/repos/SELFEMO/privacy_watermark_codec/releases/latest", { headers: { Accept: "application/vnd.github+json" }, signal: controller.signal });
+        if (!response.ok) throw new Error(String(response.status));
+        latestRelease = await response.json();
+      } catch (_) {
+        latestRelease = false;
+      } finally {
+        window.clearTimeout(timer);
+      }
+      renderRelease();
+    }
+
+    const storedTheme = (() => { try { return localStorage.getItem("pwc-doc-theme"); } catch (_) { return null; } })();
+    if (storedTheme === "dark" || (!storedTheme && window.matchMedia?.("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
+    document.getElementById("themeToggle").textContent = document.documentElement.classList.contains("dark") ? "☀" : "☾";
+    document.getElementById("languageToggle").addEventListener("click", () => applyLanguage(language === "zh" ? "en" : "zh"));
+    document.getElementById("themeToggle").addEventListener("click", () => {
+      const dark = document.documentElement.classList.toggle("dark");
+      document.getElementById("themeToggle").textContent = dark ? "☀" : "☾";
+      try { localStorage.setItem("pwc-doc-theme", dark ? "dark" : "light"); } catch (_) {}
+    });
+
+    // 系统识别与发行信息并行读取，是为了让首屏无需等待网络即可完成布局，同时在数据到达后只更新下载区域。
+    // System detection and release loading run in parallel so the first screen can lay out without waiting for the network and only the download area updates when data arrives.
+    applyLanguage(language);
+    Promise.all([detectClient(), loadRelease()]).then(renderRelease);
+  </script>
+</body>
+</html>

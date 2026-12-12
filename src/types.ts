@@ -20,6 +20,8 @@ export interface EncodeItemResult {
   mediaType: "image" | "video";
   psnr?: number;
   frameCount?: number;
+  worstFrameIndex?: number | null;
+  worstFramePsnrDb?: number | null;
   succeeded?: boolean;
   error?: string;
 }
@@ -27,6 +29,8 @@ export interface EncodeItemResult {
 export interface EncodeResponse {
   outputRoot: string;
   items: EncodeItemResult[];
+  manifestError?: string | null;
+  cancelled?: boolean;
   sharedKeyPath?: string;
   manifestPath?: string;
 }
@@ -82,7 +86,8 @@ export interface DecodeItemResult {
   inputPath: string;
   succeeded: boolean;
   error?: string;
-  errorCode?: "header_not_found" | "recovery_timeout" | "authentication_failed" | "payload_corrupted" | "cancelled" | "invalid_input" | "other";
+  errorCode?: "header_not_found" | "recovery_timeout" | "authentication_failed" | "payload_corrupted" | "cancelled" | "invalid_input" | "image_too_large" | "other";
+  imagePixels?: { actual: number; limit: number };
   mediaType: "image" | "video";
   text: string;
   integrity: "intact" | "uncertain" | "modified";
@@ -91,6 +96,8 @@ export interface DecodeItemResult {
   frameCount?: number;
   expectedFrameCount?: number;
   validFrames?: number;
+  allFramesAuthenticated?: boolean | null;
+  uncertainFrames?: number | null;
   modifiedFrames?: number;
   missingFrames?: number;
   insertedFrames?: number;
@@ -122,6 +129,8 @@ export interface ScanRequest {
 }
 
 export interface ScanDetection {
+  kind: "public_header" | "keyword_clue";
+  header?: { algorithm: string; saltHex: string; bodyLen: number; routeStep: number; strength: number; originalWidth: number | null; originalHeight: number | null } | null;
   detector: string;
   label: string;
   content: string;
@@ -137,6 +146,8 @@ export interface ScanItemResult {
   width?: number;
   height?: number;
   error?: string;
+  errorCode?: "image_too_large";
+  imagePixels?: { actual: number; limit: number };
 }
 
 export interface ScanResponse {

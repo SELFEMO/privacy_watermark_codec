@@ -23,7 +23,7 @@ pub struct RecoveryOptions {
 
 struct RequestState {
     mode: RecoveryMode,
-    deadline: Instant,
+    deadline: Option<Instant>,
     cancellation: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     keys: Vec<([u8; 16], WatermarkKey)>,
     observations: Vec<((usize, u32, u32, u32, u32, u8), Arc<Vec<f32>>)>,
@@ -42,7 +42,7 @@ impl RequestScope {
         let duration = options.max_duration.map_or(limit, |value| value.min(limit));
         let state = RequestState {
             mode: options.mode,
-            deadline: Instant::now() + duration,
+            deadline: Some(Instant::now() + duration),
             cancellation: options.cancellation,
             keys: Vec::new(),
             observations: Vec::new(),
@@ -51,6 +51,14 @@ impl RequestScope {
         // 截止时间和派生密钥属于整次请求，镜像或候选重试不能重置预算，也不能把密码缓存泄漏到下个任务。
         // Deadlines and derived keys belong to the entire request, so mirror/candidate retries cannot reset the budget or leak password caches into another task.
         Self(REQUEST.with(|slot| slot.replace(Some(state))))
+    }
+
+    pub(crate) fn enter_scan(cancellation: Option<Arc<dyn Fn() -> bool + Send + Sync>>) -> Self {
+        let scope = Self::enter(RecoveryOptions { cancellation, ..Default::default() });
+        // 扫描只需要取消信号，不应继承正文恢复的时间预算。
+        // Scanning needs cancellation but must not inherit the payload recovery time budget.
+        REQUEST.with(|slot| slot.borrow_mut().as_mut().unwrap().deadline = None);
+        scope
     }
 }
 impl Drop for RequestScope {
@@ -68,7 +76,7 @@ pub(crate) fn checkpoint() -> Result<()> {
             if state.cancellation.as_ref().is_some_and(|cancel| cancel()) {
                 return Err(CoreError::Cancelled);
             }
-            if Instant::now() >= state.deadline {
+            if state.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 return Err(CoreError::RecoveryTimeout);
             }
         }
@@ -244,9 +252,9 @@ mod tests {
                 max_duration: Some(Duration::from_secs(120)),
                 ..Default::default()
             });
-            let deadline = REQUEST.with(|slot| slot.borrow().as_ref().unwrap().deadline);
+            let deadline = REQUEST.with(|slot| slot.borrow().as_ref().unwrap().deadline.unwrap());
             clear_observations();
-            let same_deadline = REQUEST.with(|slot| slot.borrow().as_ref().unwrap().deadline);
+            let same_deadline = REQUEST.with(|slot| slot.borrow().as_ref().unwrap().deadline.unwrap());
             assert_eq!(deadline, same_deadline);
             assert!(
                 deadline.saturating_duration_since(Instant::now()) <= Duration::from_secs(seconds)

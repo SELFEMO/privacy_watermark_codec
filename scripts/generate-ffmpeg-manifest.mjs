@@ -14,6 +14,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { binaryMatchesPlatform } from "./binary-platform.mjs";
 
 const strict = process.argv.includes("--strict");
 const targetPlatformIndex = process.argv.indexOf("--target-platform");
@@ -267,7 +268,22 @@ if (!existsSync(ffmpegRoot)) {
 ensureMetadataFiles();
 
 const buildPlatform = requiredPlatformKey();
+function validateRuntime(platform) {
+  for (const file of platformDefinitions[platform] || []) {
+    const path = join(ffmpegRoot, platform, file);
+    if (!existsSync(path)) continue;
+    const bytes = readFileSync(path);
+    if (bytes.subarray(0, 42).toString('utf8').startsWith('version https://git-lfs.github.com/spec/v1')) {
+      throw new Error(`Git LFS pointer instead of ${path}; run git lfs pull to fetch the binary.`);
+    }
+    if (!binaryMatchesPlatform(bytes, buildPlatform)) throw new Error(`Invalid executable format or architecture for ${buildPlatform}: ${path}`);
+  }
+}
+// 自动补齐前先检查已有文件，避免 Git LFS 指针被 PATH 副本静默覆盖。
+// Inspect existing files before bootstrap so a PATH copy cannot silently overwrite an LFS pointer.
+if (strict) validateRuntime(resolveRuntimePlatform(buildPlatform));
 bootstrapCurrentPlatformRuntimeFromPath(buildPlatform);
+if (strict) validateRuntime(resolveRuntimePlatform(buildPlatform));
 
 const platforms = {};
 let populatedPlatformCount = 0;

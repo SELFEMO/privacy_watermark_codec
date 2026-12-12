@@ -25,8 +25,8 @@ pub enum CoreError {
     #[error("图像尺寸不足；编码至少需要 256×256 像素，受攻击媒体解码至少需保留 128×128 像素")]
     ImageTooSmall,
 
-    #[error("图像像素数超过 64,000,000 上限，请缩小后再处理")]
-    ImageTooLarge,
+    #[error("图像像素数 {pixels} 超过上限 {limit} / Image pixel count {pixels} exceeds limit {limit}")]
+    ImageTooLarge { pixels: u64, limit: u64 },
 
     #[error("扫描文件超过 80,000,000 字节上限")]
     ScanFileTooLarge,

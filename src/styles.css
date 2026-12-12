@@ -535,11 +535,19 @@ h1 { margin: 0; color: var(--text-strong); font-size: clamp(38px, 3.35vw, 56px);
 .scan-item { padding: 13px; border-radius: 14px; background: rgba(14, 25, 41, 0.92); border: 1px solid rgba(94, 125, 167, 0.18); }
 .scan-summary { margin: 11px 0 8px; color: #d7e5f6; line-height: 1.55; font-size: var(--font-md); }
 .detection-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+/* 末行只有一条检测结果时让它占满整行，避免长水印信息挤在左半边。 */
+/* Let a lone result fill the last row so long watermark details are not squeezed into the left column. */
+.detection-list > article:last-child:nth-child(odd) { grid-column: 1 / -1; }
+@media (max-width: 760px) {
+  .detection-list { grid-template-columns: minmax(0, 1fr); }
+}
 .detection-list article { min-width: 0; padding: 10px; border-radius: 11px; background: rgba(8, 18, 29, 0.92); }
 .detection-list div { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .detection-list strong { min-width: 0; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-sm); }
 .detection-list span { color: #90a6bb; font-size: var(--font-xxs); white-space: nowrap; }
-.detection-list p { margin: 8px 0 0; height: 92px; overflow: hidden; color: #cfe0f1; font-size: var(--font-xs); line-height: 1.5; word-break: break-word; }
+/* 短正文按内容收起，只有超过原高度上限的元数据才需要滚动查看。 */
+/* Let short text size itself to its content and scroll only metadata that exceeds the original height limit. */
+.detection-list p { margin: 8px 0 0; max-height: 92px; overflow: auto; color: #cfe0f1; font-size: var(--font-xs); line-height: 1.5; word-break: break-word; }
 
 .status-card {
   margin-top: 14px;
@@ -844,7 +852,7 @@ footer { display: flex; justify-content: flex-start; gap: 20px; flex: 0 0 auto; 
 :root[data-density="compact"] .brand-mark { width: 70px; height: 70px; }
 :root[data-density="compact"] .field textarea { height: 118px; }
 :root[data-density="compact"] .key-card { min-height: 64px; }
-:root[data-density="compact"] .detection-list p { height: 76px; }
+:root[data-density="compact"] .detection-list p { max-height: 76px; }
 
 @media (min-width: 1600px) and (min-height: 950px) {
   :root { --shell-max-width: 1720px; }

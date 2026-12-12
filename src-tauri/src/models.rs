@@ -28,6 +28,8 @@ pub struct EncodeItemResult {
     pub media_type: MediaType,
     pub psnr: Option<f64>,
     pub frame_count: Option<usize>,
+    pub worst_frame_index: Option<usize>,
+    pub worst_frame_psnr_db: Option<f64>,
     pub succeeded: bool,
     pub error: Option<String>,
 }
@@ -39,6 +41,8 @@ pub struct EncodeResponse {
     pub items: Vec<EncodeItemResult>,
     pub shared_key_path: Option<String>,
     pub manifest_path: Option<String>,
+    pub manifest_error: Option<String>,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -74,6 +78,14 @@ pub struct TimelineAnomalyRange {
     pub count: usize,
 }
 
+// 像素数单独传递，前端可用当前语言显示实际值和限制，而不依赖解析错误文本。
+// Passing pixel counts separately lets the frontend show the actual value and limit in the current language without parsing error text.
+#[derive(Debug, Clone, Serialize)]
+pub struct ImagePixels {
+    pub actual: u64,
+    pub limit: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DecodeItemResult {
@@ -82,6 +94,8 @@ pub struct DecodeItemResult {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_pixels: Option<ImagePixels>,
     pub media_type: MediaType,
     pub text: String,
     pub integrity: IntegrityStatus,
@@ -99,6 +113,8 @@ pub struct DecodeItemResult {
     pub replaced_frames: Option<usize>,
     pub unreadable_frames: Option<usize>,
     pub transformed_frames: Option<usize>,
+    pub all_frames_authenticated: Option<bool>,
+    pub uncertain_frames: Option<usize>,
     pub timeline_anomalies: Vec<TimelineAnomalyRange>,
     pub tamper_regions: Vec<TamperRegion>,
     pub sync_registration: Option<SyncRegistration>,
@@ -136,6 +152,10 @@ pub struct ScanItemResult {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_pixels: Option<ImagePixels>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -150,6 +170,7 @@ pub struct VerifyEvidenceRequest {
     pub manifest_path: String,
     pub key_file: Option<String>,
     pub custom_password: Option<String>,
+    pub selected_file_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]

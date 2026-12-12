@@ -2695,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "privacy-watermark-codec"
-version = "0.3.1"
+version = "0.3.3"
 dependencies = [
  "chrono",
  "serde",
@@ -4562,7 +4562,7 @@ dependencies = [
 
 [[package]]
 name = "watermark-core"
-version = "0.3.1"
+version = "0.3.3"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",

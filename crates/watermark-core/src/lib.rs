@@ -9,11 +9,13 @@ pub mod payload;
 pub mod scan;
 pub mod sync;
 pub mod watermark;
+pub use watermark::calculate_rgb_psnr_between_image_files;
 
 pub use error::{CoreError, Result};
 pub use fingerprint::{PartitionFingerprint, TamperRegion};
 pub use keyfile::{KeyFile, KeyMode, KeySource, WatermarkKey};
 pub use scan::{scan_image_file, PrivacyScanDetection, PrivacyScanReport, PrivacyScanStatus};
+pub use scan::scan_image_file_with_cancellation;
 pub use sync::SyncRegistration;
 pub use watermark::{
     embed_image_file, embed_image_file_with_auto_strength, extract_image_file,

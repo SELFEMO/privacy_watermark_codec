@@ -1,8 +1,8 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     ffi::OsString,
     fs,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
@@ -10,12 +10,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde::Deserialize;
 use tracing::info;
 use walkdir::WalkDir;
 use watermark_core::{
-    crypto::random_bytes, embed_image_file_with_auto_strength, extract_image_file_with_recovery,
-    CoreError, EmbedOptions, ExtractOptions, IntegrityStatus, KeySource, RecoveryMode,
-    RecoveryOptions, SyncRegistration, TamperRegion, TemporalContext, WatermarkKey,
+    calculate_rgb_psnr_between_image_files, crypto::random_bytes,
+    embed_image_file_with_auto_strength, extract_image_file_with_recovery, CoreError, EmbedOptions,
+    ExtractOptions, IntegrityStatus, KeySource, RecoveryMode, RecoveryOptions, SyncRegistration,
+    TamperRegion, TemporalContext, WatermarkKey,
 };
 
 use crate::{
@@ -30,16 +32,11 @@ use crate::{
 use tauri::AppHandle;
 
 const MAX_VIDEO_PIXEL_FRAMES: u64 = 1920 * 1080 * 8_000;
+const MIN_VIDEO_PSNR_DB: f64 = 40.0;
+const TIMELINE_TICKS_PER_SECOND: i64 = 1_000_000;
 
 pub fn effective_video_strength(ui: f32) -> f32 {
     ui.clamp(3.0, 20.0)
-}
-
-pub(crate) fn video_frame_failure_aborts_clip(failed_frames: usize, total_frames: usize) -> bool {
-    // 只按整段失败率中止；连续暗场贴线帧不应在失败率仍低于 10% 时毁掉整段。
-    // Abort only on clip-wide failure rate; a streak of dark near-miss frames must not kill the clip while the rate is still under 10%.
-    let total = total_frames.max(1) as f64;
-    (failed_frames as f64 / total) > 0.10
 }
 
 pub(crate) fn ffmpeg_input_arg(path: &Path) -> OsString {
@@ -160,6 +157,8 @@ impl VideoProgressContext {
 #[derive(Debug, Clone)]
 pub struct VideoEncodeReport {
     pub frame_count: usize,
+    pub worst_frame_index: usize,
+    pub worst_frame_psnr_db: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -170,7 +169,9 @@ pub struct VideoDecodeReport {
     pub frame_count: usize,
     pub expected_frame_count: Option<usize>,
     pub valid_frames: usize,
+    pub all_frames_authenticated: bool,
     pub modified_frames: usize,
+    pub uncertain_frames: usize,
     pub missing_frames: usize,
     pub inserted_frames: usize,
     pub deleted_frames: usize,
@@ -199,13 +200,9 @@ pub fn encode_video(
     let work_dir = storage::create_work_dir("video_encode").map_err(|error| error.to_string())?;
     let source_frames = work_dir.path().join("source");
     let marked_frames = work_dir.path().join("marked");
-    fs::create_dir_all(&source_frames).map_err(|error| error.to_string())?;
     fs::create_dir_all(&marked_frames).map_err(|error| error.to_string())?;
 
     info!(input = %input.display(), "开始使用 FFmpeg 解码视频帧");
-    let input_duration_seconds = probe_media_duration_seconds(&tools.ffprobe, input)
-        .ok()
-        .flatten();
     progress.emit(
         app,
         "extracting-video-frames",
@@ -214,51 +211,23 @@ pub fn encode_video(
         0,
         0,
     );
-    run_ffmpeg_with_progress(
+    let probe = probe_video(&tools.ffprobe, input, cancellation)?;
+    let source = extract_video_frames(
         app,
         &progress,
         cancellation,
+        &tools.ffmpeg,
+        input,
+        &source_frames,
+        Some(&probe),
+        true,
         "extracting-video-frames",
         "FFmpeg 正在抽取视频帧，输出会先写入临时工作区",
         0.04,
         0.28,
-        0,
-        0,
-        Some(source_frames.clone()),
-        input_duration_seconds,
-        &tools.ffmpeg,
-        [
-            OsString::from("-hide_banner"),
-            OsString::from("-loglevel"),
-            OsString::from("warning"),
-            OsString::from("-nostats"),
-            OsString::from("-progress"),
-            OsString::from("pipe:1"),
-            OsString::from("-y"),
-            OsString::from("-i"),
-            ffmpeg_input_arg(input),
-            OsString::from("-vsync"),
-            OsString::from("0"),
-            source_frames.join("frame_%09d.png").into_os_string(),
-        ],
     )?;
-
-    cancellation.check()?;
-    let frames = sorted_png_files(&source_frames);
-    if frames.is_empty() {
-        return Err("FFmpeg 未能从视频中解码出任何画面帧".into());
-    }
-    let first_png = &frames[0];
-    let (frame_width, frame_height) = probe_png_size(first_png)?;
-    if exceeds_max_video_pixel_frames(frame_width, frame_height, frames.len()) {
-        return Err(format!(
-            "视频像素帧预算超限：{}×{}×{} 超过允许的 {}，请缩短视频或降低分辨率",
-            frame_width,
-            frame_height,
-            frames.len(),
-            MAX_VIDEO_PIXEL_FRAMES
-        ));
-    }
+    let frames = &source.files;
+    let timeline = write_concat_timeline(&source, &probe, &marked_frames)?;
     progress.emit(
         app,
         "processing-video-frames",
@@ -272,12 +241,10 @@ pub fn encode_video(
     let clip_id = random_bytes::<16>();
     let frame_count = u32::try_from(frames.len()).map_err(|_| "视频帧数超出协议范围".to_owned())?;
     let video_strength = effective_video_strength(strength);
-    let mut failed_frames = 0usize;
-    let mut consecutive_failures = 0usize;
     for (chunk_index, chunk) in frames.chunks(parallelism).enumerate() {
         cancellation.check()?;
         let start_index = chunk_index * parallelism;
-        let chunk_results = thread::scope(|scope| {
+        thread::scope(|scope| {
             let mut handles = Vec::with_capacity(chunk.len());
             for (offset, frame) in chunk.iter().enumerate() {
                 let frame = frame.clone();
@@ -300,44 +267,27 @@ pub fn encode_video(
                             frame_count,
                         }),
                     };
-                    match embed_image_file_with_auto_strength(&frame, &output_frame, &options) {
-                        Ok(_) => Ok(()),
-                        Err(error) => {
-                            // 单帧失败时复制原帧以保住封装序列，直到失败率或连续失败触发整段中止。
-                            // A failed frame is copied unmarked so the mux sequence stays intact until the failure rate or streak aborts the clip.
-                            fs::copy(&frame, &output_frame)
-                                .map_err(|copy_error| copy_error.to_string())?;
-                            Err(error.to_string())
-                        }
-                    }
+                    embed_image_file_with_auto_strength(&frame, &output_frame, &options)
                 }));
             }
 
-            let mut results = Vec::with_capacity(handles.len());
-            for handle in handles {
-                results.push(
-                    handle
-                        .join()
-                        .map_err(|_| "视频帧编码线程异常终止".to_owned())?,
-                );
-            }
-            Ok::<Vec<Result<(), String>>, String>(results)
-        })?;
-        for result in chunk_results {
-            match result {
-                Ok(()) => consecutive_failures = 0,
-                Err(error) => {
-                    failed_frames += 1;
-                    consecutive_failures += 1;
-                    if video_frame_failure_aborts_clip(failed_frames, frames.len()) {
-                        return Err(format!(
-                            "视频逐帧嵌入失败过多（失败 {failed_frames}/{}，连续 {consecutive_failures}）。{error}",
-                            frames.len()
-                        ));
-                    }
+            let mut failure = None;
+            for (offset, handle) in handles.into_iter().enumerate() {
+                let frame_number = start_index + offset + 1;
+                let result = handle
+                    .join()
+                    .map_err(|_| format!("第 {frame_number} 帧编码线程异常终止"))
+                    .and_then(|result| {
+                        result.map_err(|error| format!("第 {frame_number} 帧水印嵌入失败：{error}"))
+                    });
+                // 等待已经启动的线程并保留最早失败的帧号，只有每帧嵌入成功才封装。
+                // Join the workers already started and retain the earliest failure; mux only after every frame embeds.
+                if let Err(error) = result {
+                    failure.get_or_insert(error);
                 }
             }
-        }
+            failure.map_or(Ok(()), Err)
+        })?;
         cancellation.check()?;
 
         let processed = ((chunk_index + 1) * parallelism).min(frames.len());
@@ -359,16 +309,15 @@ pub fn encode_video(
     }
 
     cancellation.check()?;
-    let frame_rate = probe_frame_rate(&tools.ffprobe, input)?;
-    info!(frame_rate = %frame_rate, frames = frames.len(), "开始重新编码视频并复制音轨");
-    // 使用 H.264 lossless + yuv444p 是为了尽量保留亮度频域系数，否则本软件刚生成的视频也可能在再次解码时丢失水印。
-    // H.264 lossless with yuv444p preserves luminance-frequency coefficients as much as possible; otherwise even videos generated by this app may lose the watermark during decoding.
+    info!(frames = frames.len(), "开始按源视频时间戳封装并复制音轨");
+    // 无损 RGB H.264 避免颜色空间往返影响水印和逐帧 RGB PSNR。
+    // Lossless RGB H.264 avoids a color-space round trip that can alter the watermark and frame RGB PSNR.
     progress.emit(
         app,
         "muxing-video",
         "正在重新封装视频并复制音轨",
         0.86,
-        frames.len(),
+        0,
         frames.len(),
     );
     run_ffmpeg_with_progress(
@@ -378,11 +327,11 @@ pub fn encode_video(
         "muxing-video",
         "FFmpeg 正在重新封装输出视频",
         0.86,
-        0.98,
+        0.91,
+        0,
         frames.len(),
-        frames.len(),
-        None,
-        input_duration_seconds,
+        false,
+        probe.duration_seconds(),
         &tools.ffmpeg,
         [
             OsString::from("-hide_banner"),
@@ -392,10 +341,18 @@ pub fn encode_video(
             OsString::from("-progress"),
             OsString::from("pipe:1"),
             OsString::from("-y"),
-            OsString::from("-framerate"),
-            OsString::from(frame_rate),
+            OsString::from("-copyts"),
+            OsString::from("-start_at_zero"),
+            OsString::from("-itsoffset"),
+            OsString::from(ffmpeg_seconds(timeline.start)),
+            OsString::from("-f"),
+            OsString::from("concat"),
+            // concat 需要 -safe 0 才能读取时基选项，列表只含程序生成的 PNG 文件名。
+            // Concat needs -safe 0 for its time-base option; the list only contains application-generated PNG names.
+            OsString::from("-safe"),
+            OsString::from("0"),
             OsString::from("-i"),
-            marked_frames.join("frame_%09d.png").into_os_string(),
+            timeline.path.into_os_string(),
             OsString::from("-i"),
             ffmpeg_input_arg(input),
             OsString::from("-map"),
@@ -403,42 +360,53 @@ pub fn encode_video(
             OsString::from("-map"),
             OsString::from("1:a?"),
             OsString::from("-c:v"),
-            OsString::from("libx264"),
+            OsString::from("libx264rgb"),
             OsString::from("-preset"),
             OsString::from("medium"),
             OsString::from("-crf"),
             OsString::from("0"),
             OsString::from("-pix_fmt"),
-            OsString::from("yuv444p"),
+            OsString::from("rgb24"),
+            OsString::from("-fps_mode"),
+            OsString::from("passthrough"),
+            OsString::from("-enc_time_base"),
+            OsString::from("1/1000000"),
+            OsString::from("-bf"),
+            OsString::from("0"),
+            OsString::from("-bsf:v"),
+            OsString::from(format!(
+                "setts=duration=if(eq(N\\,{})\\,{}\\,DURATION)",
+                frames.len() - 1,
+                timeline.last_duration
+            )),
             OsString::from("-c:a"),
             OsString::from("copy"),
-            OsString::from("-shortest"),
+            OsString::from("-avoid_negative_ts"),
+            OsString::from("disabled"),
+            OsString::from("-video_track_timescale"),
+            OsString::from("1000000"),
+            OsString::from("-movie_timescale"),
+            OsString::from("1000000"),
             output.as_os_str().to_owned(),
         ],
     )?;
 
-    verify_watermarked_video_frames(
+    let report = verify_watermarked_video_frames(
         app,
         &tools.ffmpeg,
         output,
+        &work_dir.path().join("verified"),
+        &source,
+        text,
         key,
-        frames.len(),
+        clip_id,
+        timeline.last_duration,
         &progress,
         cancellation,
     )?;
 
-    progress.emit(
-        app,
-        "completed-file",
-        "当前视频编码完成",
-        1.0,
-        frames.len(),
-        frames.len(),
-    );
     info!(output = %output.display(), frames = frames.len(), "视频水印编码完成");
-    Ok(VideoEncodeReport {
-        frame_count: frames.len(),
-    })
+    Ok(report)
 }
 
 pub fn decode_video(
@@ -453,11 +421,6 @@ pub fn decode_video(
     let tools = ffmpeg::bundled_tools(app)?;
     let work_dir = storage::create_work_dir("video_decode").map_err(|error| error.to_string())?;
     let frames_dir = work_dir.path().join("frames");
-    fs::create_dir_all(&frames_dir).map_err(|error| error.to_string())?;
-
-    let input_duration_seconds = probe_media_duration_seconds(&tools.ffprobe, input)
-        .ok()
-        .flatten();
     progress.emit(
         app,
         "extracting-video-frames",
@@ -466,40 +429,22 @@ pub fn decode_video(
         0,
         0,
     );
-    run_ffmpeg_with_progress(
+    let probe = probe_video(&tools.ffprobe, input, cancellation)?;
+    let frames = extract_video_frames(
         app,
         &progress,
         cancellation,
+        &tools.ffmpeg,
+        input,
+        &frames_dir,
+        Some(&probe),
+        false,
         "extracting-video-frames",
         "FFmpeg 正在抽取待检测视频帧，输出会先写入临时工作区",
         0.04,
         0.28,
-        0,
-        0,
-        Some(frames_dir.clone()),
-        input_duration_seconds,
-        &tools.ffmpeg,
-        [
-            OsString::from("-hide_banner"),
-            OsString::from("-loglevel"),
-            OsString::from("warning"),
-            OsString::from("-nostats"),
-            OsString::from("-progress"),
-            OsString::from("pipe:1"),
-            OsString::from("-y"),
-            OsString::from("-i"),
-            ffmpeg_input_arg(input),
-            OsString::from("-vsync"),
-            OsString::from("0"),
-            frames_dir.join("frame_%09d.png").into_os_string(),
-        ],
-    )?;
-
-    cancellation.check()?;
-    let frames = sorted_png_files(&frames_dir);
-    if frames.is_empty() {
-        return Err("FFmpeg 未能从视频中解码出任何画面帧".into());
-    }
+    )?
+    .files;
     progress.emit(
         app,
         "checking-video-frames",
@@ -713,7 +658,7 @@ pub fn decode_video(
         .map(|(_, _, count)| *count as usize);
     let mut temporal_observations = vec![None; reports.len()];
     let mut legacy_valid_frames = 0_usize;
-    let mut modified_frames = 0_usize;
+    let mut frame_integrity = VideoFrameIntegrity::default();
     let mut transformed_frames = 0_usize;
     let mut corrected_codewords = 0_usize;
     let mut tamper_regions = Vec::new();
@@ -754,9 +699,7 @@ pub fn decode_video(
         }
 
         corrected_codewords += report.corrected_codewords;
-        if report.integrity != IntegrityStatus::Intact {
-            modified_frames += 1;
-        }
+        frame_integrity.observe(report.integrity);
         if !report.sync_registration.is_identity() {
             transformed_frames += 1;
             sync_registration.get_or_insert(report.sync_registration);
@@ -809,33 +752,19 @@ pub fn decode_video(
         || duplicate_frames > 0
         || out_of_order_frames > 0
         || replaced_frames > 0;
-    let integrity = if expected_temporal.is_none() {
-        // 旧视频没有帧序号、总帧数和片段 ID，因此即使每帧文本一致，也不能证明中间没有删帧或重复帧。
-        // Legacy video lacks frame index, total count, and clip ID, so matching text on every frame cannot prove that no middle frame was dropped or duplicated.
-        if replaced_frames > 0 || modified_frames > 0 || transformed_frames > 0 {
-            IntegrityStatus::Modified
-        } else {
-            IntegrityStatus::Uncertain
-        }
-    } else if has_timeline_attack || modified_frames > 0 || transformed_frames > 0 {
-        IntegrityStatus::Modified
-    } else {
-        IntegrityStatus::Intact
-    };
+    let (all_frames_authenticated, integrity) = frame_integrity.summarize(
+        expected_frame_count,
+        valid_frames,
+        frames.len(),
+        has_timeline_attack,
+        transformed_frames,
+    );
 
     let text = expected_temporal
         .as_ref()
         .map(|(text, _, _)| text.clone())
         .or(expected_legacy_text)
         .unwrap_or_default();
-    progress.emit(
-        app,
-        "completed-file",
-        "当前视频解码检测完成",
-        1.0,
-        frames.len(),
-        frames.len(),
-    );
     Ok(VideoDecodeReport {
         text,
         integrity,
@@ -843,7 +772,9 @@ pub fn decode_video(
         frame_count: frames.len(),
         expected_frame_count,
         valid_frames,
-        modified_frames,
+        all_frames_authenticated,
+        modified_frames: frame_integrity.modified,
+        uncertain_frames: frame_integrity.uncertain,
         missing_frames,
         inserted_frames,
         deleted_frames,
@@ -856,6 +787,48 @@ pub fn decode_video(
         tamper_regions,
         sync_registration,
     })
+}
+
+#[derive(Default)]
+struct VideoFrameIntegrity {
+    modified: usize,
+    uncertain: usize,
+}
+
+impl VideoFrameIntegrity {
+    fn observe(&mut self, integrity: IntegrityStatus) {
+        match integrity {
+            IntegrityStatus::Modified => self.modified += 1,
+            IntegrityStatus::Uncertain => self.uncertain += 1,
+            IntegrityStatus::Intact => {}
+        }
+    }
+
+    fn summarize(
+        &self,
+        expected_frame_count: Option<usize>,
+        valid_frames: usize,
+        physical_frames: usize,
+        has_timeline_attack: bool,
+        transformed_frames: usize,
+    ) -> (bool, IntegrityStatus) {
+        // 水印认证与内容指纹分别判定。旧视频可认证所有现存帧正文，原始时序仍为不确定。
+        // Authentication and fingerprint integrity are independent. Legacy text may authenticate in every present frame while original chronology remains uncertain.
+        let all_frames_authenticated = match expected_frame_count {
+            Some(expected) => {
+                !has_timeline_attack && valid_frames == expected && expected == physical_frames
+            }
+            None => valid_frames == physical_frames,
+        };
+        let integrity = if has_timeline_attack || self.modified > 0 || transformed_frames > 0 {
+            IntegrityStatus::Modified
+        } else if expected_frame_count.is_none() || self.uncertain > 0 {
+            IntegrityStatus::Uncertain
+        } else {
+            IntegrityStatus::Intact
+        };
+        (all_frames_authenticated, integrity)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -1349,19 +1322,19 @@ fn run_ffmpeg_with_progress<I>(
     end_fraction: f64,
     current: usize,
     total: usize,
-    observed_output_dir: Option<PathBuf>,
+    capture_frames: bool,
     media_duration_seconds: Option<f64>,
     program: &Path,
     args: I,
-) -> Result<(), String>
+) -> Result<Vec<FrameTiming>, String>
 where
     I: IntoIterator<Item = OsString>,
 {
     cancellation.check()?;
-    let args: Vec<OsString> = args.into_iter().collect();
     ensure_program_executable(program)?;
     let mut child = hidden_command(program)
-        .args(&args)
+        .args(args)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1378,12 +1351,38 @@ where
             }
         }
     });
+    let (failure_tx, failure_rx) = mpsc::channel();
     let stderr_reader = thread::spawn(move || {
-        let mut buffer = Vec::new();
-        if let Some(mut stderr) = stderr {
-            let _ = stderr.read_to_end(&mut buffer);
+        let mut diagnostics = VecDeque::new();
+        let mut frames = Vec::new();
+        let mut pixel_frames = 0u64;
+        for bytes in BufReader::new(stderr.expect("FFmpeg stderr is piped"))
+            .split(b'\n')
+            .map_while(Result::ok)
+        {
+            let decoded = String::from_utf8_lossy(&bytes);
+            let line = decoded.trim_end();
+            if let Some(frame) = capture_frames.then(|| parse_frame_timing(line)).flatten() {
+                pixel_frames =
+                    pixel_frames.saturating_add(video_pixel_frames(frame.width, frame.height, 1));
+                if pixel_frames > MAX_VIDEO_PIXEL_FRAMES {
+                    let _ = failure_tx.send(video_budget_error(pixel_frames, frames.len() + 1));
+                    break;
+                }
+                frames.push(frame);
+            } else if !line.contains("Parsed_showinfo_") {
+                // 逐帧跟踪会生成大量诊断行，保留最近的工具上下文用于解释失败。
+                // Frame tracking is verbose; retain recent tool diagnostics to explain failures.
+                if diagnostics.len() == 24 {
+                    diagnostics.pop_front();
+                }
+                diagnostics.push_back(line.to_owned());
+            }
         }
-        String::from_utf8_lossy(&buffer).trim().to_owned()
+        (
+            frames,
+            diagnostics.into_iter().collect::<Vec<_>>().join("\n"),
+        )
     });
 
     let started_at = Instant::now();
@@ -1392,26 +1391,27 @@ where
         .filter(|value| *value > 0.0)
         .map(|value| value * 1_000_000.0);
     let mut latest_ratio = 0.0_f64;
-    let mut latest_frame = None;
     let mut observed_count = current;
-    let mut next_directory_probe = Instant::now() + Duration::from_secs(5);
 
     loop {
-        if cancellation.is_cancelled() {
-            // 取消时主动杀掉 FFmpeg 子进程，否则 Rust 任务返回后外部进程仍可能继续占用磁盘并写临时帧。
-            // On cancellation the FFmpeg child is killed explicitly so it cannot keep using disk or writing temporary frames after Rust returns.
+        let failure = cancellation
+            .check()
+            .err()
+            .or_else(|| failure_rx.try_recv().ok());
+        if let Some(error) = failure {
+            // 取消或超预算时结束并回收子进程，保证临时目录停止写入。
+            // Stop and reap the child on cancellation or budget exhaustion so temporary frame writes cease.
             let _ = child.kill();
             let _ = child.wait();
             let _ = stdout_reader.join();
             let _ = stderr_reader.join();
-            return Err("任务已取消".into());
+            return Err(error);
         }
 
         // FFmpeg 已提供帧计数；只合并最新状态并按心跳发送，避免每一行进度都遍历不断增长的帧目录。
         // FFmpeg already reports frame counts; coalescing state into heartbeat events avoids rescanning a growing directory for every progress line.
         while let Ok(line) = progress_rx.try_recv() {
             if let Some(frame) = parse_ffmpeg_frame_count(&line) {
-                latest_frame = Some(frame);
                 observed_count = frame;
             }
             if let Some(ratio) = parse_ffmpeg_progress_ratio(&line, duration_micros) {
@@ -1419,25 +1419,39 @@ where
             }
         }
 
-        if let Some(status) = child
-            .try_wait()
-            .map_err(|error| format!("等待 {} 执行结果失败：{error}", program.display()))?
-        {
+        let status = match child.try_wait() {
+            Ok(status) => status,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!("等待 {} 执行结果失败：{error}", program.display()));
+            }
+        };
+        if let Some(status) = status {
             let _ = stdout_reader.join();
-            let stderr = stderr_reader.join().unwrap_or_else(|_| String::new());
+            let (frames, stderr) = stderr_reader
+                .join()
+                .map_err(|_| "FFmpeg 诊断读取线程异常终止".to_owned())?;
+            cancellation.check()?;
+            if let Ok(error) = failure_rx.try_recv() {
+                return Err(error);
+            }
             if status.success() {
+                let finished_frames = if capture_frames { frames.len() } else { total };
                 progress.emit(
                     app,
                     phase,
                     heartbeat_message,
                     end_fraction,
-                    observed_count,
-                    total,
+                    finished_frames,
+                    if total == 0 { finished_frames } else { total },
                 );
-                return Ok(());
+                return Ok(frames);
             }
             return Err(format!(
-                "FFmpeg 命令执行失败（退出码 {:?}）：{}",
+                "FFmpeg 命令执行失败（已处理 {observed_count} 帧，退出码 {:?}）：{}",
                 status.code(),
                 stderr
             ));
@@ -1448,17 +1462,11 @@ where
             // 抽帧和封装有时不能稳定输出逐行进度，因此仍保留心跳事件，避免界面看起来像完全卡死。
             // Extraction and muxing do not always emit stable line-by-line progress, so heartbeat updates remain as a fallback to avoid a frozen-looking UI.
             let file_fraction = start_fraction + (end_fraction - start_fraction) * latest_ratio;
-            if latest_frame.is_none() && Instant::now() >= next_directory_probe {
-                observed_count = observed_output_dir
-                    .as_deref()
-                    .map(count_png_files)
-                    .unwrap_or(current);
-                next_directory_probe = Instant::now() + Duration::from_secs(5);
-            }
-            let generated_suffix = observed_output_dir
-                .as_ref()
-                .map(|_| format!("，已生成 {observed_count} 帧"))
-                .unwrap_or_default();
+            let generated_suffix = if capture_frames {
+                format!("，已生成 {observed_count} 帧")
+            } else {
+                String::new()
+            };
             progress.emit(
                 app,
                 phase,
@@ -1470,26 +1478,8 @@ where
             next_heartbeat = Instant::now() + Duration::from_millis(500);
         }
 
-        thread::sleep(Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(50));
     }
-}
-
-fn count_png_files(directory: &Path) -> usize {
-    fs::read_dir(directory)
-        .map(|entries| {
-            entries
-                .filter_map(std::result::Result::ok)
-                .filter(|entry| {
-                    entry
-                        .path()
-                        .extension()
-                        .and_then(|value| value.to_str())
-                        .map(|extension| extension.eq_ignore_ascii_case("png"))
-                        .unwrap_or(false)
-                })
-                .count()
-        })
-        .unwrap_or(0)
 }
 
 fn parse_ffmpeg_frame_count(line: &str) -> Option<usize> {
@@ -1508,124 +1498,390 @@ fn parse_ffmpeg_progress_ratio(line: &str, duration_micros: Option<f64>) -> Opti
     Some((value / duration_micros).clamp(0.0, 1.0))
 }
 
-fn probe_media_duration_seconds(ffprobe: &Path, input: &Path) -> Result<Option<f64>, String> {
-    ensure_program_executable(ffprobe)?;
-    let output = hidden_command(ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-        ])
-        .arg(ffmpeg_input_arg(input))
-        .output()
-        .map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if raw.is_empty() {
-        return Ok(None);
-    }
-    Ok(raw.parse::<f64>().ok())
+#[derive(Deserialize)]
+struct VideoProbe {
+    streams: Vec<VideoStream>,
+    format: VideoFormat,
 }
 
-fn probe_frame_rate(ffprobe: &Path, input: &Path) -> Result<String, String> {
+#[derive(Deserialize)]
+struct VideoStream {
+    width: u32,
+    height: u32,
+    nb_frames: Option<String>,
+    start_time: Option<String>,
+    duration: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VideoFormat {
+    start_time: Option<String>,
+    duration: Option<String>,
+}
+
+impl VideoProbe {
+    fn frame_count(&self) -> Option<usize> {
+        self.streams[0].nb_frames.as_deref()?.parse().ok()
+    }
+
+    fn duration_seconds(&self) -> Option<f64> {
+        self.format.duration.as_deref()?.parse().ok()
+    }
+
+    fn video_end(&self) -> Option<i64> {
+        let stream = &self.streams[0];
+        let start = seconds_to_ticks(stream.start_time.as_deref()?)?;
+        let format_start = self
+            .format
+            .start_time
+            .as_deref()
+            .and_then(seconds_to_ticks)
+            .unwrap_or(0);
+        Some(start - format_start + seconds_to_ticks(stream.duration.as_deref()?)?)
+    }
+}
+
+fn seconds_to_ticks(raw: &str) -> Option<i64> {
+    let seconds = raw.parse::<f64>().ok()?;
+    seconds
+        .is_finite()
+        .then(|| (seconds * TIMELINE_TICKS_PER_SECOND as f64).round() as i64)
+}
+
+fn probe_video(
+    ffprobe: &Path,
+    input: &Path,
+    cancellation: &CancellationToken,
+) -> Result<VideoProbe, String> {
+    cancellation.check()?;
     ensure_program_executable(ffprobe)?;
-    let output = hidden_command(ffprobe)
+    let mut child = hidden_command(ffprobe)
         .args([
             "-v",
             "error",
             "-select_streams",
-            "v:0",
+            "V:0",
             "-show_entries",
-            "stream=avg_frame_rate",
+            "stream=width,height,nb_frames,start_time,duration:format=start_time,duration",
             "-of",
-            "default=noprint_wrappers=1:nokey=1",
+            "json",
         ])
         .arg(ffmpeg_input_arg(input))
-        .output()
-        .map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("无法启动 FFprobe：{error}"))?;
+    let mut stdout = child.stdout.take().expect("FFprobe stdout is piped");
+    let mut stderr = child.stderr.take().expect("FFprobe stderr is piped");
+    let stdout_reader = thread::spawn(move || {
+        let mut data = Vec::new();
+        stdout.read_to_end(&mut data)?;
+        Ok::<_, std::io::Error>(data)
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut data = Vec::new();
+        let _ = stderr.read_to_end(&mut data);
+        data
+    });
+    // 探测阶段和抽帧一样可以等待或取消，管道并行读取以免工具阻塞。
+    // The probe is cancellable like frame extraction, with concurrent pipe reads to avoid blocking the tool.
+    let status = loop {
+        match cancellation.check().and_then(|()| {
+            child
+                .try_wait()
+                .map_err(|error| format!("等待 FFprobe 失败：{error}"))
+        }) {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(error);
+            }
+        }
+    };
+    let stdout = stdout_reader.join();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if !status?.success() {
+        return Err(format!(
+            "FFprobe 无法读取视频信息：{}",
+            String::from_utf8_lossy(&stderr).trim()
+        ));
     }
-    let rate = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if rate.is_empty() || rate == "0/0" {
-        Ok("30".into())
-    } else {
-        Ok(rate)
+    cancellation.check()?;
+    let bytes = stdout
+        .map_err(|_| "FFprobe 输出读取线程异常终止".to_owned())?
+        .map_err(|error| format!("无法读取 FFprobe 输出：{error}"))?;
+    let probe: VideoProbe = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("无法读取 FFprobe 视频信息：{error}"))?;
+    let stream = probe.streams.first().ok_or("找不到可解码的视频流")?;
+    if stream.width == 0 || stream.height == 0 {
+        return Err("FFprobe 无法读取视频尺寸".into());
     }
+    // 先检查已知帧数，缺少帧数的容器在实际抽帧时按像素累计限额。
+    // Preflight known frame counts; containers without a count are limited by actual decoded pixels.
+    let frame_count = probe.frame_count().unwrap_or(1).max(1);
+    if exceeds_max_video_pixel_frames(stream.width, stream.height, frame_count) {
+        return Err(format!(
+            "视频像素帧预算超限：{}×{}×{} 超过允许的 {}，请缩短视频或降低分辨率",
+            stream.width, stream.height, frame_count, MAX_VIDEO_PIXEL_FRAMES
+        ));
+    }
+    Ok(probe)
 }
 
-fn probe_png_size(path: &Path) -> Result<(u32, u32), String> {
-    let bytes = fs::read(path).map_err(|error| error.to_string())?;
-    if bytes.len() < 24 || bytes.get(0..8) != Some(b"\x89PNG\r\n\x1a\n") {
-        return Err("无法读取视频帧尺寸".into());
+#[derive(Clone, Copy, Debug)]
+struct FrameTiming {
+    pts: Option<i64>,
+    duration: Option<i64>,
+    width: u32,
+    height: u32,
+}
+
+fn parse_frame_timing(line: &str) -> Option<FrameTiming> {
+    let (_, fields) = line.split_once("Parsed_showinfo_")?;
+    let (_, fields) = fields.split_once("] ")?;
+    let (_, fields) = fields.split_once("n:")?;
+    let read_field = |name| fields.split_once(name)?.1.split_whitespace().next();
+    let (width, height) = read_field(" s:")?.split_once('x')?;
+    Some(FrameTiming {
+        pts: read_field(" pts:").and_then(|value| value.parse().ok()),
+        duration: read_field(" duration:").and_then(|value| value.parse().ok()),
+        width: width.parse().ok()?,
+        height: height.parse().ok()?,
+    })
+}
+
+fn video_budget_error(pixel_frames: u64, frame_number: usize) -> String {
+    format!("第 {frame_number} 帧超出视频像素帧预算：{pixel_frames} 超过允许的 {MAX_VIDEO_PIXEL_FRAMES}，请缩短视频或降低分辨率")
+}
+
+struct ExtractedFrames {
+    files: Vec<PathBuf>,
+    timings: Vec<FrameTiming>,
+}
+
+fn extract_video_frames(
+    app: &AppHandle,
+    progress: &VideoProgressContext,
+    cancellation: &CancellationToken,
+    ffmpeg: &Path,
+    input: &Path,
+    directory: &Path,
+    probe: Option<&VideoProbe>,
+    strict: bool,
+    phase: &str,
+    message: &str,
+    start_fraction: f64,
+    end_fraction: f64,
+) -> Result<ExtractedFrames, String> {
+    fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    // 时间戳与 PNG 来自同一次顺序解码，在同一微秒时基中按显示顺序一一对应。
+    // Timing and PNGs come from the same sequential decode, paired in display order on a common microsecond time base.
+    let mut args: Vec<OsString> = [
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-y",
+        "-copyts",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    if probe.is_some() {
+        args.push("-start_at_zero".into());
     }
-    let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
-    let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
-    Ok((width, height))
+    if strict {
+        args.push("-xerror".into());
+    }
+    args.extend([OsString::from("-i"), ffmpeg_input_arg(input)]);
+    args.extend(
+        [
+            "-map",
+            "0:V:0",
+            "-vf",
+            "settb=1/1000000,showinfo=checksum=0",
+            "-fps_mode",
+            "passthrough",
+            "-enc_time_base",
+            "1/1000000",
+            "-pix_fmt",
+            "rgb24",
+            "-noautoscale",
+        ]
+        .into_iter()
+        .map(OsString::from),
+    );
+    args.push(directory.join("frame_%09d.png").into_os_string());
+    let timings = run_ffmpeg_with_progress(
+        app,
+        progress,
+        cancellation,
+        phase,
+        message,
+        start_fraction,
+        end_fraction,
+        0,
+        probe.and_then(VideoProbe::frame_count).unwrap_or(0),
+        true,
+        probe.and_then(VideoProbe::duration_seconds),
+        ffmpeg,
+        args,
+    )?;
+    cancellation.check()?;
+    let files = sorted_png_files(directory);
+    if files.is_empty() {
+        return Err("FFmpeg 未能从视频中解码出任何画面帧".into());
+    }
+    if timings.len() != files.len() {
+        return Err(format!(
+            "第 {} 帧起无法配对视频时间戳与画面（{} 个时间戳，{} 个画面）",
+            timings.len().min(files.len()) + 1,
+            timings.len(),
+            files.len()
+        ));
+    }
+    Ok(ExtractedFrames { files, timings })
+}
+
+struct ConcatTimeline {
+    path: PathBuf,
+    start: i64,
+    last_duration: i64,
+}
+
+fn ffmpeg_seconds(ticks: i64) -> String {
+    let absolute = ticks.unsigned_abs();
+    let ticks_per_second = TIMELINE_TICKS_PER_SECOND as u64;
+    let sign = if ticks < 0 { "-" } else { "" };
+    format!(
+        "{sign}{}.{:06}",
+        absolute / ticks_per_second,
+        absolute % ticks_per_second
+    )
+}
+
+fn write_concat_timeline(
+    source: &ExtractedFrames,
+    probe: &VideoProbe,
+    directory: &Path,
+) -> Result<ConcatTimeline, String> {
+    let first = source.timings[0];
+    let start = first.pts.ok_or("第 1 帧缺少显示时间戳")?;
+    let last_index = source.timings.len() - 1;
+    let last = source.timings[last_index];
+    let last_pts = last
+        .pts
+        .ok_or_else(|| format!("第 {} 帧缺少显示时间戳", last_index + 1))?;
+    let last_duration = probe
+        .video_end()
+        .map(|end| end - last_pts)
+        .filter(|duration| *duration > 0)
+        .or(last.duration.filter(|duration| *duration > 0))
+        .ok_or_else(|| format!("第 {} 帧缺少有效的末帧时长", last_index + 1))?;
+
+    let path = directory.join("timings.ffconcat");
+    let file = fs::File::create(&path).map_err(|error| error.to_string())?;
+    let mut writer = std::io::BufWriter::new(file);
+    writeln!(writer, "ffconcat version 1.0").map_err(|error| error.to_string())?;
+    for (index, frame) in source.timings.iter().enumerate() {
+        if (frame.width, frame.height) != (first.width, first.height) {
+            return Err(format!(
+                "第 {} 帧分辨率发生变化，无法保持原始 RGB 尺寸",
+                index + 1
+            ));
+        }
+        let pts = frame
+            .pts
+            .ok_or_else(|| format!("第 {} 帧缺少显示时间戳", index + 1))?;
+        let duration = if let Some(next) = source.timings.get(index + 1) {
+            let next_pts = next
+                .pts
+                .ok_or_else(|| format!("第 {} 帧缺少显示时间戳", index + 2))?;
+            if next_pts <= pts {
+                return Err(format!("第 {} 帧的显示时间戳未递增", index + 2));
+            }
+            next_pts - pts
+        } else {
+            last_duration
+        };
+        // 列表只引用自动生成的相对文件名，逐帧时长保留可变帧率。
+        // The list references only generated relative names, with durations that retain the variable frame rate.
+        writeln!(
+            writer,
+            "file frame_{:09}.png\noption framerate {TIMELINE_TICKS_PER_SECOND}\nduration {}",
+            index + 1,
+            ffmpeg_seconds(duration)
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    writer.flush().map_err(|error| error.to_string())?;
+    Ok(ConcatTimeline {
+        path,
+        start,
+        last_duration,
+    })
 }
 
 fn verify_watermarked_video_frames(
     app: &AppHandle,
     ffmpeg: &Path,
     output: &Path,
+    directory: &Path,
+    source: &ExtractedFrames,
+    text: &str,
     key: &WatermarkKey,
-    frame_count: usize,
+    clip_id: [u8; 16],
+    last_duration: i64,
     progress: &VideoProgressContext,
     cancellation: &CancellationToken,
-) -> Result<(), String> {
-    let work_dir = storage::create_work_dir("video_verify").map_err(|error| error.to_string())?;
-    let mut indices = vec![0, frame_count / 2, frame_count.saturating_sub(1)];
-    indices.sort_unstable();
-    indices.dedup();
-    let select = indices
-        .iter()
-        .map(|index| format!("eq(n\\,{index})"))
-        .collect::<Vec<_>>()
-        .join("+");
-    // 一次顺序解码取得去重后的首中尾样本，避免三次从头读取视频，并沿用可取消的子进程管理。
-    // One sequential decode selects deduplicated first/middle/last samples, avoiding three full-prefix reads and retaining cancellable child-process management.
-    run_ffmpeg_with_progress(
+) -> Result<VideoEncodeReport, String> {
+    let actual = extract_video_frames(
         app,
         progress,
         cancellation,
-        "verifying-video",
-        "正在回读输出视频",
-        0.98,
-        0.99,
-        0,
-        indices.len(),
-        None,
-        None,
         ffmpeg,
-        [
-            OsString::from("-hide_banner"),
-            OsString::from("-loglevel"),
-            OsString::from("error"),
-            OsString::from("-nostats"),
-            OsString::from("-progress"),
-            OsString::from("pipe:1"),
-            OsString::from("-y"),
-            OsString::from("-i"),
-            ffmpeg_input_arg(output),
-            OsString::from("-vf"),
-            OsString::from(format!("select={select}")),
-            OsString::from("-fps_mode"),
-            OsString::from("vfr"),
-            OsString::from("-frames:v"),
-            OsString::from(indices.len().to_string()),
-            work_dir.path().join("check_%03d.png").into_os_string(),
-        ],
+        output,
+        directory,
+        None,
+        true,
+        "verifying-video",
+        "正在顺序回读成品视频的所有帧",
+        0.91,
+        0.94,
     )?;
-    for slot in 1..=indices.len() {
+    let frame_count = source.files.len();
+    if actual.files.len() != frame_count {
+        return Err(format!(
+            "成品第 {} 帧起的数量与源视频不一致（预期 {frame_count} 帧，实际 {} 帧）",
+            actual.files.len().min(frame_count) + 1,
+            actual.files.len()
+        ));
+    }
+    let key_source = KeySource::KeyFile(key.to_key_file());
+    let clip_id_hex = clip_id
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let mut worst_frame_index = 1;
+    let mut worst_frame_psnr_db = f64::INFINITY;
+    for (index, (source_path, actual_path)) in source.files.iter().zip(&actual.files).enumerate() {
         cancellation.check()?;
+        let frame_number = index + 1;
+        let actual_timing = actual.timings[index];
+        if actual_timing.pts != source.timings[index].pts {
+            return Err(format!("成品第 {frame_number} 帧显示时间戳与源视频不一致"));
+        }
+        if frame_number == frame_count && actual_timing.duration != Some(last_duration) {
+            return Err(format!("成品第 {frame_number} 帧结束时间与源视频不一致"));
+        }
         let result = extract_image_file_with_recovery(
-            work_dir.path().join(format!("check_{slot:03}.png")),
-            &KeySource::KeyFile(key.to_key_file()),
+            actual_path,
+            &key_source,
             ExtractOptions {
                 allow_registration: false,
             },
@@ -1635,16 +1891,52 @@ fn verify_watermarked_video_frames(
             },
             |_| Ok(()),
         );
-        match result {
-            Ok(_) => {}
+        let report = match result {
+            Ok(report) => report,
             Err(CoreError::Cancelled) => return Err("任务已取消".into()),
-            Err(_) => {
-                let _ = fs::remove_file(output);
-                return Err("封装后无法回读，未生成密钥".into());
-            }
+            Err(error) => return Err(format!("成品第 {frame_number} 帧水印认证失败：{error}")),
+        };
+        // AEAD 成功后核对正文及完整时序身份，杜绝其他帧或片段代替当前帧通过验收。
+        // After AEAD authentication, match the text and entire temporal identity so another frame or clip cannot stand in for this frame.
+        if report.text != text
+            || !report.temporal.is_some_and(|temporal| {
+                temporal.clip_id_hex == clip_id_hex
+                    && temporal.frame_index as usize == index
+                    && temporal.frame_count as usize == frame_count
+            })
+        {
+            return Err(format!(
+                "成品第 {frame_number} 帧的水印正文或时序身份不一致"
+            ));
         }
+        // 用实际解码的源帧与成品帧计算 RGB PSNR，覆盖封装前嵌入及封装后的最终颜色。
+        // Compare decoded source and final RGB frames so PSNR covers embedding and the final color after muxing.
+        let psnr = calculate_rgb_psnr_between_image_files(source_path, actual_path)
+            .map_err(|error| format!("无法计算成品第 {frame_number} 帧的 RGB PSNR：{error}"))?;
+        if psnr < worst_frame_psnr_db {
+            worst_frame_index = frame_number;
+            worst_frame_psnr_db = psnr;
+        }
+        progress.emit(
+            app,
+            "verifying-video",
+            format!("正在逐帧验证水印和 RGB PSNR：{frame_number}/{frame_count}"),
+            0.94 + 0.05 * frame_number as f64 / frame_count as f64,
+            frame_number,
+            frame_count,
+        );
     }
-    Ok(())
+    cancellation.check()?;
+    if worst_frame_psnr_db <= MIN_VIDEO_PSNR_DB {
+        return Err(format!(
+            "成品第 {worst_frame_index} 帧的 RGB PSNR 为 {worst_frame_psnr_db:.4} dB，必须严格大于 {MIN_VIDEO_PSNR_DB:.0} dB"
+        ));
+    }
+    Ok(VideoEncodeReport {
+        frame_count,
+        worst_frame_index,
+        worst_frame_psnr_db,
+    })
 }
 
 fn sorted_png_files(directory: &Path) -> Vec<PathBuf> {
@@ -1663,6 +1955,37 @@ fn sorted_png_files(directory: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod timeline_tests {
     use super::*;
+
+    #[test]
+    fn frame_integrity_keeps_authentication_uncertainty_and_modification_independent() {
+        let mut content = VideoFrameIntegrity::default();
+        for status in [
+            IntegrityStatus::Intact,
+            IntegrityStatus::Uncertain,
+            IntegrityStatus::Intact,
+        ] {
+            content.observe(status);
+        }
+        assert_eq!((content.modified, content.uncertain), (0, 1));
+        assert_eq!(
+            content.summarize(Some(3), 3, 3, false, 0),
+            (true, IntegrityStatus::Uncertain)
+        );
+        content.observe(IntegrityStatus::Modified);
+        assert_eq!((content.modified, content.uncertain), (1, 1));
+        assert_eq!(
+            content.summarize(Some(4), 4, 4, false, 0),
+            (true, IntegrityStatus::Modified)
+        );
+        assert_eq!(
+            content.summarize(Some(4), 3, 4, true, 0),
+            (false, IntegrityStatus::Modified)
+        );
+        assert_eq!(
+            VideoFrameIntegrity::default().summarize(None, 3, 3, false, 0),
+            (true, IntegrityStatus::Uncertain)
+        );
+    }
 
     #[test]
     fn timeline_alignment_distinguishes_insertions() {
@@ -1754,11 +2077,14 @@ mod encode_guard_tests {
     }
 
     #[test]
-    fn consecutive_frame_streak_does_not_abort_when_rate_is_under_ten_percent() {
-        assert!(!video_frame_failure_aborts_clip(8, 246));
-        assert!(!video_frame_failure_aborts_clip(21, 246));
-        assert!(video_frame_failure_aborts_clip(25, 246));
-        assert!(video_frame_failure_aborts_clip(2, 10));
+    fn frame_timing_preserves_microsecond_values_and_reads_dimensions() {
+        let line = "[Parsed_showinfo_1 @ 000001] n:   1 pts: 149218 pts_time:0.149218 duration:  13379 duration_time:0.013379 fmt:gbrp cl:left sar:1/1 s:640x480 i:P";
+        let timing = parse_frame_timing(line).unwrap();
+        assert_eq!(timing.pts, Some(149_218));
+        assert_eq!(timing.duration, Some(13_379));
+        assert_eq!((timing.width, timing.height), (640, 480));
+        assert_eq!(ffmpeg_seconds(timing.duration.unwrap()), "0.013379");
+        assert_eq!(ffmpeg_seconds(-12), "-0.000012");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import ResultPager from "./ResultPager.vue";
 
 const props = defineProps<{
@@ -15,6 +15,9 @@ const emit = defineEmits<{ "update:paths": [paths: string[]] }>();
 const page = ref(1);
 const pageSize = 50;
 const visiblePaths = computed(() => props.paths.slice((page.value - 1) * pageSize, page.value * pageSize));
+// 列表缩短时保留有效页码，避免最后一页变空。
+// Keep the page valid when the imported list shrinks.
+watch(() => props.paths.length, (length) => { page.value = Math.min(page.value, Math.max(1, Math.ceil(length / pageSize))); });
 
 function removePath(index: number) {
   if (props.disabled) return;

@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/taskState.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
-const { decodeEventSlot, decodeCountDelta } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { decodeEventSlot, decodeCountDelta, decodeFullySucceeded } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 const item = (inputPath, succeeded = true) => ({ inputPath, succeeded });
 
 test("out-of-order batch results and retransmissions preserve slots and counts", () => {
@@ -31,4 +31,13 @@ test("deep recovery replaces the original slot and stale events are rejected", (
   assert.equal(decodeEventSlot({ ...event, current: 2 }, "deep", [incoming.inputPath], [75]), undefined);
   assert.equal(decodeEventSlot(event, "deep", ["/photos/other.png"], [75]), undefined);
   assert.deepEqual(decodeCountDelta(item(incoming.inputPath, false), incoming), { completed: 0, succeeded: 1 });
+});
+
+test("partial videos stay separate from full successes in updates and final snapshots", () => {
+  const partial = { ...item('clip'), mediaType: 'video', allFramesAuthenticated: false };
+  const complete = { ...partial, allFramesAuthenticated: true };
+  assert.deepEqual(decodeCountDelta(undefined, partial), { completed: 1, succeeded: 0 });
+  assert.deepEqual(decodeCountDelta(partial, complete), { completed: 0, succeeded: 1 });
+  assert.deepEqual(decodeCountDelta(complete, partial), { completed: 0, succeeded: -1 });
+  assert.equal([partial, complete].filter(decodeFullySucceeded).length, 1);
 });

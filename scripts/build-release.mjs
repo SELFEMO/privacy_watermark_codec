@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startAppImageToolsMirror } from "./appimage-tools.mjs";
@@ -311,9 +311,11 @@ function prepareAppImageFfmpegResources(platform) {
       // AppImage 的 linuxdeploy 会扫描 AppDir 中所有 ELF 文件并尝试 patchelf；原始 FFmpeg 必须移到资源通配符目录外，否则备份文件也会被识别为 ELF。
       // linuxdeploy scans every ELF in the AppDir and tries to patchelf it; raw FFmpeg must be moved outside the resource wildcard directory or even backups will be detected as ELF.
       renameSync(rawPath, backupPath);
+      // 移动后立即登记，保证写入或 chmod 失败也能恢复原文件。
+      // Register immediately after moving so write or chmod failures also restore the original.
+      transformed.push({ rawPath, backupPath, encodedPath });
       writeFileSync(encodedPath, encodeFfmpegBinaryBytes(rawBytes));
       chmodSync(encodedPath, 0o644);
-      transformed.push({ rawPath, backupPath, encodedPath });
     }
   } catch (error) {
     restore();
@@ -398,42 +400,13 @@ function bundleOutputDirectoryNames(bundleName) {
 
 function bundleDirectories(bundleName) {
   const targetRoot = targetTriple ? join(projectRoot, "target", targetTriple, "release", "bundle") : join(projectRoot, "target", "release", "bundle");
-  const fallbackRoot = join(projectRoot, "target", "release", "bundle");
   const directories = [];
   for (const directoryName of bundleOutputDirectoryNames(bundleName)) {
     directories.push(join(targetRoot, directoryName));
-    if (targetRoot !== fallbackRoot) directories.push(join(fallbackRoot, directoryName));
+    // 显式目标不能回退到宿主目录，否则可能收集到其他架构的旧包。
+    // Explicit targets must not fall back to the host directory and collect stale packages.
   }
   return [...new Set(directories)].filter((directory) => existsSync(directory));
-}
-
-function renameBundleFiles(bundleNames = bundleNamesFromRequest()) {
-  const config = JSON.parse(readFileSync(configPath, "utf8"));
-  const appVersion = config.version;
-
-  for (const bundleName of bundleNames) {
-    const rules = releaseArtifactRules(bundleName);
-    for (const actualBundleDir of bundleDirectories(bundleName)) {
-      for (const file of readdirSync(actualBundleDir)) {
-        const source = join(actualBundleDir, file);
-        const stats = statSync(source);
-        if (!rules.some((rule) => rule.directory === stats.isDirectory() && file.endsWith(rule.extension))) {
-          // Tauri 的 deb/rpm 目录里可能保留无扩展名的中间文件；只重命名最终产物，避免终端输出出现看似缺少扩展名的包名。
-          // Tauri deb/rpm directories may keep extensionless intermediates; only final artifacts are renamed so terminal output does not show package names that appear to miss extensions.
-          continue;
-        }
-
-        const versionPattern = new RegExp(`_${escapeRegExp(appVersion)}(?=_)`, "g");
-        const renamed = file.replace(versionPattern, "");
-        if (renamed === file) continue;
-
-        const target = join(actualBundleDir, renamed);
-        if (existsSync(target)) unlinkSync(target);
-        renameSync(source, target);
-        console.log(`Renamed bundle: ${renamed}`);
-      }
-    }
-  }
 }
 
 function normalizedReleaseTarget() {
@@ -469,7 +442,23 @@ function releaseArtifactRules(bundleName) {
   }
 }
 
-function copyReleaseArtifacts(bundleNames = bundleNamesFromRequest()) {
+function bundleSnapshot(bundleName) {
+  // 目录包内容变化未必改变根目录时间，因此递归记录元数据。
+  // Directory package contents can change without changing the root mtime, so record metadata recursively.
+  const stamp = (path) => {
+    const stats = statSync(path);
+    return `${stats.mtimeMs}:${stats.size}:${stats.ctimeMs}` + (stats.isDirectory() ? readdirSync(path).sort().map((name) => `${name}:${stamp(join(path, name))}`).join('|') : '');
+  };
+  const entries = new Map();
+  for (const directory of bundleDirectories(bundleName)) for (const file of readdirSync(directory)) {
+    const source = join(directory, file);
+    const stats = statSync(source);
+    if (releaseArtifactRules(bundleName).some((rule) => rule.directory === stats.isDirectory() && file.endsWith(rule.extension))) entries.set(source, stamp(source));
+  }
+  return entries;
+}
+
+function copyReleaseArtifacts(bundleNames = bundleNamesFromRequest(), snapshots = new Map()) {
   const config = JSON.parse(readFileSync(configPath, "utf8"));
   const softwareName = config.mainBinaryName || String(config.productName || "privacy-watermark-codec").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const { platform, arch } = normalizedReleaseTarget();
@@ -481,9 +470,25 @@ function copyReleaseArtifacts(bundleNames = bundleNamesFromRequest()) {
     const rules = releaseArtifactRules(bundleName);
     if (rules.length === 0) continue;
 
+    const before = snapshots.get(bundleName) || new Map();
+    const changed = [...bundleSnapshot(bundleName)].filter(([path, stamp]) => before.get(path) !== stamp);
+    // 每次构建必须恰好产生一个包，避免把旧包复制到当前目标名称下。
+    // Require exactly one output from this build to avoid relabeling stale packages.
+    if (changed.length !== 1) throw new Error(`Expected one newly built ${bundleName} package, found ${changed.length}.`);
+    let selected = changed[0][0];
+    const originalName = selected.split(/[\\/]/).pop();
+    const renamed = originalName.replace(new RegExp(`_${escapeRegExp(config.version)}(?=_)`, "g"), "");
+    if (renamed !== originalName) {
+      const target = join(dirname(selected), renamed);
+      rmSync(target, { recursive: true, force: true });
+      renameSync(selected, target);
+      selected = target;
+      console.log(`Renamed bundle: ${renamed}`);
+    }
     for (const actualBundleDir of bundleDirectories(bundleName)) {
       for (const file of readdirSync(actualBundleDir)) {
         const source = join(actualBundleDir, file);
+        if (source !== selected) continue;
         const stats = statSync(source);
         const rule = rules.find((candidate) => candidate.directory === stats.isDirectory() && file.endsWith(candidate.extension));
         if (!rule) continue;
@@ -633,6 +638,7 @@ const restoreTauriResources = patchTauriResourcesForTarget(bundlePlatform);
 try {
   const orderedBundleNames = buildOrderBundleNames();
   const successfulBundles = [];
+  const bundleSnapshots = new Map();
   const ignoredFailures = [];
   for (const bundleName of orderedBundleNames) {
     const prerequisiteFailureReason = appImagePrerequisiteFailureReason(bundleName);
@@ -659,6 +665,7 @@ try {
         if (appImageToolsMirror?.env) Object.assign(bundleEnv, appImageToolsMirror.env);
         restoreAppImageFfmpegResources = prepareAppImageFfmpegResources(bundlePlatform);
       }
+      bundleSnapshots.set(bundleName, bundleSnapshot(bundleName));
       await run(tauriBin, tauriBuildArgs(bundleName), true, bundleEnv, {
         logPath: appImageBundleLogPath(bundleName),
       });
@@ -680,8 +687,7 @@ try {
       if (appImageToolsMirror) await appImageToolsMirror.close();
     }
   }
-  renameBundleFiles(successfulBundles);
-  copyReleaseArtifacts(successfulBundles);
+  copyReleaseArtifacts(successfulBundles, bundleSnapshots);
   if (ignoredFailures.length > 0) {
     // 保留成功产物并明确提示失败目标，避免用户因 AppImage 网络超时误以为 deb/rpm 也没有生成。
     // Successful artifacts are kept and failed targets are reported explicitly so users do not mistake an AppImage network timeout for missing deb/rpm outputs.

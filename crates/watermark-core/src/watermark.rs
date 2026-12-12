@@ -337,11 +337,17 @@ pub fn embed_image_file_with_sync(
     validate_embed_options(options)?;
     let input_path = input_path.as_ref();
     let output_path = output_path.as_ref();
+    // 解码前检查尺寸，避免为超限图片分配完整像素缓冲区。
+    // Check dimensions before decoding to avoid allocating a full buffer for oversized images.
+    let (width, height) = image::image_dimensions(input_path).map_err(|source| CoreError::ImageOpen {
+        path: input_path.to_path_buf(),
+        source,
+    })?;
+    validate_embed_dimensions(width, height)?;
     let original = image::open(input_path).map_err(|source| CoreError::ImageOpen {
         path: input_path.to_path_buf(),
         source,
     })?;
-    validate_embed_dimensions(&original)?;
     if original.width() > u16::MAX as u32 || original.height() > u16::MAX as u32 {
         return Err(CoreError::InvalidArgument(
             "图像边长不能超过 65535 像素".into(),
@@ -453,33 +459,36 @@ pub fn probe_embedded_header_file(
     input_path: impl AsRef<Path>,
 ) -> Result<Option<PublicWatermarkHeader>> {
     let input_path = input_path.as_ref();
+    let (width, height) = image::image_dimensions(input_path).map_err(|source| CoreError::ImageOpen {
+        path: input_path.to_path_buf(),
+        source,
+    })?;
+    validate_decode_pixel_count(width, height)?;
     let image = image::open(input_path).map_err(|source| CoreError::ImageOpen {
         path: input_path.to_path_buf(),
         source,
     })?;
+    probe_embedded_header_image(&image)
+}
+
+pub(crate) fn probe_embedded_header_image(image: &DynamicImage) -> Result<Option<PublicWatermarkHeader>> {
+    recovery::checkpoint()?;
     if image.width() < MIN_EXTRACT_SIDE || image.height() < MIN_EXTRACT_SIDE {
         return Ok(None);
     }
-    let rgba = image.to_rgba8();
+    let rgba = image
+        .as_rgba8()
+        .map(Cow::Borrowed)
+        .unwrap_or_else(|| Cow::Owned(image.to_rgba8()));
+    if let Some(header) = use_padded_rotation_header(&rgba, |_, _, candidate| {
+        Ok(Some(public_robust_header(&candidate.header)))
+    })? {
+        return Ok(Some(header));
+    }
     let (header_candidates, _) = collect_robust_header_candidates(&rgba, 1, false, false);
+    recovery::checkpoint()?;
     if let Some(candidate) = header_candidates.into_iter().next() {
-        let blocks = count_robust_body_blocks(
-            candidate.header.original_width as u32 / BLOCK_SIZE,
-            candidate.header.original_height as u32 / BLOCK_SIZE,
-        );
-        return Ok(Some(PublicWatermarkHeader {
-            algorithm: if candidate.header.qim_profile >= dwt_qim::QIM_PROFILE_PYRAMID {
-                "DWT-QIM-pyramid-BCH-balanced-spatial-voting".into()
-            } else {
-                "DWT-QIM-legacy-BCH-balanced-spatial-voting".into()
-            },
-            salt_hex: bytes_to_lower_hex(&candidate.header.salt),
-            body_len: candidate.header.body_len,
-            route_step: select_body_route_step(blocks, &candidate.header.salt) as u32,
-            strength: candidate.header.strength_x10 as f32 / 10.0,
-            original_width: Some(candidate.header.original_width as u32),
-            original_height: Some(candidate.header.original_height as u32),
-        }));
+        return Ok(Some(public_robust_header(&candidate.header)));
     }
     if let Ok(header) = collect_legacy_header(&rgba) {
         return Ok(Some(PublicWatermarkHeader {
@@ -492,7 +501,199 @@ pub fn probe_embedded_header_file(
             original_height: None,
         }));
     }
+    recovery::checkpoint()?;
     Ok(None)
+}
+
+fn public_robust_header(header: &RobustHeader) -> PublicWatermarkHeader {
+    let (width, height) = (u32::from(header.original_width), u32::from(header.original_height));
+    let blocks = count_robust_body_blocks(width / BLOCK_SIZE, height / BLOCK_SIZE);
+    PublicWatermarkHeader {
+        algorithm: if header.qim_profile >= dwt_qim::QIM_PROFILE_PYRAMID {
+            "DWT-QIM-pyramid-BCH-balanced-spatial-voting".into()
+        } else {
+            "DWT-QIM-legacy-BCH-balanced-spatial-voting".into()
+        },
+        salt_hex: bytes_to_lower_hex(&header.salt),
+        body_len: header.body_len,
+        route_step: select_body_route_step(blocks, &header.salt) as u32,
+        strength: header.strength_x10 as f32 / 10.0,
+        original_width: Some(width),
+        original_height: Some(height),
+    }
+}
+
+fn use_padded_rotation_header<T>(
+    source: &RgbaImage,
+    mut use_header: impl FnMut(sync::AffineTransform, SyncRegistration, HeaderCandidate) -> Result<Option<T>>,
+) -> Result<Option<T>> {
+    let Some(padding) = sync::measure_padded_rotation(source)? else {
+        return Ok(None);
+    };
+    let mut known = [None; ROBUST_HEADER_BITS];
+    for &(index, bit) in robust_known_header_bits() {
+        known[index] = Some(bit);
+    }
+    let mut ranked = Vec::new();
+    // 两条无方向边轴只给出模四分之一圈的角度；用公开导频检验四种方向及边缘量化带来的像素相位偏差。
+    // Two unoriented edge axes determine the angle modulo a quarter turn; check all four orientations and edge-quantization phase shifts against the public pilot.
+    for quarter in [0, 2, 1, -1] {
+        let size = padding.size(quarter);
+        for dy in -3..=3 {
+            for dx in -3..=3 {
+                let offset = (dx as f32 * 0.5, dy as f32 * 0.5);
+                let transform = padding.transform(source, quarter, size, offset, 1.0);
+                for profile in [dwt_qim::QIM_PROFILE_PYRAMID, dwt_qim::QIM_PROFILE_LEGACY] {
+                    let score = padded_header_pilot_score(source, &transform, profile, &known)?;
+                    ranked.push((score, quarter, size, offset, profile, 1.0));
+                }
+            }
+        }
+    }
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    ranked.truncate(12);
+    // 边界转换误差以像素计，候选倍率间距随边长收缩，保证大图远端仍落在相邻采样网格内。
+    // Edge localization uncertainty is measured in pixels, so tighten scale spacing as the image grows to keep remote samples near their true grid.
+    let mut neighbors = Vec::new();
+    for &(_, quarter, size, offset, profile, _) in &ranked {
+        let scale_step = 2.0 / size.0.max(size.1) as f32;
+        for scale in [1.0 - scale_step, 1.0 + scale_step] {
+            let transform = padding.transform(source, quarter, size, offset, scale);
+            let score = padded_header_pilot_score(source, &transform, profile, &known)?;
+            neighbors.push((score, quarter, size, offset, profile, scale));
+        }
+    }
+    ranked.extend(neighbors);
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    // 大图先从分散的块直接采票；完整变换和载荷认证只消费真正通过公开头 CRC 的映射。
+    // On large images, first vote directly from dispersed blocks; only mappings with a CRC-verified public header get a full warp and payload authentication.
+    let mut verified = [false; 8];
+    for (budget, limit) in [(24_576, 8), (147_456, 4)] {
+        for (index, &(score, quarter, size, offset, profile, scale)) in ranked.iter().take(limit).enumerate() {
+            if verified[index] {
+                continue;
+            }
+            let transform = padding.transform(source, quarter, size, offset, scale);
+            let votes = padded_header_votes(source, &transform, profile, budget, None)?;
+            if votes.iter().any(|&(_, weight)| weight == 0.0) {
+                continue;
+            }
+            let bits = votes.map(|(signed, _)| signed >= 0.0);
+            if robust_header_signature_score(&bits) < HEADER_SIGNATURE_MIN_SCORE {
+                continue;
+            }
+            let reliability = votes.map(|(signed, weight)| signed.abs() / weight);
+            let Some(header) = decode_or_repair_robust_header(&bits, &reliability) else {
+                continue;
+            };
+            if (header.qim_profile == dwt_qim::QIM_PROFILE_LEGACY)
+                != (profile == dwt_qim::QIM_PROFILE_LEGACY)
+            {
+                continue;
+            }
+            verified[index] = true;
+
+            let original = (u32::from(header.original_width), u32::from(header.original_height));
+            // 真实宽高可能改变输出中心的半像素奇偶；重设画布时保持已经通过 CRC 的左上采样原点。
+            // The true dimensions can change the half-pixel parity of the output center; preserve the CRC-verified top-left sampling origin when sizing the canvas.
+            let original_transform = |corrected_scale| {
+                let ratio = corrected_scale / scale;
+                let offset = (
+                    offset.0 * ratio + (original.0 as f32 - size.0 as f32) * 0.5,
+                    offset.1 * ratio + (original.1 as f32 - size.1 as f32) * 0.5,
+                );
+                padding.transform(source, quarter, original, offset, corrected_scale)
+            };
+            let mut transforms = vec![(score, scale, original_transform(scale))];
+            let fitted_scale = padding.scale_for_size(quarter, original);
+            if (fitted_scale - scale).abs() * original.0.max(original.1) as f32 > 0.25 {
+                let fitted = original_transform(fitted_scale);
+                transforms[0].0 = padded_header_pilot_score(source, &transforms[0].2, profile, &known)?;
+                let fitted_score = padded_header_pilot_score(source, &fitted, profile, &known)?;
+                transforms.push((fitted_score, fitted_scale, fitted));
+                transforms.sort_by(|a, b| b.0.total_cmp(&a.0));
+            }
+            for (score, scale, transform) in transforms {
+                let registration = SyncRegistration {
+                    rotation_degrees: padding.angle(quarter),
+                    scale,
+                    score: ((score + 1.0) * 0.5).clamp(0.0, 1.0),
+                    ..SyncRegistration::identity(0.0)
+                };
+                let candidate = HeaderCandidate {
+                    header: header.clone(),
+                    pixel_phase_x: 0,
+                    pixel_phase_y: 0,
+                    phase_delta: 0,
+                    step_factor: 1.0,
+                    score: registration.score,
+                };
+                if let Some(output) = use_header(transform, registration, candidate)? {
+                    return Ok(Some(output));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn padded_header_pilot_score(
+    source: &RgbaImage,
+    transform: &sync::AffineTransform,
+    profile: u8,
+    known: &[Option<bool>; ROBUST_HEADER_BITS],
+) -> Result<f32> {
+    let votes = padded_header_votes(source, transform, profile, 3_072, Some(known))?;
+    let (score, total) = robust_known_header_bits().iter().fold(
+        (0.0, 0.0),
+        |(score, total), &(index, expected)| {
+            let (signed, weight) = votes[index];
+            (score + if expected { signed } else { -signed }, total + weight)
+        },
+    );
+    Ok(score / total.max(1.0))
+}
+
+fn padded_header_votes(
+    source: &RgbaImage,
+    transform: &sync::AffineTransform,
+    profile: u8,
+    budget: usize,
+    known: Option<&[Option<bool>; ROBUST_HEADER_BITS]>,
+) -> Result<[(f32, f32); ROBUST_HEADER_BITS]> {
+    let blocks_x = transform.output_width() / BLOCK_SIZE;
+    let blocks_y = transform.output_height() / BLOCK_SIZE;
+    let count = blocks_x as usize * blocks_y as usize;
+    let sample_count = count.min(budget);
+    let stride = geometry_sample_step(count, sample_count);
+    let mut votes = [(0.0, 0.0); ROBUST_HEADER_BITS];
+    for sample in 0..sample_count {
+        if sample % 512 == 0 {
+            recovery::checkpoint()?;
+        }
+        let index = (sample * stride) % count;
+        let x = (index % blocks_x as usize) as u32;
+        let y = (index / blocks_x as usize) as u32;
+        let phase = robust_phase(x as i32, y as i32);
+        if phase % 3 != 0 || known.is_some_and(|bits| bits[phase / 3].is_none()) {
+            continue;
+        }
+        let Some(observation) = dwt_qim::read_transformed_bit(
+            source,
+            transform,
+            x * BLOCK_SIZE,
+            y * BLOCK_SIZE,
+            HEADER_STEP,
+            profile,
+        ) else {
+            continue;
+        };
+        let vote = &mut votes[phase / 3];
+        vote.0 += if observation.bit { observation.confidence } else { -observation.confidence };
+        vote.1 += observation.confidence;
+    }
+    Ok(votes)
 }
 
 pub fn extract_image_file(
@@ -567,15 +768,61 @@ fn extract_image_file_internal(
     options: ExtractOptions,
     mut on_progress: Option<&mut dyn FnMut(GeometrySearchProgress) -> Result<()>>,
 ) -> Result<ExtractReport> {
+    let (width, height) = image::image_dimensions(input_path).map_err(|source| CoreError::ImageOpen {
+        path: input_path.to_path_buf(),
+        source,
+    })?;
+    validate_extract_dimensions(width, height)?;
     let image = image::open(input_path).map_err(|source| CoreError::ImageOpen {
         path: input_path.to_path_buf(),
         source,
     })?;
-    validate_extract_dimensions(&image)?;
     let actual_width = image.width();
     let actual_height = image.height();
     let identity = SyncRegistration::identity(1.0);
     let mut progress_current = 1_usize;
+    if options.allow_registration {
+        let source = image
+            .as_rgba8()
+            .map(Cow::Borrowed)
+            .unwrap_or_else(|| Cow::Owned(image.to_rgba8()));
+        // 白边矩形先提供精准映射，避免几百万个失相块以及七张完整方向副本先占满大图预算。
+        // Use the padded rectangle first to avoid spending the large-image budget on millions of off-phase blocks and seven full orientation copies.
+        let recovered = use_padded_rotation_header(&source, |transform, registration, header| {
+            progress_current += 1;
+            if let Some(callback) = on_progress.as_deref_mut() {
+                callback(GeometrySearchProgress::scoring(
+                    progress_current,
+                    registration.rotation_degrees,
+                    registration.scale,
+                    "rotation-padding-hint",
+                    1,
+                    true,
+                ))?;
+            }
+            let Some(corrected) =
+                sync::materialize_transform_checked(&source, &transform, recovery::checkpoint)?
+            else {
+                return Ok(None);
+            };
+            let corrected = DynamicImage::ImageRgba8(corrected);
+            recovery::clear_observations();
+            match extract_robust_body(
+                &corrected,
+                corrected.as_rgba8().unwrap(),
+                key_source,
+                registration,
+                vec![header],
+            ) {
+                Ok(decoded) => finalize_report(decoded, actual_width, actual_height).map(Some),
+                Err(error @ (CoreError::Cancelled | CoreError::RecoveryTimeout | CoreError::SaltMismatch | CoreError::DecryptionFailed)) => Err(error),
+                Err(_) => Ok(None),
+            }
+        })?;
+        if let Some(report) = recovered {
+            return Ok(report);
+        }
+    }
     if let Some(callback) = on_progress.as_deref_mut() {
         // 身份方向的首次检测也可能包含完整水印头扫描，因此把它纳入真实候选进度，避免进入几何搜索前界面长期停在固定百分比。
         // The identity-orientation attempt can include a full header scan, so it is included in real candidate progress to avoid a frozen percentage before geometry search begins.
@@ -763,6 +1010,7 @@ fn prepare_payload(image: &DynamicImage, options: &EmbedOptions) -> Result<Prepa
     let blocks_y = image.height() / BLOCK_SIZE;
     let body_blocks = count_robust_body_blocks(blocks_x, blocks_y);
     let mut fallback = None;
+    let mut required_blocks = 0;
 
     for sample_count in [16_usize, 12, 8, 4, 0] {
         let partitions = sample_partitions(&all_partitions, sample_count);
@@ -777,6 +1025,7 @@ fn prepare_payload(image: &DynamicImage, options: &EmbedOptions) -> Result<Prepa
         );
         let body = create_encrypted_body(&payload, &options.key)?;
         let body_bits = bch::encode_bytes(&body);
+        required_blocks = body_bits.len();
         if body_bits.len() > body_blocks {
             continue;
         }
@@ -796,7 +1045,7 @@ fn prepare_payload(image: &DynamicImage, options: &EmbedOptions) -> Result<Prepa
     // 分区指纹按容量逐级缩减，是为了优先保住正文的多重空间观测；遮挡鲁棒性不足时，更多元数据反而会降低可恢复性。
     // Partition fingerprints are reduced with capacity so repeated spatial observations of the body take priority; when occlusion redundancy is scarce, more metadata would reduce recoverability.
     fallback.ok_or(CoreError::InsufficientCapacity {
-        required_blocks: 1,
+        required_blocks,
         available_blocks: body_blocks,
     })
 }
@@ -850,7 +1099,7 @@ fn embed_robust_bits(
 fn extract_robust(
     image: &DynamicImage,
     key_source: &KeySource,
-    mut registration: SyncRegistration,
+    registration: SyncRegistration,
     evidence: &mut f32,
 ) -> Result<RobustDecoded> {
     recovery::clear_observations();
@@ -889,6 +1138,16 @@ fn extract_robust(
                 .collect::<Vec<_>>()
         );
     }
+    extract_robust_body(image, &rgba, key_source, registration, header_candidates)
+}
+
+fn extract_robust_body(
+    image: &DynamicImage,
+    rgba: &RgbaImage,
+    key_source: &KeySource,
+    mut registration: SyncRegistration,
+    header_candidates: Vec<HeaderCandidate>,
+) -> Result<RobustDecoded> {
     let mut last_error = CoreError::PayloadCorrupted;
     let mut credential_error = None;
     for header_candidate in header_candidates.into_iter().take(4) {
@@ -4074,22 +4333,35 @@ fn block_is_solid_geometry_fill(image: &RgbaImage, pixel_x: u32, pixel_y: u32) -
     max_luma.saturating_sub(min_luma) <= 8 && (max_luma <= 12 || min_luma >= 243)
 }
 
-fn validate_embed_dimensions(image: &DynamicImage) -> Result<()> {
-    if image.width() < MIN_WIDTH || image.height() < MIN_HEIGHT {
+fn validate_embed_dimensions(width: u32, height: u32) -> Result<()> {
+    if width < MIN_WIDTH || height < MIN_HEIGHT {
         return Err(CoreError::ImageTooSmall);
     }
-    if exceeds_max_input_pixels(image.width(), image.height()) {
-        return Err(CoreError::ImageTooLarge);
+    if exceeds_max_input_pixels(width, height) {
+        return Err(CoreError::ImageTooLarge {
+            pixels: u64::from(width) * u64::from(height),
+            limit: MAX_INPUT_PIXELS,
+        });
     }
     Ok(())
 }
 
-fn validate_extract_dimensions(image: &DynamicImage) -> Result<()> {
-    if image.width() < MIN_EXTRACT_SIDE || image.height() < MIN_EXTRACT_SIDE {
+fn validate_extract_dimensions(width: u32, height: u32) -> Result<()> {
+    if width < MIN_EXTRACT_SIDE || height < MIN_EXTRACT_SIDE {
         return Err(CoreError::ImageTooSmall);
     }
-    if exceeds_max_input_pixels(image.width(), image.height()) {
-        return Err(CoreError::ImageTooLarge);
+    validate_decode_pixel_count(width, height)
+}
+
+// 解码和扫描共享物化上限，保证输入与几何校正可处理相同尺寸。
+// Decode and scan share the materialization limit so geometry correction accepts the same dimensions.
+pub(crate) fn validate_decode_pixel_count(width: u32, height: u32) -> Result<()> {
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels > sync::MAX_MATERIALIZED_PIXELS {
+        return Err(CoreError::ImageTooLarge {
+            pixels,
+            limit: sync::MAX_MATERIALIZED_PIXELS,
+        });
     }
     Ok(())
 }
@@ -4139,6 +4411,17 @@ fn salt_offset(salt: &[u8; 16], modulus: usize) -> usize {
     let seed = u64::from_le_bytes(salt[..8].try_into().unwrap())
         ^ u64::from_le_bytes(salt[8..].try_into().unwrap());
     seed as usize % modulus.max(1)
+}
+
+pub fn calculate_rgb_psnr_between_image_files(source: impl AsRef<Path>, actual: impl AsRef<Path>) -> Result<f64> {
+    let source_path = source.as_ref();
+    let actual_path = actual.as_ref();
+    let source = image::open(source_path).map_err(|source| CoreError::ImageOpen { path: source_path.to_path_buf(), source })?.to_rgba8();
+    let actual = image::open(actual_path).map_err(|source| CoreError::ImageOpen { path: actual_path.to_path_buf(), source })?.to_rgba8();
+    if source.dimensions() != actual.dimensions() {
+        return Err(CoreError::InvalidArgument("图像尺寸不一致 / Image dimensions differ".into()));
+    }
+    Ok(calculate_psnr(&source, &actual))
 }
 
 fn calculate_psnr(original: &RgbaImage, modified: &RgbaImage) -> f64 {
@@ -4207,6 +4490,20 @@ mod tests {
             &KeySource::KeyFile(key.to_key_file()),
         );
         assert!(matches!(result, Err(CoreError::Cancelled)));
+    }
+
+    #[test]
+    fn insufficient_capacity_reports_actual_minimum_bch_blocks() {
+        let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(256, 256, Rgba([90, 100, 120, 255])));
+        let options = EmbedOptions {
+            text: "a".into(),
+            key: WatermarkKey { mode: crate::KeyMode::Independent, salt: [1; 16], derived_key: [2; 32], iterations: 210_000 },
+            strength: 6.0,
+            media_kind: "image".into(),
+            temporal: None,
+        };
+        let error = prepare_payload(&image, &options).err().unwrap();
+        assert!(matches!(error, CoreError::InsufficientCapacity { required_blocks: 837, available_blocks: 683 }));
     }
 
     #[test]

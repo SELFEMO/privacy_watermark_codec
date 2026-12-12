@@ -9,8 +9,14 @@ export function decodeEventSlot(event: DecodeItemEvent, activeId: string, paths:
   return slots[index];
 }
 
+// 有正文但未认证所有视频帧属于部分恢复，不能计入完整成功。
+// A recovered payload without authentication of every video frame is partial, not a full success.
+export function decodeFullySucceeded(item: DecodeItemResult): boolean {
+  return item.succeeded && !(item.mediaType === "video" && item.allFramesAuthenticated === false);
+}
+
 export function decodeCountDelta(previous: DecodeItemResult | undefined, next: DecodeItemResult) {
   // 重复事件只改变状态差值，避免重发或最终快照让成功和完成计数持续增加。
   // Repeated events change only the status delta, keeping retransmissions and final snapshots from inflating counts.
-  return { completed: previous ? 0 : 1, succeeded: Number(next.succeeded) - Number(previous?.succeeded ?? false) };
+  return { completed: previous ? 0 : 1, succeeded: Number(decodeFullySucceeded(next)) - Number(previous ? decodeFullySucceeded(previous) : false) };
 }

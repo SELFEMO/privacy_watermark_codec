@@ -1,7 +1,7 @@
 use image::{imageops, DynamicImage, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 
-const MAX_MATERIALIZED_PIXELS: u64 = 96_000_000;
+pub(crate) const MAX_MATERIALIZED_PIXELS: u64 = 96_000_000;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -638,6 +638,214 @@ pub(crate) fn has_uniform_rotation_padding(image: &RgbaImage) -> bool {
     // 只有至少三个角落呈现同一种纯色或透明补边时才调整搜索顺序，是为了优先处理旋转画布，同时避免普通照片中单个亮角或暗角被误判为编辑器边框。
     // Search ordering changes only when at least three corners share the same solid or transparent padding, prioritizing rotated canvases without mistaking one naturally bright or dark photo corner for an editor border.
     counts.into_iter().skip(1).max().unwrap_or(0) >= 3
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PaddedRotation {
+    inverse_angle: f64,
+    extent: [f64; 2],
+    center: [f64; 2],
+}
+
+impl PaddedRotation {
+    pub(crate) fn angle(self, quarter: i32) -> f32 {
+        (self.inverse_angle.to_degrees() as f32 + quarter as f32 * 90.0 + 180.0)
+            .rem_euclid(360.0)
+            - 180.0
+    }
+
+    pub(crate) fn size(self, quarter: i32) -> (u32, u32) {
+        let [width, height] = self.extent.map(|span| span.round() as u32 + 1);
+        if quarter % 2 == 0 {
+            (width, height)
+        } else {
+            (height, width)
+        }
+    }
+
+    pub(crate) fn scale_for_size(self, quarter: i32, size: (u32, u32)) -> f32 {
+        let [width, height] = if quarter % 2 == 0 {
+            self.extent
+        } else {
+            [self.extent[1], self.extent[0]]
+        };
+        // 头中的原始尺寸约束整个边长，联合两轴拟合可抑制边缘量化在远端累积的漂移。
+        // Original header dimensions constrain the full side lengths; fitting both axes reduces far-edge drift from edge quantization.
+        ((width * f64::from(size.0 - 1) + height * f64::from(size.1 - 1))
+            / (width * width + height * height)) as f32
+    }
+
+    pub(crate) fn transform(
+        self,
+        source: &RgbaImage,
+        quarter: i32,
+        size: (u32, u32),
+        offset: (f32, f32),
+        scale: f32,
+    ) -> AffineTransform {
+        // 反转编辑器插值时保留最近的实际样本，避免再做一次低通而削弱水印系数。
+        // Keep the nearest real sample during the inverse warp to avoid low-pass filtering the watermark coefficients a second time.
+        let mut transform = AffineTransform::from_parts(
+            source.width(),
+            source.height(),
+            size.0,
+            size.1,
+            self.angle(quarter).to_radians(),
+            scale,
+            true,
+        );
+        transform.source_center_x = self.center[0] as f32;
+        transform.source_center_y = self.center[1] as f32;
+        transform.shifted_origin(offset.0, offset.1)
+    }
+}
+
+pub(crate) fn measure_padded_rotation(image: &RgbaImage) -> crate::Result<Option<PaddedRotation>> {
+    let (width, height) = image.dimensions();
+    if width < 64 || height < 64 {
+        return Ok(None);
+    }
+    let mut corners = [0_u8; 4];
+    for (x, y) in [(0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)] {
+        corners[padding_pixel_kind(image.get_pixel(x, y)) as usize] += 1;
+    }
+    let Some(kind) = (1_u8..=3).find(|&kind| corners[kind as usize] >= 3) else {
+        return Ok(None);
+    };
+
+    let mut points = Vec::new();
+    let mut directions = Vec::new();
+    // 从四个外边沿向内做稀疏射线扫描，以边界点拟合真实内容矩形，避免画布宽高反解在对角方向失去精度。
+    // Scan sparse rays inwards from all four edges and fit the content rectangle directly, since inferring its dimensions from the canvas loses precision near diagonal angles.
+    for (vertical, far) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (length, depth) = if vertical { (height, width) } else { (width, height) };
+        let stride = length.div_ceil(384).max(1);
+        let mut side = Vec::new();
+        for (index, along) in (stride / 2..length).step_by(stride as usize).enumerate() {
+            if index % 32 == 0 {
+                crate::recovery::checkpoint()?;
+            }
+            let is_fill = |inward| {
+                let across = if far { depth - 1 - inward } else { inward };
+                let pixel = if vertical {
+                    image.get_pixel(across, along)
+                } else {
+                    image.get_pixel(along, across)
+                };
+                padding_pixel_kind(pixel) == kind
+            };
+            if !is_fill(0) {
+                continue;
+            }
+            let Some(first) = (4..depth / 2).step_by(4).find(|&index| !is_fill(index)) else {
+                continue;
+            };
+            let first = (first - 3..=first).find(|&index| !is_fill(index)).unwrap();
+            if first <= 1 {
+                continue;
+            }
+            let boundary = first as f64 - 0.5;
+            let across = if far { (depth - 1) as f64 - boundary } else { boundary };
+            side.push((along as f64, across));
+            points.push(if vertical { (across, along as f64) } else { (along as f64, across) });
+        }
+        if let Some((slope, weight)) = fit_padded_edge(&side, length as f64 / 8.0) {
+            let angle = if vertical { -slope.atan() } else { slope.atan() };
+            directions.push((angle, weight));
+        }
+    }
+
+    let disagreement = |angle: f64| {
+        (angle + std::f64::consts::FRAC_PI_4).rem_euclid(std::f64::consts::FRAC_PI_2)
+            - std::f64::consts::FRAC_PI_4
+    };
+    let agreeing = |angle| {
+        directions.iter().filter(move |&&(other, _)| disagreement(other - angle).abs() < 0.001)
+    };
+    let Some(&(angle, _)) = directions.iter().max_by(|a, b| {
+        let weight = |angle| agreeing(angle).map(|&(_, weight)| weight).sum::<f64>();
+        weight(a.0).total_cmp(&weight(b.0))
+    }) else {
+        return Ok(None);
+    };
+    let (correction, weight, count) = agreeing(angle).fold((0.0, 0.0, 0), |acc, &(other, weight)| {
+        (acc.0 + weight * disagreement(other - angle), acc.1 + weight, acc.2 + 1)
+    });
+    if count < 2 {
+        return Ok(None);
+    }
+    let angle = disagreement(angle + correction / weight);
+    if angle.abs() * f64::from(width.max(height)) < 2.0 {
+        return Ok(None);
+    }
+
+    let (sin, cos) = angle.sin_cos();
+    let (mut x, mut y): (Vec<f64>, Vec<f64>) = points
+        .into_iter()
+        .map(|(x, y)| (cos * x + sin * y, -sin * x + cos * y))
+        .unzip();
+    x.sort_by(f64::total_cmp);
+    y.sort_by(f64::total_cmp);
+    let limits = |values: &[f64]| {
+        let near = values.windows(6).find(|window| window[5] - window[0] <= 1.5)?;
+        let far = values.windows(6).rfind(|window| window[5] - window[0] <= 1.5)?;
+        let edge = |window: &[f64]| {
+            let center = (window[2] + window[3]) * 0.5;
+            let start = values.partition_point(|&value| value < center - 1.5);
+            let end = values.partition_point(|&value| value <= center + 1.5);
+            values[(start + end) / 2]
+        };
+        Some((edge(near), edge(far)))
+    };
+    let (Some((left, right)), Some((top, bottom))) = (limits(&x), limits(&y)) else {
+        return Ok(None);
+    };
+    let extent = [right - left, bottom - top];
+    if extent.into_iter().any(|span| span < 63.0) {
+        return Ok(None);
+    }
+    let (x, y) = ((left + right) * 0.5, (top + bottom) * 0.5);
+    Ok(Some(PaddedRotation {
+        inverse_angle: -angle,
+        extent,
+        center: [cos * x - sin * y, sin * x + cos * y],
+    }))
+}
+
+fn fit_padded_edge(points: &[(f64, f64)], minimum_span: f64) -> Option<(f64, f64)> {
+    // 只用长基线上的一致边缘点重拟合；白色内容和插值过渡会让个别射线越过实际边线。
+    // Refit only consistent points across a long baseline because white content and interpolated fringes can carry individual rays past the true edge.
+    let mut best = (0_usize, 0.0, 0.0);
+    let stride = (points.len() / 20).max(1);
+    for (index, &(ax, ay)) in points.iter().enumerate().step_by(stride) {
+        for &(bx, by) in points[index + 1..].iter().step_by(stride) {
+            if bx - ax < minimum_span {
+                continue;
+            }
+            let slope = (by - ay) / (bx - ax);
+            if slope.abs() > 1.02 {
+                continue;
+            }
+            let intercept = ay - slope * ax;
+            let count = points
+                .iter()
+                .filter(|&&(x, y)| (y - slope * x - intercept).abs() <= 1.5)
+                .count();
+            if count > best.0 {
+                best = (count, slope, intercept);
+            }
+        }
+    }
+    if best.0 < 8 {
+        return None;
+    }
+    let inliers = || points.iter().filter(|&&(x, y)| (y - best.1 * x - best.2).abs() <= 1.5);
+    let (sum_x, sum_y) = inliers().fold((0.0, 0.0), |acc, &(x, y)| (acc.0 + x, acc.1 + y));
+    let (mean_x, mean_y) = (sum_x / best.0 as f64, sum_y / best.0 as f64);
+    let (covariance, variance) = inliers().fold((0.0, 0.0), |acc, &(x, y)| {
+        (acc.0 + (x - mean_x) * (y - mean_y), acc.1 + (x - mean_x).powi(2))
+    });
+    Some((covariance / variance, variance))
 }
 
 #[derive(Debug, Clone, Copy)]

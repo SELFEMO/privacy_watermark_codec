@@ -7,7 +7,7 @@ use std::{
 use chrono::Local;
 use tracing::{error, info};
 use watermark_core::{
-    embed_image_file_with_auto_strength, extract_image_file_with_recovery, scan_image_file,
+    embed_image_file_with_auto_strength, extract_image_file_with_recovery, scan_image_file_with_cancellation,
     CoreError, EmbedOptions, ExtractOptions, IntegrityStatus, KeyFile, KeyMode, KeySource,
     PrivacyScanStatus, RecoveryOptions, WatermarkKey,
 };
@@ -18,7 +18,7 @@ use crate::{
     media::{detect_media_type, safe_stem},
     models::{
         CancelTaskRequest, DecodeItemEvent, DecodeItemResult, DecodeRequest, DecodeResponse,
-        EncodeItemResult, EncodeRequest, EncodeResponse, MediaType, ProgressUnitKind,
+        EncodeItemResult, EncodeRequest, EncodeResponse, ImagePixels, MediaType, ProgressUnitKind,
         ScanItemResult, ScanRequest, ScanResponse, TaskOutcome, TaskProgressEvent,
         TaskProgressKind, VerifyEvidenceRequest,
     },
@@ -82,19 +82,19 @@ pub fn verify_evidence_manifest_cmd(
     request: VerifyEvidenceRequest,
 ) -> Result<crate::evidence::EvidenceVerifyResult, String> {
     let path = PathBuf::from(&request.manifest_path);
-    let Some(key_file) = request
+    let key = request
         .key_file
         .as_deref()
         .filter(|value| !value.is_empty())
-    else {
-        return Err("请提供密钥文件以核验证据".into());
-    };
-    let key = KeyFile::read(Path::new(key_file))
-        .map_err(|error| error.to_string())?
-        .to_watermark_key()
+        .map(|file| KeyFile::read(Path::new(file)).and_then(|key| key.to_watermark_key()))
+        .transpose()
         .map_err(|error| error.to_string())?;
-    let _ = request.custom_password;
-    verify_evidence_manifest(&path, &key).map_err(|error| error.to_string())
+    verify_evidence_manifest(
+        &path,
+        key.as_ref(),
+        request.custom_password.as_deref().filter(|value| !value.is_empty()),
+        request.selected_file_path.as_deref().filter(|value| !value.is_empty()).map(Path::new),
+    ).map_err(|error| error.to_string())
 }
 
 fn encode_media_blocking(
@@ -146,8 +146,8 @@ fn encode_media_blocking(
 
     let output_root = match request.key_mode {
         KeyMode::Independent => output_base,
-        KeyMode::Shared => output_base.join(format!("watermarked_batch_{timestamp}")),
-        KeyMode::Custom => output_base.join(format!("custom_batch_{timestamp}")),
+        KeyMode::Shared => create_unique_directory(&output_base, &format!("watermarked_batch_{timestamp}"))?,
+        KeyMode::Custom => create_unique_directory(&output_base, &format!("custom_batch_{timestamp}"))?,
     };
     fs::create_dir_all(&output_root).map_err(|error| error.to_string())?;
     let mut output_root_guard = EmptyDirectoryGuard::new(
@@ -183,7 +183,6 @@ fn encode_media_blocking(
             // The path is logged before ownership is moved into Option so PathBuf is not borrowed after move.
             info!(path = %key_path.display(), "已写入批次密钥文件");
             shared_key_path = Some(key_path);
-            cancellation.check()?;
         }
     }
 
@@ -191,9 +190,10 @@ fn encode_media_blocking(
     let mut batch_entries = Vec::with_capacity(request.input_paths.len());
     let mut files_succeeded = 0usize;
     let mut files_failed = 0usize;
+    let mut cancelled = false;
     let video_options = video_options_from_request(request.frame_parallelism);
     for (file_index, input_string) in request.input_paths.iter().enumerate() {
-        cancellation.check()?;
+        if cancellation.is_cancelled() { cancelled = true; break; }
         let input = PathBuf::from(input_string);
         if !input.is_file() {
             files_failed += 1;
@@ -225,27 +225,40 @@ fn encode_media_blocking(
             0.0,
             &input,
         );
-        cancellation.check()?;
+        if cancellation.is_cancelled() { cancelled = true; break; }
 
         let encode_one = (|| -> Result<EncodeItemResult, String> {
             let original_sha256 = file_sha256(&input).map_err(|error| error.to_string())?;
-            let (item_dir, key, pending_key_path) = match request.key_mode {
+            let (final_dir, key) = match request.key_mode {
                 KeyMode::Independent => {
-                    let item_dir = output_root.join(format!("{stem}_watermarked"));
-                    fs::create_dir_all(&item_dir).map_err(|error| error.to_string())?;
+                    let item_dir = create_unique_directory(&output_root, &format!("{stem}_watermarked"))?;
                     let key = WatermarkKey::random(KeyMode::Independent);
-                    let key_path = item_dir.join(format!("{stem}.key"));
-                    (item_dir, key, Some(key_path))
+                    (item_dir, key)
                 }
-                _ => (output_root.clone(), shared_key.clone().unwrap(), None),
+                _ => (output_root.clone(), shared_key.clone().unwrap()),
             };
+            let stage_parent = if request.key_mode == KeyMode::Independent { &output_root } else { &final_dir };
+            let item_dir = match create_unique_directory(stage_parent, ".pwc-tmp") {
+                Ok(path) => path,
+                Err(error) => {
+                    if request.key_mode == KeyMode::Independent { let _ = fs::remove_dir(&final_dir); }
+                    return Err(error);
+                }
+            };
+            let name = if request.key_mode == KeyMode::Independent { stem.clone() } else { format!("{stem}_{}", file_index + 1) };
+            let final_output = final_dir.join(match media_type {
+                MediaType::Image => format!("{name}_watermarked.png"),
+                MediaType::Video => format!("{name}_watermarked.mp4"),
+            });
+            let mut guard = ItemTransaction::new(item_dir.clone(), final_dir.clone(), request.key_mode == KeyMode::Independent);
+            let pending_key_path = (request.key_mode == KeyMode::Independent).then(|| item_dir.join(format!("{stem}.key")));
 
             let output = match media_type {
-                MediaType::Image => item_dir.join(format!("{stem}_watermarked.png")),
-                MediaType::Video => item_dir.join(format!("{stem}_watermarked.mp4")),
+                MediaType::Image => item_dir.join(format!("{name}_watermarked.png")),
+                MediaType::Video => item_dir.join(format!("{name}_watermarked.mp4")),
             };
 
-            let (psnr, frame_count) = match media_type {
+            let (psnr, frame_count, worst_frame_index, worst_frame_psnr_db) = match media_type {
                 MediaType::Image => {
                     emit_file_progress(
                         &app,
@@ -271,7 +284,7 @@ fn encode_media_blocking(
                         },
                     )
                     .map_err(|error| error.to_string())?;
-                    (Some(report.psnr), None)
+                    (Some(report.psnr), None, None, None)
                 }
                 MediaType::Video => {
                     let report = encode_video(
@@ -291,7 +304,7 @@ fn encode_media_blocking(
                             file_path: input.display().to_string(),
                         },
                     )?;
-                    (None, Some(report.frame_count))
+                    (None, Some(report.frame_count), Some(report.worst_frame_index), report.worst_frame_psnr_db.is_finite().then_some(report.worst_frame_psnr_db))
                 }
             };
 
@@ -314,13 +327,15 @@ fn encode_media_blocking(
                 .map_err(|error| error.to_string())?;
             let entry = EvidenceEntry {
                 input_path: input.display().to_string(),
-                output_path: output.display().to_string(),
+                output_path: final_output.display().to_string(),
                 media_type,
                 original_sha256,
                 output_sha256: file_sha256(&output).map_err(|error| error.to_string())?,
                 key_file_sha256,
                 psnr,
                 frame_count,
+                worst_frame_index,
+                worst_frame_psnr_db,
             };
 
             emit_file_progress(
@@ -346,18 +361,36 @@ fn encode_media_blocking(
                 .map_err(|error| error.to_string())?;
                 Some(manifest_path)
             } else {
-                batch_entries.push(entry);
                 None
             };
 
+            cancellation.check()?;
+            // 中间文件位于专用目录，全部生成后才提交；失败时回滚本项。
+            // Stage every item in its own directory and roll it back on failure.
+            let (written_key_path, manifest_path) = if request.key_mode == KeyMode::Independent {
+                // 预留目标后以一次目录重命名提交媒体、密钥和清单。
+                // Reserve the destination and commit media, key and manifest with one directory rename.
+                commit_independent_directory(&mut guard)?;
+                (written_key_path.map(|path| final_dir.join(path.file_name().unwrap())),
+                 manifest_path.map(|path| final_dir.join(path.file_name().unwrap())))
+            } else {
+                fs::rename(&output, &final_output).map_err(|error| error.to_string())?;
+                let _ = fs::remove_dir(&item_dir);
+                (None, None)
+            };
+            if request.key_mode != KeyMode::Independent { batch_entries.push(entry); }
+            guard.disarm();
+
             Ok(EncodeItemResult {
                 input_path: input.display().to_string(),
-                output_path: output.display().to_string(),
+                output_path: final_output.display().to_string(),
                 key_path: written_key_path.map(|path| path.display().to_string()),
                 manifest_path: manifest_path.map(|path| path.display().to_string()),
                 media_type,
                 psnr,
                 frame_count,
+                worst_frame_index,
+                worst_frame_psnr_db,
                 succeeded: true,
                 error: None,
             })
@@ -404,22 +437,34 @@ fn encode_media_blocking(
                 );
             }
         }
+        if cancellation.is_cancelled() { cancelled = true; break; }
     }
 
+    cancelled |= cancellation.is_cancelled();
+    let mut manifest_error = None;
     let manifest_path = if request.key_mode == KeyMode::Independent {
         None
     } else if files_succeeded > 0 {
         let path = output_root.join("batch_evidence_manifest.json");
         let signing_key = shared_key.as_ref().unwrap();
-        write_evidence_manifest(
-            &path,
+        let temporary_path = output_root.join(".batch_evidence_manifest.tmp");
+        match write_evidence_manifest(
+            &temporary_path,
             batch_entries,
             signing_key,
             current_release_metadata(),
-        )
-        .map_err(|error| error.to_string())?;
-        Some(path)
+        ).and_then(|_| fs::rename(&temporary_path, &path)) {
+            Ok(()) => Some(path),
+            Err(error) => {
+                // 清单失败不删除已经提交的媒体和唯一密钥。
+                // Preserve committed media and its only key when the manifest cannot be written.
+                let _ = fs::remove_file(&temporary_path);
+                manifest_error = Some(error.to_string());
+                None
+            }
+        }
     } else {
+        if let Some(path) = shared_key_path.take() { let _ = fs::remove_file(path); }
         None
     };
 
@@ -427,26 +472,28 @@ fn encode_media_blocking(
         output_root_guard.disarm();
     }
 
+    cancelled |= cancellation.is_cancelled();
+
     emit_progress_detailed(
         &app,
         task_id,
         TaskProgressKind::Encode,
-        if files_failed > 0 {
+        if cancelled { "cancelled" } else if files_failed > 0 || manifest_error.is_some() {
             "completed_with_errors"
         } else {
             "completed"
         },
-        if files_failed > 0 {
+        if cancelled { "任务已取消，已完成的文件已保留" } else if files_failed > 0 || manifest_error.is_some() {
             "批量编码任务结束，部分文件失败"
         } else {
             "批量编码任务完成"
         },
         ProgressDetail {
-            current: total_files,
+            current: items.len(),
             total: total_files,
-            percent: 100.0,
+            percent: if cancelled { (items.len() as f64 / total_files as f64) * 100.0 } else { 100.0 },
             current_path: None,
-            outcome: if files_failed > 0 {
+            outcome: if cancelled { TaskOutcome::Cancelled } else if files_failed > 0 || manifest_error.is_some() {
                 TaskOutcome::CompletedWithErrors
             } else {
                 TaskOutcome::Completed
@@ -470,6 +517,8 @@ fn encode_media_blocking(
         items,
         shared_key_path: shared_key_path.map(|path| path.display().to_string()),
         manifest_path: manifest_path.map(|path| path.display().to_string()),
+        manifest_error,
+        cancelled,
     })
 }
 
@@ -526,7 +575,7 @@ fn scan_privacy_watermark_blocking(
                 format!("未知来源隐私水印扫描当前仅支持图片：{}", input.display()),
             )
         } else {
-            match scan_image_file(&input) {
+            match scan_image_file_with_cancellation(&input, Some(cancellation.callback())) {
                 Ok(report) => {
                     files_succeeded += 1;
                     ScanItemResult {
@@ -537,12 +586,20 @@ fn scan_privacy_watermark_blocking(
                         width: report.width,
                         height: report.height,
                         error: None,
+                        error_code: None,
+                        image_pixels: None,
                     }
                 }
+                Err(CoreError::Cancelled) => return Err(CoreError::Cancelled.to_string()),
                 Err(error) => {
                     error!(input = %input.display(), %error, "未知来源图片扫描失败");
                     files_failed += 1;
-                    failed_scan_item(&input, error.to_string())
+                    let mut item = failed_scan_item(&input, error.to_string());
+                    if let CoreError::ImageTooLarge { pixels, limit } = error {
+                        item.error_code = Some("image_too_large".into());
+                        item.image_pixels = Some(ImagePixels { actual: pixels, limit });
+                    }
+                    item
                 }
             }
         };
@@ -562,6 +619,7 @@ fn scan_privacy_watermark_blocking(
 
     // 扫描完成事件也携带统计，才能让界面正确区分全部成功、部分失败与全失败。
     // Scan completion includes counts so the UI can distinguish full success, partial failure, and complete failure.
+    cancellation.check()?;
     emit_progress_detailed(
         &app,
         task_id,
@@ -647,6 +705,7 @@ fn decode_media_blocking(
         };
         let media_type = detected_media_type.unwrap_or(MediaType::Image);
         let mut error_code = input_error.as_ref().map(|_| "invalid_input".to_owned());
+        let mut image_pixels = None;
         emit_file_progress(
             &app,
             task_id.clone(),
@@ -802,6 +861,7 @@ fn decode_media_blocking(
                     succeeded: true,
                     error: None,
                     error_code: None,
+                    image_pixels: None,
                     media_type,
                     text: report.text,
                     integrity: report.integrity,
@@ -819,6 +879,8 @@ fn decode_media_blocking(
                     replaced_frames: None,
                     unreadable_frames: None,
                     transformed_frames: None,
+                    all_frames_authenticated: None,
+                    uncertain_frames: None,
                     timeline_anomalies: Vec::new(),
                     tamper_regions: report.tamper_regions,
                     sync_registration: Some(report.sync_registration),
@@ -826,6 +888,9 @@ fn decode_media_blocking(
                 .map_err(|error| {
                     error!(input = %input.display(), %error, "图片解码失败");
                     error_code = Some(decode_error_code(&error).into());
+                    if let CoreError::ImageTooLarge { pixels, limit } = &error {
+                        image_pixels = Some(ImagePixels { actual: *pixels, limit: *limit });
+                    }
                     error.to_string()
                 })
                 }
@@ -849,6 +914,7 @@ fn decode_media_blocking(
                     succeeded: true,
                     error: None,
                     error_code: None,
+                    image_pixels: None,
                     media_type,
                     text: report.text,
                     integrity: report.integrity,
@@ -866,6 +932,8 @@ fn decode_media_blocking(
                     replaced_frames: Some(report.replaced_frames),
                     unreadable_frames: Some(report.unreadable_frames),
                     transformed_frames: Some(report.transformed_frames),
+                    all_frames_authenticated: Some(report.all_frames_authenticated),
+                    uncertain_frames: Some(report.uncertain_frames),
                     timeline_anomalies: report.timeline_anomalies,
                     tamper_regions: report.tamper_regions,
                     sync_registration: report.sync_registration,
@@ -884,10 +952,18 @@ fn decode_media_blocking(
 
         // 单个文件的水印损坏、密钥不匹配或格式异常不应中止整批任务；保留失败条目后继续，用户才能看到每一张图片的独立结论。
         // A damaged watermark, mismatched key, or malformed file must not abort the whole batch; retaining a failed item and continuing gives every image an independent outcome.
-        let succeeded = item_result.is_ok();
+        // 已恢复正文但未认证全部视频帧时，不能把该文件计入完全成功。
+        // Recovered text without authentication of every video frame is not a fully successful file.
+        let succeeded = item_result
+            .as_ref()
+            .is_ok_and(|item| item.all_frames_authenticated != Some(false));
+        let partially_recovered = item_result
+            .as_ref()
+            .is_ok_and(|item| item.all_frames_authenticated == Some(false));
         let result = item_result.unwrap_or_else(|error| {
             let mut item = failed_decode_item(&input, media_type, error);
             item.error_code = error_code.or_else(|| Some("other".into()));
+            item.image_pixels = image_pixels;
             item
         });
         // 结果事件在加入最终集合的同一位置发送，是为了保证前端流式顺序与命令最终返回顺序完全一致，避免快速任务出现重复或跳项。
@@ -915,6 +991,8 @@ fn decode_media_blocking(
             "completed-file",
             if succeeded {
                 format!("第 {}/{} 个文件解码检测完成", file_index + 1, total_files)
+            } else if partially_recovered {
+                format!("第 {}/{} 个文件部分恢复，继续处理后续文件", file_index + 1, total_files)
             } else {
                 format!(
                     "第 {}/{} 个文件检测失败，已继续处理后续文件",
@@ -978,6 +1056,8 @@ fn failed_encode_item(input: &Path, media_type: MediaType, error: String) -> Enc
         media_type,
         psnr: None,
         frame_count: None,
+        worst_frame_index: None,
+        worst_frame_psnr_db: None,
         succeeded: false,
         error: Some(error),
     }
@@ -992,6 +1072,8 @@ fn failed_scan_item(input: &Path, error: String) -> ScanItemResult {
         width: None,
         height: None,
         error: Some(error),
+        error_code: None,
+        image_pixels: None,
     }
 }
 
@@ -1004,11 +1086,11 @@ fn decode_error_code(error: &CoreError) -> &'static str {
         CoreError::PayloadCorrupted => "payload_corrupted",
         CoreError::SaltMismatch | CoreError::DecryptionFailed => "authentication_failed",
         CoreError::Cancelled => "cancelled",
+        CoreError::ImageTooLarge { .. } => "image_too_large",
         CoreError::InvalidArgument(_)
         | CoreError::InvalidKeyFile(_)
         | CoreError::ImageOpen { .. }
-        | CoreError::ImageTooSmall
-        | CoreError::ImageTooLarge => "invalid_input",
+        | CoreError::ImageTooSmall => "invalid_input",
         _ => "other",
     }
 }
@@ -1019,6 +1101,7 @@ fn failed_decode_item(input: &Path, media_type: MediaType, error: String) -> Dec
         succeeded: false,
         error: Some(error),
         error_code: Some("other".into()),
+        image_pixels: None,
         media_type,
         text: String::new(),
         integrity: IntegrityStatus::Uncertain,
@@ -1036,6 +1119,8 @@ fn failed_decode_item(input: &Path, media_type: MediaType, error: String) -> Dec
         replaced_frames: None,
         unreadable_frames: None,
         transformed_frames: None,
+        all_frames_authenticated: None,
+        uncertain_frames: None,
         timeline_anomalies: Vec::new(),
         tamper_regions: Vec::new(),
         sync_registration: None,
@@ -1045,6 +1130,88 @@ fn failed_decode_item(input: &Path, media_type: MediaType, error: String) -> Dec
 struct EmptyDirectoryGuard {
     path: PathBuf,
     active: bool,
+}
+
+fn create_unique_directory(parent: &Path, name: &str) -> Result<PathBuf, String> {
+    for index in 0usize.. {
+        let candidate = parent.join(if index == 0 { name.to_owned() } else { format!("{name}_{index}") });
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    unreachable!()
+}
+
+struct ItemTransaction {
+    staging: PathBuf,
+    final_dir: PathBuf,
+    independent: bool,
+    reserved: bool,
+    committed: bool,
+}
+
+impl ItemTransaction {
+    fn new(staging: PathBuf, final_dir: PathBuf, independent: bool) -> Self {
+        Self { staging, final_dir, independent, reserved: independent, committed: false }
+    }
+    fn disarm(&mut self) { self.committed = true; }
+}
+
+fn commit_independent_directory(guard: &mut ItemTransaction) -> Result<(), String> {
+    fs::remove_dir(&guard.final_dir).map_err(|error| error.to_string())?;
+    guard.reserved = false;
+    fs::rename(&guard.staging, &guard.final_dir).map_err(|error| error.to_string())
+}
+
+impl Drop for ItemTransaction {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = fs::remove_dir_all(&self.staging);
+            if self.independent {
+                if self.reserved { let _ = fs::remove_dir(&self.final_dir); }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod transaction_tests {
+    use super::*;
+
+    #[test]
+    fn unique_directories_and_transaction_commit_preserve_previous_results() {
+        let root = create_unique_directory(&std::env::temp_dir(), "pwc-transaction-test").unwrap();
+        let previous = create_unique_directory(&root, "same_watermarked").unwrap();
+        fs::write(previous.join("media.png"), b"old").unwrap();
+        let target = create_unique_directory(&root, "same_watermarked").unwrap();
+        let staging = create_unique_directory(&root, ".pwc-tmp").unwrap();
+        fs::write(staging.join("media.png"), b"new").unwrap();
+        fs::write(staging.join("key.key"), b"key").unwrap();
+        fs::write(staging.join("manifest.json"), b"manifest").unwrap();
+        let mut transaction = ItemTransaction::new(staging.clone(), target.clone(), true);
+        commit_independent_directory(&mut transaction).unwrap();
+        transaction.disarm();
+        drop(transaction);
+        assert_eq!(fs::read(previous.join("media.png")).unwrap(), b"old");
+        assert_eq!(fs::read(target.join("media.png")).unwrap(), b"new");
+        assert!(target.join("key.key").is_file() && target.join("manifest.json").is_file());
+        assert!(!staging.exists());
+        let abandoned = create_unique_directory(&root, "abandoned").unwrap();
+        let temporary = create_unique_directory(&root, ".pwc-tmp").unwrap();
+        fs::write(temporary.join("partial"), b"partial").unwrap();
+        let transaction = ItemTransaction::new(temporary.clone(), abandoned.clone(), true);
+        // 密钥目标已存在会使真实写入失败；事务析构必须清除本项并保留先前成品。
+        // A pre-existing key destination makes the real write fail; dropping the transaction must preserve earlier results.
+        fs::create_dir(temporary.join("blocked.key")).unwrap();
+        assert!(WatermarkKey::random(KeyMode::Independent).to_key_file().write(temporary.join("blocked.key")).is_err());
+        drop(transaction);
+        assert!(!temporary.exists() && !abandoned.exists());
+        assert_eq!(fs::read(previous.join("media.png")).unwrap(), b"old");
+        assert_eq!(fs::read(target.join("media.png")).unwrap(), b"new");
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 impl EmptyDirectoryGuard {
