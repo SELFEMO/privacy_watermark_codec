@@ -30,7 +30,11 @@
 
 在 [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases) 下载与芯片对应的 DMG。Apple Silicon 选择 `arm64`，Intel 选择 `x64`。打开镜像，按中英文箭头提示将 **Privacy Watermark Codec** 拖到「应用程序」，复制完成后弹出镜像。
 
-当 [独立 Tap](https://github.com/SELFEMO/homebrew-tap) 首次发布本应用的 Cask 后，也可以通过 Homebrew 安装。Homebrew 会根据芯片选择镜像并校验 SHA-256。
+### 通过 Homebrew 安装
+
+<p><a href="https://github.com/SELFEMO/homebrew-tap"><img src="docs/assets/selfemo-brew-tap.svg" width="36" height="36" align="middle" alt=""> <strong>SELFEMO Homebrew Tap</strong></a> · <a href="https://github.com/SELFEMO/homebrew-tap/blob/main/Casks/privacy-watermark-codec.rb">图隐私水印编解码器 Cask 配置</a></p>
+
+Homebrew 会根据 Apple 芯片或 Intel 处理器选择对应的 DMG，并校验 SHA-256。点击上方的 Cask 配置可查看当前版本、下载地址和校验值。
 
 ```shell
 brew install --cask selfemo/tap/privacy-watermark-codec
@@ -254,7 +258,7 @@ npm run tauri:build:macos:arm64:dmg
 
 #### 双架构发布与 Homebrew
 
-1. 首次发布前，创建带初始提交的公开仓库 `SELFEMO/homebrew-tap`。在应用仓库的 Actions Secrets 中设置 `HOMEBREW_TAP_TOKEN`，使用仅对该 Tap 仓库有 Contents 读写权限、可直接提交到默认分支的细粒度令牌。
+1. 在应用仓库的 Actions Secrets 中设置 `HOMEBREW_TAP_TOKEN`，使用仅对 [SELFEMO/homebrew-tap](https://github.com/SELFEMO/homebrew-tap) 有 Contents 读写权限、可直接提交到默认分支的细粒度令牌。
 2. 准备好 `aarch64-apple-darwin`、`x86_64-apple-darwin` 两个 Rust 目标和对应的 FFmpeg 资源，运行 `npm run desktop:build:macos:all`。命令只在开始时清理一次 `release/`，依次生成 arm64 和 x64 的两对安装包。
 3. 在 Finder 检查两个镜像的安装指引，将 `privacy-watermark-codec-macos-arm64.dmg` 和 `privacy-watermark-codec-macos-x64.dmg` 原名上传到应用仓库的 Release 草稿，再以 `release-vX.Y.Z` 标签发布正式版。例如，应用版本 `1.0.3` 使用标签 `release-v1.0.3`。
 4. [Homebrew 工作流](.github/workflows/homebrew.yml) 跳过预发布版，读取两个 DMG 的 GitHub SHA-256 摘要。缺少镜像或有效摘要时更新失败。成功时工作流直接将 `Casks/privacy-watermark-codec.rb` 提交到 Tap 默认分支。用户可运行 `brew upgrade --cask selfemo/tap/privacy-watermark-codec` 升级。

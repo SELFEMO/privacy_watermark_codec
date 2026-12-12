@@ -55,7 +55,9 @@ FFmpeg 无跳帧抽取 RGB PNG，按源帧时间戳与时长保留可变帧率�
 
 在有 Finder 桌面的 Mac 上，`npm run desktop:build` 为当前架构调用一次 Tauri，生成独立应用和带中英文拖拽指引的 DMG。安装窗口按 660 × 400 点布局，左侧是 `Privacy Watermark Codec.app`，右侧是指向 `/Applications` 的快捷方式。两种产物都生成后，发布脚本按架构重命名并复制到 `release/`。
 
-`npm run desktop:build:macos:all` 依次打包 arm64 和 x64，保留两组产物。维护者检查镜像并在 GitHub 发布包含两份 DMG 的正式版后，Homebrew 工作流根据版本和各架构的 SHA-256 更新 `SELFEMO/homebrew-tap` 中的 Cask。当前流程未配置 Developer ID 签名与公证，首次打开可能受 macOS 限制。配置步骤见[发布说明](README.zh-CN.md#双架构发布与-homebrew)。
+<p><a href="https://github.com/SELFEMO/homebrew-tap"><img src="docs/assets/selfemo-brew-tap.svg" width="36" height="36" align="middle" alt=""> <strong>SELFEMO Homebrew Tap</strong></a> · <a href="https://github.com/SELFEMO/homebrew-tap/blob/main/Casks/privacy-watermark-codec.rb">图隐私水印编解码器 Cask 配置</a></p>
+
+`npm run desktop:build:macos:all` 依次打包 arm64 和 x64，保留两组产物。维护者检查镜像并在 GitHub 发布包含两份 DMG 的正式版后，[Homebrew 工作流](.github/workflows/homebrew.yml) 根据版本和各架构的 SHA-256 更新上方的 Cask。当前流程未配置 Developer ID 签名与公证，首次打开可能受 macOS 限制。配置步骤见[发布说明](README.zh-CN.md#双架构发布与-homebrew)。
 
 ## 能力边界与交付验证
 

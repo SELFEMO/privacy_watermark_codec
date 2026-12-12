@@ -30,7 +30,11 @@ This project was implemented with AI-assisted programming. Before public release
 
 Download the DMG for your Mac from [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases). Choose `arm64` for Apple silicon or `x64` for Intel. Open the disk image and follow the arrow to drag **Privacy Watermark Codec** into Applications. Eject the image when the copy finishes.
 
-Once the [Homebrew tap](https://github.com/SELFEMO/homebrew-tap) publishes its first Cask for this app, you can also install it with Homebrew. Homebrew selects the image for your processor and verifies its SHA-256 digest.
+### Install with Homebrew
+
+<p><a href="https://github.com/SELFEMO/homebrew-tap"><img src="docs/assets/selfemo-brew-tap.svg" width="36" height="36" align="middle" alt=""> <strong>SELFEMO Homebrew Tap</strong></a> · <a href="https://github.com/SELFEMO/homebrew-tap/blob/main/Casks/privacy-watermark-codec.rb">Privacy Watermark Codec Cask</a></p>
+
+Homebrew selects the DMG for Apple silicon or Intel and verifies its SHA-256 digest. The Cask linked above lists the current version, download URL and checksums.
 
 ```shell
 brew install --cask selfemo/tap/privacy-watermark-codec
@@ -254,7 +258,7 @@ npm run tauri:build:macos:arm64:dmg
 
 #### Release for both architectures and update Homebrew
 
-1. Before the first release, create the public `SELFEMO/homebrew-tap` repository with an initial commit. Set `HOMEBREW_TAP_TOKEN` in the app repository’s Actions secrets. Use a fine-grained token with Contents read and write access only to the tap and permission to push to its default branch.
+1. Set `HOMEBREW_TAP_TOKEN` in the app repository’s Actions secrets. Use a fine-grained token with Contents read and write access only to [SELFEMO/homebrew-tap](https://github.com/SELFEMO/homebrew-tap) and permission to push to its default branch.
 2. Install the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets and prepare the corresponding FFmpeg files. Run `npm run desktop:build:macos:all`. It clears `release/` once, then builds the arm64 and x64 pairs in sequence.
 3. Inspect both disk images in Finder. Attach `privacy-watermark-codec-macos-arm64.dmg` and `privacy-watermark-codec-macos-x64.dmg` to a draft GitHub Release in the app repository, keeping both filenames intact. Use the tag `release-vX.Y.Z` for stable releases (for example, `release-v1.0.3` for app version `1.0.3`).
 4. The [Homebrew workflow](.github/workflows/homebrew.yml) skips prereleases and reads GitHub’s SHA-256 digests for both DMGs. A missing asset or invalid digest stops the update. On success, the workflow commits `Casks/privacy-watermark-codec.rb` directly to the tap’s default branch. Users can upgrade with `brew upgrade --cask selfemo/tap/privacy-watermark-codec`.
