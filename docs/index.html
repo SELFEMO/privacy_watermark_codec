@@ -153,11 +153,19 @@
     .steps strong { display: grid; place-items: center; width: 42px; height: 42px; color: var(--accent); background: var(--paper); border: 1px solid var(--line); border-radius: 50%; font-variant-numeric: tabular-nums }
     .steps h3 { margin: 17px 0 9px; color: var(--ink) }
     .download-heading { flex-wrap: wrap }
-    .download-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px; margin-top: 35px; align-items: start }
-    .packages, .brew { padding: 28px; background: var(--paper); border: 1px solid var(--line); border-radius: 20px }
+    .download-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px; margin-top: 35px }
+    .packages, .brew { display: flex; flex-direction: column; padding: 28px; background: var(--paper); border: 1px solid var(--line); border-radius: 20px }
+    .download-grid .guide { align-self: flex-start; margin-top: auto; padding-top: 13px }
     .systems { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px }
-    .arch { position: relative; margin: 18px 0; font-size: 14px; gap: 14px; flex-wrap: wrap }
-    select { appearance: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background-color: var(--paper); flex: 1; max-width: 100%; min-width: 0 }
+    .arch { margin: 18px 0; font-size: 14px; gap: 14px; flex-wrap: wrap }
+    .arch-field { position: relative; flex: 1 1 210px }
+    #arch { display: block; appearance: none; width: 100%; padding: 8px 40px 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper) }
+    #arch:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+    .arch-field::after {
+      content: ""; position: absolute; top: 50%; right: 16px; width: 7px; height: 7px;
+      border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+      transform: translateY(-70%) rotate(45deg); pointer-events: none;
+    }
     .packages p { font-size: 14px }
     .asset { padding-block: 18px; border-top: 1px solid var(--line); flex-wrap:wrap }
     .asset div { flex: 1 1 200px }
@@ -460,7 +468,9 @@
           </div>
           <div class="row arch">
             <label for="arch" data-i18n="chip">Processor</label>
-            <select id="arch"><option value="all">All processors</option><option value="arm64">ARM64</option><option value="x64">x64</option></select>
+            <div class="arch-field">
+              <select id="arch"><option value="all">All processors</option><option value="arm64">ARM64</option><option value="x64">x64</option></select>
+            </div>
           </div>
           <div id="downloads" aria-live="polite">
             <p id="releaseStatus"></p>
