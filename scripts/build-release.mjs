@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startAppImageToolsMirror } from "./appimage-tools.mjs";
 import { cleanProject } from "./clean.mjs";
@@ -54,7 +54,7 @@ const requestedBundle = args.find((arg, index) => !ignoredOptionIndexes.has(inde
 
 function defaultBundleForPlatform() {
   if (process.platform === "win32") return "nsis";
-  if (process.platform === "darwin") return "app";
+  if (process.platform === "darwin") return "app,dmg";
   if (process.platform === "linux") return "appimage";
   return "app";
 }
@@ -178,6 +178,9 @@ function bundleNamesFromRequest() {
 
 function buildOrderBundleNames() {
   const names = bundleNamesFromRequest();
+  if (process.platform === "darwin" && names.length === 2 && names.includes("app") && names.includes("dmg")) {
+    return ["app,dmg"];
+  }
   if (process.platform !== "linux" || names.length <= 1 || !names.includes("appimage")) {
     return names;
   }
@@ -464,18 +467,17 @@ function copyReleaseArtifacts(bundleNames = bundleNamesFromRequest(), snapshots 
   const { platform, arch } = normalizedReleaseTarget();
   const copied = [];
 
-  mkdirSync(releaseOutputDir, { recursive: true });
-
-  for (const bundleName of bundleNames) {
-    const rules = releaseArtifactRules(bundleName);
-    if (rules.length === 0) continue;
-
+  const outputs = bundleNames.filter((name) => releaseArtifactRules(name).length).map((bundleName) => {
     const before = snapshots.get(bundleName) || new Map();
     const changed = [...bundleSnapshot(bundleName)].filter(([path, stamp]) => before.get(path) !== stamp);
     // 每次构建必须恰好产生一个包，避免把旧包复制到当前目标名称下。
     // Require exactly one output from this build to avoid relabeling stale packages.
     if (changed.length !== 1) throw new Error(`Expected one newly built ${bundleName} package, found ${changed.length}.`);
-    let selected = changed[0][0];
+    return changed[0][0];
+  });
+
+  mkdirSync(releaseOutputDir, { recursive: true });
+  for (let selected of outputs) {
     const originalName = selected.split(/[\\/]/).pop();
     const renamed = originalName.replace(new RegExp(`_${escapeRegExp(config.version)}(?=_)`, "g"), "");
     if (renamed !== originalName) {
@@ -485,23 +487,10 @@ function copyReleaseArtifacts(bundleNames = bundleNamesFromRequest(), snapshots 
       selected = target;
       console.log(`Renamed bundle: ${renamed}`);
     }
-    for (const actualBundleDir of bundleDirectories(bundleName)) {
-      for (const file of readdirSync(actualBundleDir)) {
-        const source = join(actualBundleDir, file);
-        if (source !== selected) continue;
-        const stats = statSync(source);
-        const rule = rules.find((candidate) => candidate.directory === stats.isDirectory() && file.endsWith(candidate.extension));
-        if (!rule) continue;
-
-        const releaseName = `${softwareName}-${platform}-${arch}${rule.extension}`;
-        const destination = join(releaseOutputDir, releaseName);
-        // release 目录只保留规范命名产物，便于人工查找和 CI 上传，不依赖 Tauri 默认文件名中的版本或本地化描述。
-        // The release directory keeps canonical package names for manual lookup and CI upload, independent of Tauri's versioned or localized default file names.
-        rmSync(destination, { recursive: true, force: true });
-        cpSync(source, destination, { recursive: true });
-        copied.push(destination);
-      }
-    }
+    const destination = join(releaseOutputDir, `${softwareName}-${platform}-${arch}${extname(selected)}`);
+    rmSync(destination, { recursive: true, force: true });
+    cpSync(selected, destination, { recursive: true });
+    copied.push(destination);
   }
 
   if (copied.length === 0) {
@@ -611,13 +600,6 @@ const tauriBin = process.platform === "win32"
   ? join(projectRoot, "node_modules", ".bin", "tauri.cmd")
   : join(projectRoot, "node_modules", ".bin", "tauri");
 
-// const tauriArgs = ["build", "--bundles", bundle];
-// if (targetTriple) {
-//   // 目标三元组只影响当前构建任务，用于分别产出 x64 与 arm64 包，避免把平台架构写入项目配置。
-//   // The target triple is kept per build so x64 and arm64 packages can be produced without hard-coding one architecture in project config.
-//   tauriArgs.push("--target", targetTriple);
-// }
-
 const manifestArgs = [manifestScript, "--strict"];
 if (targetPlatform) {
   // 发布构建按目标平台校验 FFmpeg，避免交叉构建时误用当前宿主架构。
@@ -630,7 +612,7 @@ if (targetPlatform) {
 applyRustToolchainToProcessEnv();
 // 只清理分发与临时配置，Cargo 会按目标和输入重建，保留其缓存可复用测试时已编译的依赖。
 // Only distribution outputs and temporary configuration are cleaned; Cargo rebuilds by target and input, preserving dependencies already compiled during tests.
-cleanProject("release");
+if (!args.includes("--keep-release")) cleanProject("release");
 await run(nodePath, [preflightScript]);
 await run(nodePath, manifestArgs);
 const bundlePlatform = resolveFfmpegPlatformForBundle(targetPlatform);
@@ -665,11 +647,12 @@ try {
         if (appImageToolsMirror?.env) Object.assign(bundleEnv, appImageToolsMirror.env);
         restoreAppImageFfmpegResources = prepareAppImageFfmpegResources(bundlePlatform);
       }
-      bundleSnapshots.set(bundleName, bundleSnapshot(bundleName));
+      const outputs = bundleNamesFromText(bundleName);
+      for (const output of outputs) bundleSnapshots.set(output, bundleSnapshot(output));
       await run(tauriBin, tauriBuildArgs(bundleName), true, bundleEnv, {
         logPath: appImageBundleLogPath(bundleName),
       });
-      successfulBundles.push(bundleName);
+      successfulBundles.push(...outputs);
     } catch (error) {
       if (!canContinueAfterBundleFailure(bundleName, orderedBundleNames, successfulBundles)) {
         if (process.platform === "linux" && bundleName === "appimage") {
@@ -700,9 +683,7 @@ try {
   if (process.platform === "darwin" && bundle.split(",").map((item) => item.trim()).includes("dmg")) {
     const targetRoot = targetTriple ? join(projectRoot, "target", targetTriple, "release") : join(projectRoot, "target", "release");
     const bundleDir = join(targetRoot, "bundle");
-    // DMG 生成依赖 macOS 的 hdiutil、挂载状态和本机权限；失败时保留 .app 构建结果，便于用户先验证程序本体。
-    // DMG creation depends on macOS hdiutil, mount state, and local permissions; when it fails, the .app output is preserved for application testing.
-    console.error("macOS DMG bundling failed after the application was compiled.");
+    console.error("macOS packaging failed.");
     console.error(`Check the generated bundle directory: ${bundleDir}`);
     console.error("You can build a runnable .app without DMG by running npm run tauri:build:macos or npm run tauri:build:macos:arm64.");
     console.error("To debug DMG generation, run the generated bundle_dmg.sh manually with bash -x.");

@@ -72,7 +72,6 @@ button { color: inherit; }
 .hero-copy { min-width: 0; }
 .hero-branding { display: flex; align-items: center; gap: 18px; }
 .brand-mark { width: clamp(72px, 6.2vw, 92px); height: clamp(72px, 6.2vw, 92px); flex: 0 0 auto; }
-.brand-mark svg { display: block; width: 100%; height: 100%; }
 .hero-side {
   display: flex;
   flex: 0 0 auto;

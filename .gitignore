@@ -24,3 +24,7 @@ release/
 
 # Local algorithm design notes are intentionally excluded from the public repository.
 ALGORITHM_UPGRADE.md
+
+# GitHub Wiki is a separate repository clone and must not be committed with the main project.
+# GitHub Wiki 是独立仓库的本地副本，不能随主项目仓库一起提交。
+/privacy_watermark_codec.wiki/

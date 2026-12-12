@@ -1,6 +1,6 @@
 # Privacy Watermark Codec
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · User guide](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started)
 
 Privacy Watermark Codec is a local-first desktop app for invisible privacy watermarking. It embeds encrypted watermark text into images or videos, extracts the watermark with the matching key file or custom password, and reports likely tampering with perceptual fingerprints.
 
@@ -26,6 +26,18 @@ This project was implemented with AI-assisted programming. Before public release
 - Every “Choose…” area supports both clicking and native drag-and-drop; media folders are recursively filtered and appended, while output-folder and key zones validate the dropped path type.
 - Adds grouped Windows image context-menu actions when installed through the Windows installer.
 
+## Install on macOS
+
+Download the DMG for your Mac from [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases). Choose `arm64` for Apple silicon or `x64` for Intel. Open the disk image and follow the arrow to drag **Privacy Watermark Codec** into Applications. Eject the image when the copy finishes.
+
+Once the [Homebrew tap](https://github.com/SELFEMO/homebrew-tap) publishes its first Cask for this app, you can also install it with Homebrew. Homebrew selects the image for your processor and verifies its SHA-256 digest.
+
+```shell
+brew install --cask selfemo/tap/privacy-watermark-codec
+```
+
+This release process does not configure Apple Developer ID signing or notarization. macOS may block the first launch after either installation method. See [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445).
+
 ## Repository layout
 
 ```text
@@ -35,6 +47,7 @@ privacy-watermark-codec/
 ├─ src-tauri/                   Tauri shell, commands, packaging config, video orchestration
 ├─ src-tauri/icons/             App icons
 ├─ src-tauri/linux/             Linux desktop entries, package hooks, and AppImage helpers
+├─ src-tauri/macos/             Bilingual DMG installation background
 ├─ src-tauri/vendor/ffmpeg/     Bundled FFmpeg files and generated manifest
 ├─ src-tauri/windows/           NSIS installer hooks
 ├─ crates/watermark-core/       Rust watermark, crypto, key, scan, and tamper core
@@ -226,6 +239,10 @@ The short `windows` command builds the NSIS installer for the current Windows ho
 
 ### macOS
 
+On a Mac with a Finder desktop, `desktop:build`, `desktop:build:clean`, `desktop:build:macos`, and `tauri:build` produce both an `.app` and a `.dmg` for the host architecture. The build runs Tauri once per architecture and copies the pair into `release/` only after both artifacts are ready.
+
+The first three commands below build only the `.app`. Commands ending in `:dmg` build both artifacts.
+
 ```Shell
 npm run tauri:build:macos
 npm run tauri:build:macos:x64
@@ -235,7 +252,12 @@ npm run tauri:build:macos:x64:dmg
 npm run tauri:build:macos:arm64:dmg
 ```
 
-`macos` builds a runnable app bundle. The `dmg` commands also try to create a disk image.
+#### Release for both architectures and update Homebrew
+
+1. Before the first release, create the public `SELFEMO/homebrew-tap` repository with an initial commit. Set `HOMEBREW_TAP_TOKEN` in the app repository’s Actions secrets. Use a fine-grained token with Contents read and write access only to the tap and permission to push to its default branch.
+2. Install the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets and prepare the corresponding FFmpeg files. Run `npm run desktop:build:macos:all`. It clears `release/` once, then builds the arm64 and x64 pairs in sequence.
+3. Inspect both disk images in Finder. Attach `privacy-watermark-codec-macos-arm64.dmg` and `privacy-watermark-codec-macos-x64.dmg` to a draft GitHub Release in the app repository, keeping both filenames intact. Use the tag `release-vX.Y.Z` for stable releases (for example, `release-v1.0.1` for app version `1.0.1`).
+4. The [Homebrew workflow](.github/workflows/homebrew.yml) skips prereleases and reads GitHub’s SHA-256 digests for both DMGs. A missing asset or invalid digest stops the update. On success, the workflow commits `Casks/privacy-watermark-codec.rb` directly to the tap’s default branch. Users can upgrade with `brew upgrade --cask selfemo/tap/privacy-watermark-codec`.
 
 ### Linux stable installers
 

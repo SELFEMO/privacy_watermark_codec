@@ -1,6 +1,6 @@
 # 图隐私水印编解码器
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · 使用手册](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started-zh-CN)
 
 图隐私水印编解码器是一款本地优先的桌面应用，用于把加密后的隐形隐私水印嵌入图片或视频，也可以使用匹配的 `.key` 文件或自定义密码提取水印文本，并通过感知指纹报告疑似篡改状态。
 
@@ -26,6 +26,18 @@
 - 所有“选择…”区域同时支持点击和原生拖放；媒体区域可拖入文件夹并递归追加受支持文件，输出目录与密钥区域会按类型校验。
 - Windows 安装后提供分组图片右键菜单。
 
+## macOS 安装
+
+在 [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases) 下载与芯片对应的 DMG。Apple Silicon 选择 `arm64`，Intel 选择 `x64`。打开镜像，按中英文箭头提示将 **Privacy Watermark Codec** 拖到「应用程序」，复制完成后弹出镜像。
+
+当 [独立 Tap](https://github.com/SELFEMO/homebrew-tap) 首次发布本应用的 Cask 后，也可以通过 Homebrew 安装。Homebrew 会根据芯片选择镜像并校验 SHA-256。
+
+```shell
+brew install --cask selfemo/tap/privacy-watermark-codec
+```
+
+当前分发流程未配置 Apple Developer ID 签名和公证。通过 DMG 或 Homebrew 安装后，macOS 可能会阻止首次打开。请参阅 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)。
+
 ## 项目结构
 
 ```text
@@ -35,6 +47,7 @@ privacy-watermark-codec/
 ├─ src-tauri/                   Tauri 壳、命令、打包配置、视频调度
 ├─ src-tauri/icons/             应用图标
 ├─ src-tauri/linux/             Linux 桌面入口、安装脚本和 AppImage 辅助文件
+├─ src-tauri/macos/             DMG 中英文安装引导背景
 ├─ src-tauri/vendor/ffmpeg/     内置 FFmpeg 文件和生成的清单
 ├─ src-tauri/windows/           NSIS 安装钩子
 ├─ crates/watermark-core/       Rust 水印、加密、密钥、扫描与篡改检测核心
@@ -226,6 +239,10 @@ npm run tauri:build:windows:all:arm64
 
 ### macOS
 
+在有 Finder 桌面的 Mac 上，`desktop:build`、`desktop:build:clean`、`desktop:build:macos` 和 `tauri:build` 默认生成当前架构的 `.app` 和 `.dmg`。每个架构只调用一次 Tauri，两种包都生成后才复制到 `release/`。
+
+下列前三个命令只生成 `.app`，带 `:dmg` 后缀的命令同时生成两种包。
+
 ```Shell
 npm run tauri:build:macos
 npm run tauri:build:macos:x64
@@ -235,7 +252,12 @@ npm run tauri:build:macos:x64:dmg
 npm run tauri:build:macos:arm64:dmg
 ```
 
-`macos` 构建可运行的 app bundle。`dmg` 命令会额外尝试生成磁盘镜像。
+#### 双架构发布与 Homebrew
+
+1. 首次发布前，创建带初始提交的公开仓库 `SELFEMO/homebrew-tap`。在应用仓库的 Actions Secrets 中设置 `HOMEBREW_TAP_TOKEN`，使用仅对该 Tap 仓库有 Contents 读写权限、可直接提交到默认分支的细粒度令牌。
+2. 准备好 `aarch64-apple-darwin`、`x86_64-apple-darwin` 两个 Rust 目标和对应的 FFmpeg 资源，运行 `npm run desktop:build:macos:all`。命令只在开始时清理一次 `release/`，依次生成 arm64 和 x64 的两对安装包。
+3. 在 Finder 检查两个镜像的安装指引，将 `privacy-watermark-codec-macos-arm64.dmg` 和 `privacy-watermark-codec-macos-x64.dmg` 原名上传到应用仓库的 Release 草稿，再以 `release-vX.Y.Z` 标签发布正式版。例如，应用版本 `1.0.1` 使用标签 `release-v1.0.1`。
+4. [Homebrew 工作流](.github/workflows/homebrew.yml) 跳过预发布版，读取两个 DMG 的 GitHub SHA-256 摘要。缺少镜像或有效摘要时更新失败。成功时工作流直接将 `Casks/privacy-watermark-codec.rb` 提交到 Tap 默认分支。用户可运行 `brew upgrade --cask selfemo/tap/privacy-watermark-codec` 升级。
 
 ### Linux 稳定安装包
 

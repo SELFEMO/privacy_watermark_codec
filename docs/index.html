@@ -59,11 +59,7 @@
     }
     .nav { height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 22px; }
     .brand { display: flex; align-items: center; gap: 12px; font-weight: 850; }
-    .logo {
-      width: 38px; height: 38px; border-radius: 13px; display: grid; place-items: center;
-      background: linear-gradient(145deg, var(--brand), #54d1b3); color: #fff;
-      box-shadow: 0 10px 24px rgba(36,105,216,.25); font-size: 18px;
-    }
+    .logo { width: 44px; height: 44px; }
     .brand small { display: block; color: var(--muted); font-size: 10px; letter-spacing: .12em; font-weight: 700; }
     .navlinks { display: flex; gap: 22px; color: var(--muted); font-size: 14px; }
     .navlinks a:hover { color: var(--ink); }
@@ -177,7 +173,7 @@
 <body>
   <header class="topbar">
     <div class="wrap nav">
-      <a class="brand" href="#top"><span class="logo">◈</span><span>Privacy Watermark Codec<small data-i18n="brandSub">INVISIBLE · ENCRYPTED · LOCAL</small></span></a>
+      <a class="brand" href="#top"><img class="logo" src="assets/privacy-watermark-icon.png" alt=""><span>Privacy Watermark Codec<small data-i18n="brandSub">INVISIBLE · ENCRYPTED · LOCAL</small></span></a>
       <nav class="navlinks"><a href="#features" data-i18n="navFeatures">Features</a><a href="#download" data-i18n="navDownload">Download</a><a href="#security" data-i18n="navSecurity">Security</a></nav>
       <div class="toolbar"><button id="languageToggle" class="icon-button" type="button">中文</button><button id="themeToggle" class="icon-button" type="button" aria-label="Toggle theme">☾</button></div>
     </div>

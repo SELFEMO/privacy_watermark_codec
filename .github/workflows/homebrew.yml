@@ -1,0 +1,62 @@
+name: Update Homebrew Cask
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  update-cask:
+    if: github.event.release.prerelease == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: SELFEMO/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+      - name: Update the Cask from both macOS release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^release-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a release-vX.Y.Z tag"; exit 1; }
+          version="${GITHUB_REF_NAME#release-v}"
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
+          declare -A sha
+          for arch in arm64 x64; do
+            name="privacy-watermark-codec-macos-$arch.dmg"
+            digest=$(jq -r --arg name "$name" '.assets[] | select(.name == $name and .state == "uploaded") | .digest' <<< "$release")
+            if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+              echo "Missing asset or SHA-256 digest for $name"
+              exit 1
+            fi
+            sha[$arch]="${digest#sha256:}"
+          done
+
+          mkdir -p Casks
+          cask=Casks/privacy-watermark-codec.rb
+          cat > "$cask" <<EOF
+          cask "privacy-watermark-codec" do
+            arch arm: "arm64", intel: "x64"
+
+            version "$version"
+            sha256 arm:   "${sha[arm64]}",
+                   intel: "${sha[x64]}"
+
+            url "https://github.com/SELFEMO/privacy_watermark_codec/releases/download/release-v#{version}/privacy-watermark-codec-macos-#{arch}.dmg"
+            name "Privacy Watermark Codec"
+            desc "Embed and extract encrypted watermarks in images and videos"
+            homepage "https://github.com/SELFEMO/privacy_watermark_codec"
+
+            app "Privacy Watermark Codec.app"
+          end
+          EOF
+
+          git add "$cask"
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Update privacy-watermark-codec to $version"
+          git push

@@ -1,6 +1,6 @@
 {
   "name": "privacy-watermark-codec",
-  "version": "0.3.3",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,7 +17,8 @@
     "desktop:build": "node scripts/build-release.mjs",
     "desktop:build:clean": "node scripts/desktop-workflow.mjs build",
     "desktop:build:windows": "node scripts/build-release.mjs nsis",
-    "desktop:build:macos": "node scripts/build-release.mjs app",
+    "desktop:build:macos": "node scripts/build-release.mjs app,dmg",
+    "desktop:build:macos:all": "npm run tauri:build:macos:arm64:dmg && npm run tauri:build:macos:x64:dmg -- --keep-release",
     "desktop:build:linux": "node scripts/build-release.mjs appimage,deb,rpm",
     "tauri:dev": "node scripts/tauri-dev.mjs",
     "tauri:build": "node scripts/build-release.mjs",

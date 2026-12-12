@@ -1,60 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
-
-      <defs>
-        <linearGradient id="frameBg" x1="15%" y1="10%" x2="85%" y2="92%">
-          <stop offset="0%" stop-color="#183764" />
-          <stop offset="55%" stop-color="#0b1931" />
-          <stop offset="100%" stop-color="#08111f" />
-        </linearGradient>
-        <linearGradient id="shieldLine" x1="18%" y1="8%" x2="84%" y2="100%">
-          <stop offset="0%" stop-color="#b7eeff" />
-          <stop offset="55%" stop-color="#6fa2ff" />
-          <stop offset="100%" stop-color="#8a79ff" />
-        </linearGradient>
-        <linearGradient id="lockBody" x1="12%" y1="8%" x2="80%" y2="100%">
-          <stop offset="0%" stop-color="#f6fcff" />
-          <stop offset="100%" stop-color="#dce9f6" />
-        </linearGradient>
-        <radialGradient id="shieldGlow" cx="50%" cy="42%" r="55%">
-          <stop offset="0%" stop-color="#79d7ff" stop-opacity="0.36" />
-          <stop offset="100%" stop-color="#79d7ff" stop-opacity="0" />
-        </radialGradient>
-        <filter id="softShadow" x="-30%" y="-30%" width="160%" height="160%">
-          <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#040c19" flood-opacity="0.45" />
-        </filter>
-        <clipPath id="shieldClip">
-          <path d="M80 22 122 40v31c0 31-17.1 51.5-42 65-24.9-13.5-42-34-42-65V40L80 22Z" />
-        </clipPath>
-      </defs>
-
-      <rect x="10" y="10" width="140" height="140" rx="34" fill="url(#frameBg)" />
-      <circle cx="80" cy="78" r="54" fill="url(#shieldGlow)" />
-
-      <g filter="url(#softShadow)">
-        <path d="M80 22 122 40v31c0 31-17.1 51.5-42 65-24.9-13.5-42-34-42-65V40L80 22Z" fill="rgba(10, 22, 43, 0.96)" stroke="rgba(176, 229, 255, 0.28)" stroke-width="3.5" />
-        <path d="M80 33 112 47v23.5c0 23-11.8 38.4-32 50.1C59.8 108.9 48 93.5 48 70.5V47L80 33Z" fill="rgba(16, 30, 52, 0.18)" stroke="url(#shieldLine)" stroke-width="5" stroke-linejoin="round" />
-      </g>
-
-      <g clip-path="url(#shieldClip)">
-        <circle cx="80" cy="86" r="34" fill="none" stroke="rgba(129, 192, 255, 0.16)" stroke-width="10" />
-        <circle cx="80" cy="86" r="34" fill="none" stroke="rgba(210, 238, 255, 0.08)" stroke-width="2" />
-
-        <rect x="55" y="56" width="9" height="9" rx="3" fill="#abebff" fill-opacity="0.92" />
-        <rect x="96" y="56" width="9" height="9" rx="3" fill="#97b9ff" fill-opacity="0.92" />
-        <rect x="55" y="101" width="9" height="9" rx="3" fill="#7fdcff" fill-opacity="0.72" />
-        <rect x="96" y="101" width="9" height="9" rx="3" fill="#8f8cff" fill-opacity="0.72" />
-
-        <path d="M67 51h26" fill="none" stroke="rgba(232, 246, 255, 0.18)" stroke-width="4" stroke-linecap="round" />
-      </g>
-
-      <g>
-        <path d="M67 67v-8.5c0-7.7 5.8-14 13-14s13 6.3 13 14V67" fill="none" stroke="url(#lockBody)" stroke-width="7" stroke-linecap="round" />
-        <rect x="58" y="67" width="44" height="44" rx="12" fill="url(#lockBody)" />
-        <rect x="64" y="73" width="32" height="32" rx="8" fill="#13254a" />
-        <circle cx="80" cy="88" r="5.4" fill="url(#lockBody)" />
-        <path d="M80 93v8.5" fill="none" stroke="url(#lockBody)" stroke-width="5.5" stroke-linecap="round" />
-      </g>
-
-      <path d="M56 40c7.5-4.4 15.5-7.8 24-10.6 8.5 2.8 16.5 6.2 24 10.6" fill="none" stroke="#ffffff" stroke-opacity="0.11" stroke-width="2" stroke-linecap="round" />
-    
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Privacy Watermark Codec</title>
+  <defs>
+    <linearGradient id="navy" x1="0.08" y1="0" x2="0.88" y2="1">
+      <stop stop-color="#1B4274"/><stop offset=".5" stop-color="#0C254B"/><stop offset="1" stop-color="#06142D"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0.35" y1="0" x2=".6" y2="1">
+      <stop stop-color="#5487B5"/><stop offset=".35" stop-color="#193E6A"/><stop offset="1" stop-color="#051023"/>
+    </linearGradient>
+    <linearGradient id="ice" x1=".12" y1="0" x2=".87" y2="1">
+      <stop stop-color="#FFFFFF"/><stop offset=".48" stop-color="#E0F9FF"/><stop offset="1" stop-color="#ACDCFF"/>
+    </linearGradient>
+    <linearGradient id="back" x1=".22" y1="0" x2=".77" y2=".95">
+      <stop stop-color="#B1FCFF"/><stop offset=".38" stop-color="#1CD5F7"/><stop offset="1" stop-color="#4974FA"/>
+    </linearGradient>
+    <linearGradient id="glass" x1=".09" y1=".04" x2=".55" y2="1">
+      <stop stop-color="#6EBDFF" stop-opacity=".74"/><stop offset=".45" stop-color="#1363DB" stop-opacity=".76"/><stop offset="1" stop-color="#3138AC" stop-opacity=".9"/>
+    </linearGradient>
+    <linearGradient id="shine" x1=".2" y1="0" x2=".76" y2="1">
+      <stop stop-color="#FFFFFF"/><stop offset=".5" stop-color="#85F7FF"/><stop offset="1" stop-color="#7B81F7"/>
+    </linearGradient>
+    <linearGradient id="sea" x1=".24" y1="0" x2=".74" y2="1">
+      <stop stop-color="#2DFBF1"/><stop offset=".48" stop-color="#20D2FA"/><stop offset="1" stop-color="#1686FF"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#navy)" stroke="url(#edge)" stroke-width="2" d="M256 35C352 35 400 35 437 72S477 159 477 256 474 404 437 440 351 477 256 477 111 477 74 440 35 351 35 256 37 109 74 72 160 35 256 35Z"/>
+  <g transform="rotate(-14 236 233)">
+    <rect x="99" y="117" width="270" height="224" rx="44" fill="url(#back)" stroke="#9CEAFF" stroke-width="2.5"/>
+    <circle cx="144" cy="159" r="15" fill="#F4FFFF"/>
+    <path d="M99 265L159 214Q170 205 182 214L216 243L275 190Q286 181 297 190L369 253V297A44 44 0 0 1 325 341H143A44 44 0 0 1 99 297Z" fill="#2168EB" opacity=".72"/>
+  </g>
+  <path fill="url(#glass)" stroke="url(#shine)" stroke-width="4" d="M205 139L384 171Q426 178 419 222L393 365Q386 408 343 401L163 369Q120 362 128 319L153 175Q161 131 205 139Z"/>
+  <path fill="url(#ice)" d="M263 182C242 212 195 254 195 293A75 75 0 0 0 345 293C345 254 298 212 277 182Q270 172 263 182Z"/>
+  <path d="M195 293C246 321 293 250 345 293A75 75 0 0 1 195 293Z" fill="url(#sea)"/>
+  <path d="M195 293C259 324 282 249 345 293C293 264 253 340 195 293Z" fill="#A5FFF9" opacity=".74"/>
 </svg>
