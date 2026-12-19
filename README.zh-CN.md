@@ -1,6 +1,6 @@
 # 图隐私水印编解码器
 
-**版本 1.0.3** | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · 使用手册](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started-zh-CN)
+**版本 1.0.4** | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · 使用手册](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started-zh-CN)
 
 图隐私水印编解码器是一款本地优先的桌面应用，用于把加密后的隐形隐私水印嵌入图片或视频，也可以使用匹配的 `.key` 文件或自定义密码提取水印文本，并通过感知指纹报告疑似篡改状态。
 
@@ -26,21 +26,43 @@
 - 所有“选择…”区域同时支持点击和原生拖放；媒体区域可拖入文件夹并递归追加受支持文件，输出目录与密钥区域会按类型校验。
 - Windows 安装后提供分组图片右键菜单。
 
-## macOS 安装
+## 安装
+
+### macOS 磁盘镜像
 
 在 [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases) 下载与芯片对应的 DMG。Apple Silicon 选择 `arm64`，Intel 选择 `x64`。打开镜像，按中英文箭头提示将 **Privacy Watermark Codec** 拖到「应用程序」，复制完成后弹出镜像。
 
-### 通过 Homebrew 安装
+### 通过 Homebrew 管理 macOS 和 Linux 安装
 
 <p><a href="https://github.com/SELFEMO/homebrew-tap"><img src="docs/assets/selfemo-brew-tap.svg" width="36" height="36" align="middle" alt=""> <strong>SELFEMO Homebrew Tap</strong></a> · <a href="https://github.com/SELFEMO/homebrew-tap/blob/main/Casks/privacy-watermark-codec.rb">图隐私水印编解码器 Cask 配置</a></p>
 
-Homebrew 会根据 Apple 芯片或 Intel 处理器选择对应的 DMG，并校验 SHA-256。点击上方的 Cask 配置可查看当前版本、下载地址和校验值。
+同一 Cask 支持 ARM64 和 x64。macOS 使用 DMG，Linux 从 DEB 提取应用，需要系统提供 GTK 3 和 WebKitGTK 4.1。新版配方按平台和架构校验 GitHub Release 提供的 SHA-256，已上线的版本和校验值以上方 Cask 为准。
+
+安装
 
 ```shell
 brew install --cask selfemo/tap/privacy-watermark-codec
 ```
 
-当前分发流程未配置 Apple Developer ID 签名和公证。通过 DMG 或 Homebrew 安装后，macOS 可能会阻止首次打开。请参阅 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)。
+升级
+
+```shell
+brew upgrade --cask selfemo/tap/privacy-watermark-codec
+```
+
+卸载
+
+```shell
+brew uninstall --cask selfemo/tap/privacy-watermark-codec
+```
+
+若 Homebrew 提示信任，请先核对来源，再运行 `brew trust --cask selfemo/tap/privacy-watermark-codec`。通过 Homebrew 安装后，继续用它升级，避免混装原生安装包。
+
+### macOS 首次打开
+
+新构建使用 Ad-hoc 签名，未使用 Apple Developer ID，也未获 Apple 公证。旧版镜像的签名状态可能不同。若提示无法验证开发者，请先核实来源和完整性，再按 [Apple 官方指引](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中为该应用选择「仍要打开」。
+
+若提示「应用已损坏」，请停止启动，核对芯片架构、下载文件的 SHA-256 与对应发布资产摘要，并检查应用资源和内嵌程序的签名。可运行 `codesign --verify --deep --strict --verbose=2 "/Applications/Privacy Watermark Codec.app"`。验签失败时请勿绕过系统保护。
 
 ## 项目结构
 
@@ -259,9 +281,10 @@ npm run tauri:build:macos:arm64:dmg
 #### 双架构发布与 Homebrew
 
 1. 在应用仓库的 Actions Secrets 中设置 `HOMEBREW_TAP_TOKEN`，使用仅对 [SELFEMO/homebrew-tap](https://github.com/SELFEMO/homebrew-tap) 有 Contents 读写权限、可直接提交到默认分支的细粒度令牌。
-2. 准备好 `aarch64-apple-darwin`、`x86_64-apple-darwin` 两个 Rust 目标和对应的 FFmpeg 资源，运行 `npm run desktop:build:macos:all`。命令只在开始时清理一次 `release/`，依次生成 arm64 和 x64 的两对安装包。
-3. 在 Finder 检查两个镜像的安装指引，将 `privacy-watermark-codec-macos-arm64.dmg` 和 `privacy-watermark-codec-macos-x64.dmg` 原名上传到应用仓库的 Release 草稿，再以 `release-vX.Y.Z` 标签发布正式版。例如，应用版本 `1.0.3` 使用标签 `release-v1.0.3`。
-4. [Homebrew 工作流](.github/workflows/homebrew.yml) 跳过预发布版，读取两个 DMG 的 GitHub SHA-256 摘要。缺少镜像或有效摘要时更新失败。成功时工作流直接将 `Casks/privacy-watermark-codec.rb` 提交到 Tap 默认分支。用户可运行 `brew upgrade --cask selfemo/tap/privacy-watermark-codec` 升级。
+2. 以 `src-tauri/tauri.conf.json` 的版本为准，保持 npm、Rust 应用和 `watermark-core` 版本一致。准备两个 macOS Rust 目标及其 FFmpeg 资源，运行 `npm run desktop:build:macos:all`。脚本保留有效的上游签名，为未签名的构建副本补签，再生成 FFmpeg 运行时清单。Tauri 签署整个 APP，验签通过后生成 DMG，再只读挂载镜像核对签名和运行时哈希。
+3. 在 Linux 使用 `npm run desktop:build:linux:all` 生成双架构 DEB 和 RPM。各平台构建会清理 `release/`，请分别保存产物。在 Finder 检查两份镜像的拖拽指引。Windows 工作流只上传 Actions 构建产物，仍需将所需安装包附到 Release。
+4. 创建 `release-vX.Y.Z` 草稿，按原名上传 `privacy-watermark-codec-macos-{arm64,x64}.dmg` 和 `privacy-watermark-codec-linux-{arm64,x64}.deb` 共四份文件及其他要分发的安装包。确认上传完成且 GitHub 已提供 SHA-256 后再发布正式版。无需独立校验文件。摘要验证下载内容的一致性，不能证明发布者身份。预发布使用 `pre-release-vX.Y.Z` 并勾选 Prerelease。
+5. [Homebrew 工作流](.github/workflows/homebrew.yml) 在正式版发布时核对标签源码版本和四份摘要，只推送 `Casks/privacy-watermark-codec.rb` 到 Tap 的 `main`。若先发布后补传，原配方保持不变。补齐后在 Actions → Update Homebrew Cask → Run workflow 选择 `main`，将 `release_tag` 填为已发布的正式标签（如 `release-v1.0.3`）。可为旧版首次补齐摘要，不能回退版本或替换已固定的同版摘要。修复安装包应发布新补丁版。
 
 ### Linux 稳定安装包
 
@@ -437,7 +460,7 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 
 ## 当前验证状态
 
-本轮 Mac 验收见 [macOS 1.0.3 打包与启动记录](VALIDATION.md#macos-103)。[VALIDATION.md](VALIDATION.md) 单独保留了历史媒体样本与性能数据。各平台结论仅适用于所列版本和环境。
+历史 Mac 验收见 [macOS 1.0.3 打包与启动记录](VALIDATION.md#macos-103)。[VALIDATION.md](VALIDATION.md) 单独保留了历史媒体样本与性能数据。各平台结论仅适用于所列版本和环境。
 
 | 平台                       | 当前状态                    | 说明                                                                                                                                       |
 | -------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |

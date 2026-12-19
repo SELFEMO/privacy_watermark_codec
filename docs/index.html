@@ -481,7 +481,7 @@
         <div class="brew">
           <div class="row">
             <a href="https://github.com/SELFEMO/homebrew-tap" title="SELFEMO Homebrew Tap"><img src="assets/selfemo-brew-tap.svg" width="36" height="36" alt="SELFEMO Homebrew Tap"></a>
-            <h3 data-i18n="brew">Homebrew for macOS</h3>
+            <h3 data-i18n="brew">Homebrew for macOS and Linux</h3>
           </div>
           <p class="label"><span data-i18n="install">Install</span><span id="installFeedback" class="copy-feedback" role="status"></span></p>
           <div class="command">
@@ -493,10 +493,15 @@
             <code>brew upgrade --cask selfemo/tap/privacy-watermark-codec</code>
             <button class="copy" aria-controls="upgradeFeedback" data-label="copy" aria-label="Copy"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="copy">Copy</span></button>
           </div>
+          <p class="label"><span data-i18n="uninstall">Uninstall</span><span id="uninstallFeedback" class="copy-feedback" role="status"></span></p>
+          <div class="command">
+            <code>brew uninstall --cask selfemo/tap/privacy-watermark-codec</code>
+            <button class="copy" aria-controls="uninstallFeedback" data-label="copy" aria-label="Copy"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="copy">Copy</span></button>
+          </div>
           <a class="guide" href="https://github.com/SELFEMO/homebrew-tap/blob/main/Casks/privacy-watermark-codec.rb"><span data-i18n="tap">Check the version in the tap</span><svg class="ic external" aria-hidden="true"><use href="#i-external"/></svg></a>
         </div>
       </div>
-      <div class="notice"><p><span data-i18n="macNotice">macOS builds lack Apple Developer ID signing and notarization. macOS may block the first launch, including after installation with Homebrew.</span> <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Installation" data-wiki="Installation"><span data-i18n="details">Installation guide</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a></p></div>
+      <div class="notice"><p><span data-i18n="macNotice">New macOS builds use ad-hoc signing without Developer ID or Apple notarization. If the developer cannot be verified, check the source and integrity before following Apple’s instructions.</span> <a class="guide" href="https://support.apple.com/en-us/102445" id="macGuide"><span data-i18n="details">Installation guide</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a></p></div>
     </section>
     <section class="section soft" id="security">
       <div class="wrap">
@@ -524,8 +529,8 @@
             <details><summary data-i18n="q4">Will compression or cropping break it?</summary><p data-i18n="a4">Some edited copies remain readable. Severe cropping, resizing and repeated compression can destroy the signal. Try a less processed copy or deep recovery if available.</p></details>
             <details><summary data-i18n="q5">Can I process a whole folder?</summary><p data-i18n="a5">Yes. Drop a folder onto the media area. The app adds supported files from subfolders and reports the outcome for each file.</p></details>
             <details><summary data-i18n="q6">Does successful decoding prove nothing changed?</summary><p data-i18n="a6">No. Message authentication checks the embedded text. Perceptual fingerprints help evaluate changes to the picture. Neither establishes legal ownership.</p></details>
-            <details><summary data-i18n="q7">Why might macOS block the app?</summary><p data-i18n="a7">The release process does not include Apple notarization. Check the download source and review the installation guide before opening the app.</p></details>
-            <details><summary data-i18n="q8">How do I upgrade with Homebrew?</summary><p data-i18n="a8">Use the install command in the download center once. For later versions, copy the upgrade command. The tap may update after GitHub publishes a release.</p></details>
+            <details><summary data-i18n="q7">Why might macOS block the app?</summary><p data-i18n="a7">An unverified developer warning can appear for an unnotarized app. If macOS says the app is damaged, stop and check the architecture, release digest, app resources and embedded signatures.</p></details>
+            <details><summary data-i18n="q8">How do I upgrade with Homebrew?</summary><p data-i18n="a8">Use the upgrade command above for Homebrew installations. The Cask uses DMGs on macOS and DEBs on Linux for ARM64 and x64. Linux requires GTK 3 and WebKitGTK 4.1.</p></details>
           </div>
         </div>
       </div>
@@ -632,14 +637,15 @@
         "macHelp": "Open the DMG and drag the app into Applications.",
         "winHelp": "Choose one installer and follow its prompts.",
         "linuxHelp": "Use DEB for Debian or Ubuntu, RPM for Fedora, or run the AppImage directly.",
-        "brew": "Homebrew for macOS",
+        "brew": "Homebrew for macOS and Linux",
         "install": "Install",
         "upgrade": "Upgrade",
+        "uninstall": "Uninstall",
         "copy": "Copy",
         "copied": "Copied",
         "copyFail": "Select the command and copy it manually.",
         "tap": "Check the version in the tap",
-        "macNotice": "macOS builds lack Apple Developer ID signing and notarization. macOS may block the first launch, including after installation with Homebrew.",
+        "macNotice": "New macOS builds use ad-hoc signing without Developer ID or Apple notarization. If the developer cannot be verified, check the source and integrity before following Apple’s instructions.",
         "details": "Installation guide",
         "securityK": "Privacy and limits",
         "securityH": "Keep your files and keys close.",
@@ -662,9 +668,9 @@
         "q6": "Does successful decoding prove nothing changed?",
         "a6": "No. Message authentication checks the embedded text. Perceptual fingerprints help evaluate changes to the picture. Neither establishes legal ownership.",
         "q7": "Why might macOS block the app?",
-        "a7": "The release process does not include Apple notarization. Check the download source and review the installation guide before opening the app.",
+        "a7": "An unverified developer warning can appear for an unnotarized app. If macOS says the app is damaged, stop and check the architecture, release digest, app resources and embedded signatures.",
         "q8": "How do I upgrade with Homebrew?",
-        "a8": "Use the install command in the download center once. For later versions, copy the upgrade command. The tap may update after GitHub publishes a release.",
+        "a8": "Use the upgrade command above for Homebrew installations. The Cask uses DMGs on macOS and DEBs on Linux for ARM64 and x64. Linux requires GTK 3 and WebKitGTK 4.1.",
         "issues": "Report an issue",
         "source": "Source code",
         "back": "Back to top",
@@ -756,14 +762,15 @@
         "macHelp": "打开 DMG，将应用拖到「应用程序」。",
         "winHelp": "选择一个安装包，按向导完成安装。",
         "linuxHelp": "Debian、Ubuntu 选 DEB，Fedora 选 RPM，也可直接运行有执行权限的 AppImage。",
-        "brew": "macOS 通过 Homebrew 安装",
+        "brew": "macOS 和 Linux 的 Homebrew 安装",
         "install": "安装",
         "upgrade": "升级",
+        "uninstall": "卸载",
         "copy": "复制",
         "copied": "已复制",
         "copyFail": "请选中命令手动复制。",
         "tap": "查看 Tap 中的实际版本",
-        "macNotice": "macOS 安装包尚未使用 Apple Developer ID 签名和公证。即使使用 Homebrew 安装，首次打开时也可能受到系统限制。",
+        "macNotice": "新版 macOS 应用采用 Ad-hoc 签名，未获 Developer ID 签名和 Apple 公证。若系统无法验证开发者，请先核实来源和完整性，再参阅 Apple 指引。",
         "details": "安装指南",
         "securityK": "隐私与能力边界",
         "securityH": "媒体留在本机，密钥单独保管。",
@@ -786,9 +793,9 @@
         "q6": "解码成功就表示图片没被修改吗？",
         "a6": "不能这样判断。正文认证核对嵌入的信息，感知指纹帮助判断画面变化。两者都不能单独证明法律权属。",
         "q7": "为什么 macOS 可能阻止首次启动？",
-        "a7": "当前发布流程未包含 Apple 公证。请先核实安装包来源，查看安装指南，再决定是否打开。",
+        "a7": "未公证的应用可能触发开发者验证提示。若提示应用已损坏，请停止启动，检查芯片架构、发布资产摘要、应用资源和内嵌程序签名。",
         "q8": "如何通过 Homebrew 安装和升级？",
-        "a8": "首次使用下载区的安装命令，后续更新使用升级命令。Tap 同步可能晚于 GitHub 正式版发布。",
+        "a8": "通过 Homebrew 安装后，请用上方的升级命令更新。Cask 支持 ARM64 和 x64，macOS 使用 DMG，Linux 使用 DEB 并需要 GTK 3 和 WebKitGTK 4.1。",
         "issues": "问题反馈",
         "source": "源代码",
         "back": "返回顶部",
@@ -954,7 +961,7 @@
         const response = await fetch('https://api.github.com/repos/SELFEMO/privacy_watermark_codec/releases/latest', { signal: controller.signal })
         if (!response.ok) throw new Error(String(response.status))
         const data = await response.json()
-        if (!data.tag_name || data.prerelease || data.draft) throw new Error('No published release')
+        if (!/^release-v\d+\.\d+\.\d+$/.test(data.tag_name) || data.prerelease || data.draft) throw new Error('No published release')
         release = {
           tag_name: data.tag_name,
           html_url: data.html_url,
@@ -1025,6 +1032,7 @@
       all('[data-i18n]').forEach(node => node.textContent = t(node.dataset.i18n))
       all('[data-label]').forEach(node => node.setAttribute('aria-label', t(node.dataset.label)))
       all('[data-wiki]').forEach(link => link.href = repo + '/wiki/' + link.dataset.wiki + (language === 'zh' ? '-zh-CN' : ''))
+      $('#macGuide').href = 'https://support.apple.com/' + (language === 'zh' ? 'zh-cn' : 'en-us') + '/102445'
       $('#languageToggle span').textContent = language === 'zh' ? 'EN' : '中文'
       all('.copy-feedback').forEach(node => node.textContent = '')
       themeLabel()

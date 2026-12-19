@@ -9,7 +9,7 @@ on:
 jobs:
   build-windows-x64:
     permissions:
-      contents: write
+      contents: read
     runs-on: windows-latest
 
     steps:

@@ -1,5 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startAppImageToolsMirror } from "./appimage-tools.mjs";
@@ -8,6 +10,7 @@ import { applyRustToolchainToProcessEnv } from "./rust-env.mjs";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const configPath = join(projectRoot, "src-tauri", "tauri.conf.json");
+const config = JSON.parse(readFileSync(configPath, "utf8"));
 const ffmpegManifestPath = join(projectRoot, "src-tauri", "vendor", "ffmpeg", "manifest.json");
 const releaseOutputDir = join(projectRoot, "release");
 const encodedFfmpegMagic = Buffer.from("PWC_FFMPEG_XOR_V1\n", "utf8");
@@ -161,9 +164,7 @@ function bundleNamesFromRequest() {
 
 function buildOrderBundleNames() {
   const names = bundleNamesFromRequest();
-  if (process.platform === "darwin" && names.length === 2 && names.includes("app") && names.includes("dmg")) {
-    return ["app,dmg"];
-  }
+  if (process.platform === "darwin" && names.includes("dmg")) return ["app,dmg"];
   if (process.platform !== "linux") return names;
   const installers = names.filter((name) => name !== "appimage");
   const builds = installers.length ? [installers.join(",")] : [];
@@ -448,7 +449,6 @@ function bundleSnapshot(bundleName) {
 }
 
 function copyReleaseArtifacts(bundleNames = bundleNamesFromRequest(), snapshots = new Map()) {
-  const config = JSON.parse(readFileSync(configPath, "utf8"));
   const softwareName = config.mainBinaryName || String(config.productName || "privacy-watermark-codec").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const { platform, arch } = normalizedReleaseTarget();
   const copied = [];
@@ -556,6 +556,80 @@ function isFfmpegResource(entry) {
   return JSON.stringify(entry).includes("vendor/ffmpeg/");
 }
 
+async function verifyMacApp(app) {
+  await run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
+  await run("codesign", ["-dv", "--verbose=4", app]);
+  const cpu = targetPlatform === "macos_arm64" ? "arm64" : "x86_64";
+  await run("lipo", [join(app, "Contents/MacOS", config.mainBinaryName), "-verify_arch", cpu]);
+  const root = join(app, "Contents/Resources/vendor/ffmpeg");
+  const { platforms } = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
+  const platform = platformRuntimeCandidates(targetPlatform).find(key => platforms[key]);
+  for (const { file, sha256 } of Object.values(platforms[platform])) {
+    if (!sha256) continue;
+    const path = join(root, platform, file);
+    await run("codesign", ["--verify", "--strict", "--verbose=2", path]);
+    if (createHash("sha256").update(readFileSync(path)).digest("hex") !== sha256) {
+      throw new Error(`FFmpeg resource digest mismatch: ${path}`);
+    }
+  }
+}
+
+async function packageMacApp(work, includeDmg) {
+  const { productName, bundle: { macOS: { dmg } } } = config;
+  const name = `${productName}.app`;
+  const bundleDir = join(projectRoot, "target", targetTriple || "", "release/bundle");
+  const app = join(bundleDir, "macos", name);
+  await verifyMacApp(app);
+  if (!includeDmg) return;
+
+  // A second Tauri invocation for "dmg" would rebuild the app we just verified.
+  const writable = join(work, "installer.dmg");
+  const mount = join(work, productName);
+  const output = join(bundleDir, "dmg", `${productName}_${normalizedReleaseTarget().arch}.dmg`);
+  mkdirSync(dirname(output), { recursive: true });
+  await run("hdiutil", ["create", "-srcfolder", app, "-volname", productName, "-fs", "HFS+", "-format", "UDRW", writable]);
+  await run("hdiutil", ["attach", "-nobrowse", "-noautoopen", "-mountpoint", mount, writable]);
+  try {
+    symlinkSync("/Applications", join(mount, "Applications"));
+    mkdirSync(join(mount, ".background"));
+    cpSync(join(dirname(configPath), dmg.background), join(mount, ".background/background.png"));
+    cpSync(join(dirname(configPath), config.bundle.icon.find(icon => icon.endsWith(".icns"))), join(mount, ".VolumeIcon.icns"));
+    await run("SetFile", ["-a", "C", mount]);
+    const { windowSize, appPosition, applicationFolderPosition } = dmg;
+    await run("osascript", ["-e", `tell application "Finder"
+      tell disk "${productName}"
+        open
+        tell container window
+          set current view to icon view
+          set toolbar visible to false
+          set statusbar visible to false
+          set bounds to {10, 60, ${10 + windowSize.width}, ${60 + windowSize.height}}
+        end tell
+        set opts to icon view options of container window
+        set arrangement of opts to not arranged
+        set icon size of opts to 128
+        set text size of opts to 16
+        set background picture of opts to file ".background:background.png"
+        set position of item "${name}" to {${appPosition.x}, ${appPosition.y}}
+        set position of item "Applications" to {${applicationFolderPosition.x}, ${applicationFolderPosition.y}}
+        set extension hidden of item "${name}" to true
+        close
+        update without registering applications
+        delay 2
+      end tell
+    end tell`]);
+  } finally {
+    await run("hdiutil", ["detach", mount]);
+  }
+  await run("hdiutil", ["convert", writable, "-format", "UDZO", "-ov", "-o", output]);
+  await run("hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, output]);
+  try {
+    await verifyMacApp(join(mount, name));
+  } finally {
+    await run("hdiutil", ["detach", mount]);
+  }
+}
+
 function patchTauriResourcesForTarget(platform) {
   if (!platform) {
     return () => {};
@@ -587,6 +661,17 @@ const tauriBin = process.platform === "win32"
   : join(projectRoot, "node_modules", ".bin", "tauri");
 
 const manifestArgs = [manifestScript, "--strict"];
+const npmVersion = JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf8")).version;
+const cargoVersions = ["src-tauri", "crates/watermark-core"].map(directory =>
+  readFileSync(join(projectRoot, directory, "Cargo.toml"), "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1]
+);
+if (![npmVersion, ...cargoVersions].every(version => version === config.version)) {
+  throw new Error(`Expected npm, application and watermark-core versions to match Tauri ${config.version}`);
+}
+if (process.env.GITHUB_REF_TYPE === "tag" && process.env.GITHUB_REF_NAME?.startsWith("release-v") &&
+    process.env.GITHUB_REF_NAME !== `release-v${config.version}`) {
+  throw new Error(`Expected a release-v${config.version} tag, got ${process.env.GITHUB_REF_NAME}`);
+}
 if (targetPlatform) {
   // 发布构建按目标平台校验 FFmpeg，避免交叉构建时误用当前宿主架构。
   // Release builds validate FFmpeg for the target platform so cross-builds do not accidentally use the host architecture.
@@ -600,10 +685,18 @@ applyRustToolchainToProcessEnv();
 // Only distribution outputs and temporary configuration are cleaned; Cargo rebuilds by target and input, preserving dependencies already compiled during tests.
 if (!args.includes("--keep-release")) cleanProject("release");
 await run(nodePath, [preflightScript]);
-await run(nodePath, manifestArgs);
-const bundlePlatform = resolveFfmpegPlatformForBundle(targetPlatform);
-const restoreTauriResources = patchTauriResourcesForTarget(bundlePlatform);
+const macWork = process.platform === "darwin" && targetPlatform.startsWith("macos_")
+  ? mkdtempSync(join(tmpdir(), "pwc-bundle-")) : null;
+let restoreTauriResources;
 try {
+  if (macWork) {
+    const resources = join(macWork, "ffmpeg");
+    mkdirSync(resources);
+    manifestArgs.push("--macos-bundle-dir", resources);
+  }
+  await run(nodePath, manifestArgs);
+  const bundlePlatform = macWork ? targetPlatform : resolveFfmpegPlatformForBundle(targetPlatform);
+  if (!macWork) restoreTauriResources = patchTauriResourcesForTarget(bundlePlatform);
   const orderedBundleNames = buildOrderBundleNames();
   const successfulBundles = [];
   const bundleSnapshots = new Map();
@@ -637,9 +730,15 @@ try {
       }
       const outputs = bundleNamesFromText(bundleName);
       for (const output of outputs) bundleSnapshots.set(output, bundleSnapshot(output));
-      await run(tauriBin, tauriBuildArgs(bundleName), true, bundleEnv, {
+      const buildArgs = tauriBuildArgs(macWork ? "app" : bundleName);
+      if (macWork) {
+        const resources = { [join(macWork, "ffmpeg")]: "vendor/ffmpeg/" };
+        buildArgs.push("--config", JSON.stringify({ bundle: { resources } }));
+      }
+      await run(tauriBin, buildArgs, true, bundleEnv, {
         logPath: appImageBundleLogPath(bundleName),
       });
+      if (macWork) await packageMacApp(macWork, outputs.includes("dmg"));
       successfulBundles.push(...outputs);
     } catch (error) {
       if (!optionalAppImage) {
@@ -668,14 +767,6 @@ try {
     }
   }
 } catch (error) {
-  if (process.platform === "darwin" && bundle.split(",").map((item) => item.trim()).includes("dmg")) {
-    const targetRoot = targetTriple ? join(projectRoot, "target", targetTriple, "release") : join(projectRoot, "target", "release");
-    const bundleDir = join(targetRoot, "bundle");
-    console.error("macOS packaging failed.");
-    console.error(`Check the generated bundle directory: ${bundleDir}`);
-    console.error("You can build a runnable .app without DMG by running npm run tauri:build:macos or npm run tauri:build:macos:arm64.");
-    console.error("To debug DMG generation, run the generated bundle_dmg.sh manually with bash -x.");
-  }
   if (error?.suppressStack) {
     // 已知的本地依赖或 AppImage 工具链问题不是 Node 脚本崩溃；隐藏栈追踪能让用户直接看到可执行修复建议。
     // Known local prerequisite or AppImage toolchain problems are not Node script crashes; hiding the stack trace keeps the actionable fix visible.
@@ -687,5 +778,6 @@ try {
 } finally {
   // 只在打包期间临时收窄 bundle.resources，仓库仍保留全平台 FFmpeg 资源，避免构建后留下配置改动。
   // bundle.resources is narrowed only during packaging; the repository still keeps all-platform FFmpeg resources without leaving config changes after builds.
-  restoreTauriResources();
+  restoreTauriResources?.();
+  if (macWork && !existsSync(join(macWork, config.productName))) rmSync(macWork, { recursive: true });
 }

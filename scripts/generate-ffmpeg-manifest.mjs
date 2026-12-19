@@ -12,7 +12,7 @@ import {
   rmSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { binaryMatchesPlatform } from "./binary-platform.mjs";
 
@@ -24,7 +24,9 @@ const explicitTargetTriple = targetTripleIndex >= 0 ? process.argv[targetTripleI
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(scriptDir, "..");
 const ffmpegRoot = resolve(projectRoot, "src-tauri", "vendor", "ffmpeg");
-const manifestPath = join(ffmpegRoot, "manifest.json");
+const bundleIndex = process.argv.indexOf("--macos-bundle-dir");
+const macBundleDir = bundleIndex >= 0 ? process.argv[bundleIndex + 1] : null;
+const manifestPath = join(macBundleDir || ffmpegRoot, "manifest.json");
 const versionPath = join(ffmpegRoot, "VERSION.txt");
 
 const platformDefinitions = {
@@ -247,7 +249,7 @@ function mirrorCurrentPlatformResources() {
 }
 
 function buildPlatformEntry(platform, files) {
-  const directory = join(ffmpegRoot, platform);
+  const directory = join(macBundleDir || ffmpegRoot, platform);
   const entry = {};
   for (const file of files) {
     const name = file.replace(/\.exe$/i, "");
@@ -285,9 +287,31 @@ if (strict) validateRuntime(resolveRuntimePlatform(buildPlatform));
 bootstrapCurrentPlatformRuntimeFromPath(buildPlatform);
 if (strict) validateRuntime(resolveRuntimePlatform(buildPlatform));
 
+const runtimePlatform = resolveRuntimePlatform(buildPlatform);
+if (macBundleDir) {
+  for (const file of ["LICENSE.txt", "README.md", "VERSION.txt"]) {
+    cpSync(join(ffmpegRoot, file), join(macBundleDir, file));
+  }
+  const directory = join(macBundleDir, runtimePlatform);
+  mkdirSync(directory);
+  for (const file of platformDefinitions[runtimePlatform]) {
+    const source = join(ffmpegRoot, runtimePlatform, file);
+    if (!existsSync(source)) continue;
+    const copy = join(directory, file);
+    cpSync(source, copy);
+    ensureExecutable(copy);
+    // Keep upstream signatures. Only sign unsigned copies, before hashing the distributed bytes.
+    if (spawnSync("codesign", ["-d", copy]).status !== 0) {
+      execFileSync("codesign", ["--sign", "-", copy], { stdio: "inherit" });
+    }
+    execFileSync("codesign", ["--verify", "--strict", copy], { stdio: "inherit" });
+  }
+}
+
 const platforms = {};
 let populatedPlatformCount = 0;
 for (const [platform, files] of Object.entries(platformDefinitions)) {
+  if (macBundleDir && platform !== runtimePlatform) continue;
   const directory = join(ffmpegRoot, platform);
   if (!existsSync(directory)) {
     mkdirSync(directory, { recursive: true });
@@ -321,7 +345,7 @@ if (declared.utcCompileDate) {
 
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 console.log(`Wrote ${manifestPath}`);
-mirrorCurrentPlatformResources();
+if (!macBundleDir) mirrorCurrentPlatformResources();
 
 for (const [platform, entry] of Object.entries(platforms)) {
   const found = Object.entries(entry)
@@ -333,7 +357,6 @@ for (const [platform, entry] of Object.entries(platforms)) {
   }
 }
 
-const runtimePlatform = resolveRuntimePlatform(buildPlatform);
 const current = manifest.platforms[runtimePlatform];
 const hasCurrentRuntime = Boolean(current?.ffmpeg?.sha256 && current?.ffprobe?.sha256);
 
