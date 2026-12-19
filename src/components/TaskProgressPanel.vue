@@ -27,9 +27,10 @@ defineProps<{
       <span v-if="progress.filesSucceeded != null">{{ succeededLabel }} {{ progress.filesSucceeded }}</span>
       <span v-if="progress.filesFailed != null">{{ failedLabel }} {{ progress.filesFailed }}</span>
     </p>
-    <details v-if="progress.unitTotal || message" class="progress-details">
-      <summary>{{ message || unitLabel }}</summary>
-      <small v-if="progress.unitTotal">{{ unitLabel }} {{ progress.unitCurrent }}/{{ progress.unitTotal }} {{ progress.unitLabel }}</small>
+    <details v-if="progress.unitTotal" class="progress-details disclosure">
+      <summary><span class="disclosure-label">{{ message && message !== status ? message : unitLabel }}</span></summary>
+      <small>{{ unitLabel }} {{ progress.unitCurrent }}/{{ progress.unitTotal }} {{ progress.unitLabel }}</small>
     </details>
+    <p v-else-if="message && message !== status" class="progress-description">{{ message }}</p>
   </div>
 </template>

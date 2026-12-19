@@ -152,6 +152,7 @@ export interface ScanItemResult {
 
 export interface ScanResponse {
   items: ScanItemResult[];
+  cancelled: boolean;
 }
 
 export interface CancelTaskRequest {

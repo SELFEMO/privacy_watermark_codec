@@ -31,6 +31,9 @@ fn prefer_native_linux_display_backend() {}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    const QUIT_MENU_ID: &str = "pwc-quit";
+
     prefer_native_linux_display_backend();
 
     // 日志仅写入启动应用的终端，不向前端发送，从而保持界面简洁且便于开发者排查处理细节。
@@ -57,6 +60,22 @@ pub fn run() {
             }
         }))
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::menu::{MenuItem, MenuItemKind};
+
+                let menu = app.menu().ok_or("缺少 macOS 默认菜单")?;
+                let Some(MenuItemKind::Submenu(application)) = menu.items()?.into_iter().next() else {
+                    return Err("缺少 macOS 应用菜单".into());
+                };
+                let Some(MenuItemKind::Predefined(quit)) = application.items()?.pop() else {
+                    return Err("缺少 macOS 默认退出菜单项".into());
+                };
+                let quit_item = MenuItem::with_id(app, QUIT_MENU_ID, quit.text()?, true, Some("Cmd+Q"))?;
+                application.remove(&quit)?;
+                application.append(&quit_item)?;
+            }
+
             let webview_data_dir = storage::webview_data_directory()?;
             tracing::info!(path = %webview_data_dir.display(), "使用运行数据目录内的 WebView 数据目录");
 
@@ -86,26 +105,26 @@ pub fn run() {
                 .decorations(true)
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true)
-                .visible(false);
+                .traffic_light_position(tauri::LogicalPosition::new(22.0, 36.0))
+                .on_document_title_changed(|window, title| {
+                    use objc2_app_kit::NSWindow;
+                    use objc2_foundation::NSString;
 
-            let _window = builder.build()?;
-            #[cfg(target_os = "macos")]
-            {
-                use objc2_app_kit::{NSWindow, NSWindowButton};
+                    window.clone().run_on_main_thread(move || {
+                        let handle = window.ns_window().expect("无法获取 macOS 主窗口");
+                        // SAFETY: Tauri owns this live NSWindow and executes this closure on the main thread.
+                        let native = unsafe { &*handle.cast::<NSWindow>() };
+                        native.setTitle(&NSString::from_str(&title));
+                        native.contentView().expect("缺少主窗口内容视图").setNeedsDisplay(true);
+                    }).expect("无法在主线程更新窗口标题");
+                });
 
-                // SAFETY: setup runs on the main thread and the live Tauri window owns this NSWindow.
-                let native = unsafe { &*_window.ns_window()?.cast::<NSWindow>() };
-                for button in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
-                    if let Some(control) = native.standardWindowButton(button) {
-                        control.setHidden(true);
-                    }
-                }
-                _window.show()?;
-            }
+            builder.build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::encode_media,
+            commands::open_encode_output,
             commands::decode_media,
             commands::scan_privacy_watermark,
             commands::cancel_task,
@@ -115,6 +134,34 @@ pub fn run() {
             launch::get_launch_context,
             release::get_release_metadata
         ])
-        .run(tauri::generate_context!())
-        .expect("启动图隐私水印编解码器失败");
+        .build(tauri::generate_context!())
+        .expect("启动图隐私水印编解码器失败")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            match _event {
+                tauri::RunEvent::MenuEvent(event) if event.id() == QUIT_MENU_ID => {
+                    let _ = _app.emit_to("main", "pwc-quit-requested", ());
+                }
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::CloseRequested { api, .. },
+                    ..
+                } if label == "main" => {
+                    api.prevent_close();
+                    if let Some(window) = _app.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
+                }
+                tauri::RunEvent::Reopen {
+                    has_visible_windows: false,
+                    ..
+                } => {
+                    if let Some(window) = _app.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+                _ => {}
+            }
+        });
 }

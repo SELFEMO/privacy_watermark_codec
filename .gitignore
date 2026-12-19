@@ -19,6 +19,7 @@ target/
 temp/
 
 directory_structure.txt
+/GITHUB_UPLOAD_COMMANDS.md
 release/
 .tauri/
 

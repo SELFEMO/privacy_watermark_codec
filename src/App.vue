@@ -49,8 +49,6 @@ const RESULT_PAGE_SIZE = 50;
 const messages = {
   zh: {
     appTitle: "图隐私水印编解码器",
-    eyebrow: "PRIVACY WATERMARK CODEC",
-    subtitle: "不可见频域水印 · 加密载荷 · 感知篡改检测 · 本地离线处理",
     uiZoomLabel: "界面缩放",
     uiZoomOut: "缩小界面",
     uiZoomIn: "放大界面",
@@ -58,37 +56,41 @@ const messages = {
     tabEncode: "编码水印",
     tabDecode: "解码检测",
     tabScan: "未知图片扫描",
-    tabFfmpeg: "FFmpeg 信息",
+    tabFfmpeg: "诊断",
     mediaOutput: "媒体与输出",
-    mediaOutputDesc: "单张、批量图片与常见视频。",
+    mediaOutputDesc: "可单独或批量处理图片和视频。",
     chooseMedia: "选择图片或视频",
     chooseMediaHint: "点击选择，或将图片、视频或文件夹拖到此处",
     chooseOutput: "选择输出文件夹",
     chooseOutputHint: "点击选择，或将输出文件夹拖到此处",
     contentKey: "内容与密钥",
-    contentKeyDesc: "文本先加密，再写入图像亮度频域。",
+    contentKeyDesc: "水印文本加密后嵌入媒体。",
     watermarkText: "水印文本",
     watermarkPlaceholder: "例如: 版权所有 / 项目编号 / 联系方式",
     modeA: "模式 A · 独立密钥",
-    modeADesc: "每文件单独生成密钥，隔离性最高。",
+    modeADesc: "每个文件使用独立密钥，彼此隔离。",
     modeB: "模式 B · 共享密钥",
     modeBDesc: "整批文件共用一个密钥，便于归档。",
     modeC: "模式 C · 自定义密码",
-    modeCDesc: "由密码派生密钥，可不生成密钥文件。",
+    modeCDesc: "从密码派生密钥，可选择是否导出密钥文件。",
     paramsRun: "参数与执行",
-    paramsRunDesc: "系统会强制检查 PSNR。",
+    paramsRunDesc: "系统会自动检查 PSNR。",
     customPassword: "自定义密码",
     customPasswordHint: "必须不少于十二个字符",
+    strengthSummary: "强度",
+    parallelismSummary: "并行度",
     embedStrength: "嵌入强度",
-    strengthHint: "视频不再偷偷提高到 16；PSNR<40 时逐级降到 4。仍不足请缩短文本或换画面。数值越高越抗压缩，但图像改变量也会增加。",
+    strengthHint: "强度越高，越抗压缩，画面变化也越大。PSNR 低于 40 时，系统会逐步降低强度，最低降至 4。若仍不达标，请缩短文本或更换画面。",
     frameParallelism: "视频编码并行度",
-    frameParallelismHint: "仅影响视频抽帧后的水印嵌入，数值越高越占用 CPU 与磁盘 I/O。",
+    frameParallelismHint: "仅影响视频抽帧后的水印嵌入。并行度越高，CPU 和磁盘负载越大。",
     decodeFrameParallelism: "视频解码并行度",
-    decodeFrameParallelismHint: "这是当前设备的本地检测并行度，不依赖编码设备，也不会写入水印文件。",
+    decodeFrameParallelismHint: "仅影响本机检测，与编码设备无关，也不会写入水印文件。",
     writeKey: "生成 .key 文件",
     writeKeyCustom: "关闭后仅凭密码解码",
     writeKeyRandom: "随机密钥模式必须生成密钥文件",
-    keyFileWarning: ".key = 能解出水印的完整密钥，勿随图转发",
+    keyFileWarning: ".key 文件包含完整的水印解密密钥，请勿随媒体一起分享。",
+    noMediaOutput: "未生成媒体文件",
+    openOutput: "打开输出目录",
     startEncode: "开始编码",
     encoding: "正在本地处理…",
     encodeDone: "编码完成",
@@ -96,13 +98,13 @@ const messages = {
     evidenceManifest: "证据清单",
     otherFiles: "其余文件",
     selectDecodeMedia: "选择待检测媒体",
-    selectDecodeMediaDesc: "支持共享密钥、同一密码，或为独立密钥批量选择多个 .key 文件。",
-    chooseWatermarked: "选择已加水印图片或视频",
-    chooseMediaClick: "点击选择，或将媒体文件或文件夹拖到此处",
+    selectDecodeMediaDesc: "批量解码可用共享密钥、同一密码或多个独立密钥。",
+    chooseWatermarked: "选择带水印的媒体",
+    chooseMediaClick: "点击多选，或拖入图片、视频或文件夹",
     credentials: "提供解码凭据",
-    credentialsDesc: "可选择一个或多个密钥文件；自定义密码与密钥文件互斥。",
-    chooseKeyFile: "选择一个或多个 .key 文件",
-    chooseKeyFileHint: "点击多选，或拖入 .key / JSON 密钥文件",
+    credentialsDesc: "请选择一个或多个密钥文件，或输入自定义密码。",
+    chooseKeyFile: "选择密钥文件",
+    chooseKeyFileHint: "点击多选，或拖入 .key 或 JSON 密钥文件",
     orPassword: "或输入自定义密码",
     passwordModeC: "模式 C 密码",
     startDecode: "开始解码与检测",
@@ -142,13 +144,15 @@ const messages = {
     decodeFailed: "此文件未能完成解码",
     waitingDecode: "等待解码结果。",
     importUnknown: "导入未知图片",
-    importUnknownDesc: "无密钥扫描本软件水印头、C2PA/AI 元数据等痕迹。",
+    importUnknownDesc: "无需密钥即可扫描本软件的水印头和 C2PA、AI 元数据。",
     chooseUnknown: "选择未知来源图片",
-    unknownHint: "支持多选；点击选择，或将图片或文件夹拖到此处",
+    unknownHint: "点击选择多张图片，或将图片或文件夹拖到此处",
     scanWatermark: "扫描隐私水印",
     scanning: "正在扫描…",
-    scanHint: "未检出时会返回非确定性结论；专有 AI 隐形水印可能需要原厂模型或密钥验证。",
+    scanHint: "未检出不代表没有水印。专有 AI 水印可能需要原厂模型或密钥验证。",
     scanFeedback: "扫描反馈",
+    scanCancelled: "已取消，已处理 {count} 项",
+    unverifiedClue: "关键词线索，未经验证",
     scanFeedbackDesc: "如能读取明文元数据，会直接展示上下文。",
     foundTrace: "发现痕迹",
     notDetected: "未检出",
@@ -157,7 +161,7 @@ const messages = {
     readable: "已提取可读内容",
     waitingScan: "等待扫描结果。",
     runtimeStatus: "运行状态",
-    runtimeStatusDesc: "按当前平台读取内置 FFmpeg 资源。",
+    runtimeStatusDesc: "检查当前平台内置的 FFmpeg 资源。",
     refresh: "重新检测",
     resourceError: "资源异常",
     resourceErrorDetail: "未能读取内置 FFmpeg 资源",
@@ -204,6 +208,12 @@ const messages = {
     progressTitle: "处理进度",
     cancelTask: "取消任务",
     cancellingTask: "正在取消…",
+    quitTitle: "要退出应用吗？",
+    quitNotice: "退出后会保留已完成编码的文件，但不会保存界面中的处理结果。",
+    quitStop: "取消任务并退出",
+    quitContinue: "继续处理",
+    quitApp: "退出",
+    stayInApp: "留在应用中",
     progressCancelled: "任务已取消",
     progressFailed: "任务已结束但未成功",
     clearKeyFile: "清除全部密钥",
@@ -229,16 +239,16 @@ const messages = {
     progressWritingEvidence: "正在写入证据清单",
     progressCompletedFile: "当前文件已完成",
     progressCompleted: "任务已完成",
-    progressCompletedWithErrors: "任务已结束，存在未完全成功的结果",
+    progressCompletedWithErrors: "已完成，部分结果异常",
     progressFiles: "文件",
     progressFrames: "帧",
     progressGeometry: "几何",
     progressSucceeded: "成功",
     progressFailedCount: "失败",
     progressNotFullySucceeded: "未完全成功",
-    selectedFiles: "已选择 {count} 个文件",
+    selectedFiles: "已选 {count} 项",
     dropRelease: "松开鼠标即可导入",
-    dropAppendHint: "可继续拖入追加文件",
+    dropAppendHint: "点击或拖放追加",
     dropImported: "已通过拖放导入 {accepted} 个文件。",
     dropImportedIgnored: "已导入 {accepted} 个文件，忽略 {ignored} 个不匹配项目。",
     dropNothingAccepted: "拖入内容与此选择区域不匹配。",
@@ -251,6 +261,7 @@ const messages = {
     contextEncode: "右键菜单已导入到编码页，请选择输出目录并填写水印文本。",
     contextDecode: "右键菜单已导入到解码页，请选择一个或多个密钥文件，或输入密码。",
     contextScan: "右键菜单已导入到扫描页，已自动开始无密钥扫描。",
+    contextBusy: "正在处理任务或导入文件，未接收外部文件。请稍后重试。",
     windowMinimize: "最小化",
     windowMaximize: "最大化",
     windowRestore: "还原窗口",
@@ -272,7 +283,7 @@ const messages = {
     recoveryInvalidInput: "无法读取此媒体，请检查文件和格式。",
     imageTooLarge: "图像像素数为 {actual}，超过上限 {limit}，请缩小后再处理。",
     recoveryPayloadCorrupted: "已识别水印结构，但正文未通过认证；可尝试深入恢复。",
-    recoveryOtherError: "此文件处理失败，请查看诊断详情。",
+    recoveryOtherError: "此文件处理失败，请查看「检测详情」。",
     diagnosticDetails: "诊断详情",
     resultDetails: "检测详情",
     mirroredTransform: "已检测到镜像",
@@ -284,8 +295,6 @@ const messages = {
   },
   en: {
     appTitle: "Privacy Watermark Codec",
-    eyebrow: "PRIVACY WATERMARK CODEC",
-    subtitle: "Invisible frequency-domain watermark · encrypted payload · perceptual tamper detection · local processing",
     uiZoomLabel: "UI zoom",
     uiZoomOut: "Zoom out",
     uiZoomIn: "Zoom in",
@@ -293,15 +302,15 @@ const messages = {
     tabEncode: "Encode",
     tabDecode: "Decode",
     tabScan: "Unknown image scan",
-    tabFfmpeg: "FFmpeg info",
+    tabFfmpeg: "Diagnostics",
     mediaOutput: "Media and output",
-    mediaOutputDesc: "Single file, batch images, and common videos.",
+    mediaOutputDesc: "Choose images or videos individually or in batches.",
     chooseMedia: "Choose images or videos",
     chooseMediaHint: "Click to choose, or drop images, videos, or folders here",
     chooseOutput: "Choose output folder",
     chooseOutputHint: "Click to choose, or drop the output folder here",
     contentKey: "Content and key",
-    contentKeyDesc: "Text is encrypted first, then embedded into image luminance frequency coefficients.",
+    contentKeyDesc: "Text is encrypted before it is embedded in the media.",
     watermarkText: "Watermark text",
     watermarkPlaceholder: "Example: Copyright / Project ID / Contact",
     modeA: "Mode A · Independent key",
@@ -309,21 +318,25 @@ const messages = {
     modeB: "Mode B · Shared key",
     modeBDesc: "Use one key for the whole batch for easier archiving.",
     modeC: "Mode C · Custom password",
-    modeCDesc: "Derive the key from your password; key file export is optional.",
+    modeCDesc: "Derive a key from your password. Key file export is optional.",
     paramsRun: "Parameters and run",
     paramsRunDesc: "PSNR is checked automatically.",
     customPassword: "Custom password",
     customPasswordHint: "At least twelve characters are required",
+    strengthSummary: "Strength",
+    parallelismSummary: "Parallelism",
     embedStrength: "Embedding strength",
-    strengthHint: "Video strength is no longer silently raised to 16; if PSNR is below 40 it steps down to 4. If that is still not enough, shorten the text or pick a different clip. Higher values improve compression robustness but change pixels more.",
+    strengthHint: "Higher strength resists compression but changes more pixels. Below 40 dB PSNR, strength decreases in steps down to 4. If needed, shorten the text or try different media.",
     frameParallelism: "Video encode parallelism",
-    frameParallelismHint: "Applies after video frame extraction during embedding; higher values use more CPU and disk I/O.",
+    frameParallelismHint: "Applies only to embedding after frame extraction. Higher values increase CPU and disk use.",
     decodeFrameParallelism: "Video decode parallelism",
-    decodeFrameParallelismHint: "This is a local inspection setting for the current device; it is not embedded in the watermark file.",
+    decodeFrameParallelismHint: "Applies only to this device, independently of the encoder. This setting stays out of the watermark file.",
     writeKey: "Write .key file",
     writeKeyCustom: "Disable this to decode only with the password",
-    writeKeyRandom: "Random key modes must write a key file",
-    keyFileWarning: ".key files are the full decryption secret; do not forward them with the media",
+    writeKeyRandom: "Random keys require a key file.",
+    keyFileWarning: "The .key file contains the full decryption key. Never share it with your media.",
+    noMediaOutput: "No media files were generated.",
+    openOutput: "Open output folder",
     startEncode: "Start encoding",
     encoding: "Processing locally…",
     encodeDone: "Encoding complete",
@@ -331,13 +344,13 @@ const messages = {
     evidenceManifest: "Evidence manifest",
     otherFiles: "Other files",
     selectDecodeMedia: "Select media to inspect",
-    selectDecodeMediaDesc: "Use one shared key/password, or select multiple .key files for independently keyed media.",
-    chooseWatermarked: "Choose watermarked images or videos",
-    chooseMediaClick: "Click to choose, or drop media files or folders here",
+    selectDecodeMediaDesc: "Use a shared key, a common password, or separate keys for a batch.",
+    chooseWatermarked: "Choose watermarked media",
+    chooseMediaClick: "Click to select files, or drop images, videos, or folders here",
     credentials: "Provide credentials",
-    credentialsDesc: "Choose one or more key files, or use a mutually exclusive custom password.",
-    chooseKeyFile: "Choose one or more .key files",
-    chooseKeyFileHint: "Click for multiple selection, or drop .key / JSON key files here",
+    credentialsDesc: "Choose one or more key files or enter a custom password.",
+    chooseKeyFile: "Choose key files",
+    chooseKeyFileHint: "Select or drop one or more .key or JSON files",
     orPassword: "Or enter a custom password",
     passwordModeC: "Mode C password",
     startDecode: "Decode and inspect",
@@ -377,13 +390,15 @@ const messages = {
     decodeFailed: "This file could not be decoded",
     waitingDecode: "Waiting for decode result.",
     importUnknown: "Import unknown images",
-    importUnknownDesc: "Scan this app's watermark header, C2PA/AI metadata, and related traces without a key.",
+    importUnknownDesc: "Scan for this app's watermark header and C2PA or AI metadata without a key.",
     chooseUnknown: "Choose unknown images",
-    unknownHint: "Multiple selection supported; click or drop images or folders here",
+    unknownHint: "Click to select images, or drop images or folders here",
     scanWatermark: "Scan privacy watermark",
     scanning: "Scanning…",
-    scanHint: "A negative result is not a guarantee; proprietary AI watermarks may require vendor models or keys.",
+    scanHint: "A scan can miss watermarks. Proprietary AI watermarks may require vendor models or keys.",
     scanFeedback: "Scan feedback",
+    scanCancelled: "Cancelled. Files processed: {count}",
+    unverifiedClue: "Keyword clue, unverified",
     scanFeedbackDesc: "Readable plaintext metadata will be shown with context.",
     foundTrace: "Trace found",
     notDetected: "Not detected",
@@ -392,7 +407,7 @@ const messages = {
     readable: "Readable content extracted",
     waitingScan: "Waiting for scan result.",
     runtimeStatus: "Runtime status",
-    runtimeStatusDesc: "Read bundled FFmpeg resources for the current platform.",
+    runtimeStatusDesc: "Check the FFmpeg resources bundled for this platform.",
     refresh: "Refresh",
     resourceError: "Resource error",
     resourceErrorDetail: "Failed to read bundled FFmpeg resources",
@@ -439,6 +454,12 @@ const messages = {
     progressTitle: "Progress",
     cancelTask: "Cancel task",
     cancellingTask: "Cancelling…",
+    quitTitle: "Quit the app?",
+    quitNotice: "Files already encoded will be kept. Results shown in the app will be lost when you quit.",
+    quitStop: "Cancel Task and Quit",
+    quitContinue: "Continue Processing",
+    quitApp: "Quit",
+    stayInApp: "Stay in App",
     progressCancelled: "Task cancelled",
     progressFailed: "Task finished with errors",
     clearKeyFile: "Clear all keys",
@@ -464,16 +485,16 @@ const messages = {
     progressWritingEvidence: "Writing evidence manifest",
     progressCompletedFile: "Current file completed",
     progressCompleted: "Task completed",
-    progressCompletedWithErrors: "Task finished with results that were not fully successful",
+    progressCompletedWithErrors: "Completed with issues",
     progressFiles: "Files",
     progressFrames: "Frames",
     progressGeometry: "Geometry",
     progressSucceeded: "Succeeded",
     progressFailedCount: "Failed",
     progressNotFullySucceeded: "Not fully successful",
-    selectedFiles: "{count} file(s) selected",
+    selectedFiles: "Selected: {count}",
     dropRelease: "Release to import",
-    dropAppendHint: "Drop more files to append",
+    dropAppendHint: "Click or drop to add more",
     dropImported: "Imported {accepted} file(s) by drag and drop.",
     dropImportedIgnored: "Imported {accepted} file(s); ignored {ignored} unmatched item(s).",
     dropNothingAccepted: "The dropped content does not match this selection area.",
@@ -486,6 +507,7 @@ const messages = {
     contextEncode: "Files were imported into Encode. Choose an output folder and enter watermark text.",
     contextDecode: "Files were imported into Decode. Choose one or more key files, or enter a password.",
     contextScan: "Files were imported into Scan. The keyless scan started automatically.",
+    contextBusy: "The app is processing a task or importing files. No external files were added. Please try again later.",
     windowMinimize: "Minimize",
     windowMaximize: "Maximize",
     windowRestore: "Restore window",
@@ -507,12 +529,12 @@ const messages = {
     recoveryInvalidInput: "This media could not be read. Check the file and its format.",
     imageTooLarge: "The image has {actual} pixels, exceeding the limit of {limit}. Reduce its size and try again.",
     recoveryPayloadCorrupted: "A watermark structure was found, but its payload could not be authenticated. Try deep recovery.",
-    recoveryOtherError: "This file could not be processed. See the diagnostic details.",
+    recoveryOtherError: "This file could not be processed. See Inspection details.",
     diagnosticDetails: "Diagnostic details",
     resultDetails: "Inspection details",
     mirroredTransform: "Mirror detected",
     shearTransform: "Horizontal shear",
-    resultsSummary: "{count} results · {succeeded} succeeded · {partial} partially recovered · {failed} failed",
+    resultsSummary: "Results {count} · {succeeded} succeeded · {partial} partially recovered · {failed} failed",
     taskElapsed: "Elapsed {seconds}s",
     scanFailed: "Scan failed",
     refreshing: "Checking…",
@@ -538,16 +560,24 @@ const outputDir = ref("");
 const watermarkText = ref("");
 const keyMode = ref<KeyMode>("independent");
 const customPassword = ref("");
-const writeKeyFile = ref(true);
+const customWriteKeyFile = ref(true);
+const writeKeyFile = computed({
+  get: () => keyMode.value !== "custom" || customWriteKeyFile.value,
+  set: (value: boolean) => { customWriteKeyFile.value = value; },
+});
 const strength = ref(8);
 const frameParallelism = ref(1);
 const decodeFrameParallelism = ref(1);
 const decodeKeyFiles = ref<string[]>([]);
+const isWindowsWindow = navigator.platform.startsWith("Win");
 const isLinuxWindow = navigator.platform.startsWith("Linux");
+const isMacWindow = navigator.platform.startsWith("Mac");
 const isWindowMaximized = ref(false);
 const decodePassword = ref("");
 const busy = ref(false);
 const cancelling = ref(false);
+const quitDialog = ref<HTMLDialogElement | null>(null);
+let quitAfterTask = false;
 const importing = ref(false);
 const ffmpegLoading = ref(false);
 const activeTaskKind = ref<TaskProgressKind | null>(null);
@@ -579,6 +609,7 @@ const activeDropTarget = ref<DropTarget | null>(null);
 let launchTimer: number | undefined;
 let contextMessageTimer: number | undefined;
 let unlistenLaunchContext: (() => void) | undefined;
+let unlistenQuitRequested: (() => void) | undefined;
 let unlistenTaskProgress: (() => void) | undefined;
 let unlistenDecodeItem: (() => void) | undefined;
 let unlistenScaleChanged: (() => void) | undefined;
@@ -659,6 +690,17 @@ const canDecode = computed(() => decodeInputs.value.length > 0 && hasDecodeCrede
 
 const canScan = computed(() => scanInputs.value.length > 0);
 const currentMessages = computed(() => messages[language.value]);
+if (isMacWindow) {
+  const tabTitles: Record<TabId, MessageKey> = {
+    encode: "tabEncode",
+    decode: "tabDecode",
+    scan: "tabScan",
+    ffmpeg: "tabFfmpeg",
+  };
+  watch([activeTab, language], ([tab]) => {
+    document.title = t(tabTitles[tab]);
+  }, { immediate: true });
+}
 const progressPercent = computed(() =>
   clampFailurePercent(
     taskProgress.value?.percent,
@@ -697,6 +739,9 @@ const ffmpegBinaries = computed<FfmpegBinaryInfo[]>(() => {
 });
 
 const ffmpegStatus = computed(() => {
+  if (ffmpegLoading.value) {
+    return { label: t("refreshing"), className: "idle", detail: "" };
+  }
   if (ffmpegError.value) {
     return { label: t("resourceError"), className: "danger", detail: t("resourceErrorDetail") };
   }
@@ -779,7 +824,7 @@ async function syncDisplayScaleInfo(): Promise<void> {
 
 function selectTab(tab: TabId) {
   activeTab.value = tab;
-  if (tab === "ffmpeg" && !ffmpegInfo.value && !ffmpegError.value) {
+  if (tab === "ffmpeg" && !ffmpegLoading.value && !ffmpegInfo.value && !ffmpegError.value) {
     void loadFfmpegInfo();
   }
 }
@@ -894,9 +939,9 @@ function englishProgressMessage(progress: TaskProgressEvent): string {
     case "completed-file":
       return "Current file completed";
     case "completed":
-      return "Task completed";
+      return t("progressCompleted");
     case "completed_with_errors":
-      return "Task finished with some files failing";
+      return t("progressCompletedWithErrors");
     case "failed":
       return "Task finished with errors";
     case "cancelled":
@@ -974,19 +1019,10 @@ function localizeRuntimeMessage(message: string, phase?: string): string {
   for (const [pattern, replacement] of replacements) {
     localized = localized.replace(pattern, replacement);
   }
-  // 如果仍含有中文，说明后端返回了未覆盖的新诊断。英文界面下保留原文会再次出现中英混排，因此用阶段标签兜底。
-  // If Chinese remains, the backend returned a new diagnostic. In English mode we fall back to the phase label to avoid mixed-language UI.
-  return containsChinese(localized) ? progressPhaseLabel(phase || taskProgress.value?.phase) : localized;
+  if (!containsChinese(localized)) return localized;
+  return phase ? progressPhaseLabel(phase) : "";
 }
 
-
-function previewNames(paths: string[], limit = 4): string[] {
-  return paths.slice(0, limit).map(basename);
-}
-
-function restCount(paths: string[], limit = 4): number {
-  return Math.max(0, paths.length - limit);
-}
 
 function clearEncodeInputs() {
   // 清除导入只影响当前待处理列表，不清除输出目录，避免用户重新选择导出位置。
@@ -1060,6 +1096,7 @@ function timelineAnomalySummary(ranges: TimelineAnomalyRange[]): string {
 }
 
 function detectionAccessLabel(detection: ScanDetection): string {
+  if (detection.kind === "keyword_clue") return t("unverifiedClue");
   return detection.needsKey ? t("needKey") : t("readable");
 }
 
@@ -1094,7 +1131,7 @@ function beginTaskProgress(task: TaskProgressKind, total: number): string {
   return taskId;
 }
 
-function finishTask() {
+function clearTaskTimers() {
   // 命令结束后丢弃尚未刷新的运行事件，避免最后一帧把完成或取消状态重新覆盖成运行中。
   // Queued running events are discarded after the command settles so a final animation frame cannot overwrite completion or cancellation with a running state.
   pendingProgress = undefined;
@@ -1102,9 +1139,14 @@ function finishTask() {
   progressAnimationFrame = undefined;
   if (taskClock !== undefined) window.clearInterval(taskClock);
   taskClock = undefined;
+}
+
+function finishTask() {
+  clearTaskTimers();
   busy.value = false;
   cancelling.value = false;
   deepRecoveryRunning.value = false;
+  if (quitAfterTask) void getCurrentWindow().destroy();
 }
 
 function completeTaskProgress(total: number, failed: number, hasOtherError = false) {
@@ -1151,10 +1193,6 @@ function acceptTaskProgress(progress: TaskProgressEvent) {
   }
 }
 
-function showProgress(task: TaskProgressKind): boolean {
-  return taskProgress.value?.task === task;
-}
-
 async function cancelCurrentTask() {
   if (!activeTaskId.value || !busy.value || cancelling.value) return;
   cancelling.value = true;
@@ -1166,6 +1204,7 @@ async function cancelCurrentTask() {
     // Cancellation submits only the task id, not passwords, watermark text, or media paths, so the request does not expose sensitive context.
     await invoke<void>("cancel_task", { request });
   } catch (error) {
+    quitAfterTask = false;
     errorMessage.value = String(error);
     cancelling.value = false;
   }
@@ -1352,8 +1391,12 @@ async function importDroppedPaths(target: DropTarget, paths: string[]) {
     decodePassword.value = "";
     // 密钥拖放采用追加而非覆盖，是为了让独立密钥模式的多张图片可在一次任务中自动按 salt 匹配。
     // Key-file drops append instead of replacing so independently keyed images can be matched by salt in one batch task.
+    if (!addedCount) {
+      contextMessage.value = t("dropAlreadyImported");
+      return;
+    }
     contextMessage.value = addedCount === 1
-      ? t("dropKeySet", { name: basename(resolved.files[0]) })
+      ? t("dropKeySet", { name: basename(decodeKeyFiles.value[previousCount]) })
       : t("dropKeysSet", { count: addedCount });
     return;
   }
@@ -1412,7 +1455,7 @@ async function chooseEncodeInputs() {
       },
     ],
   });
-  if (selected) encodeInputs.value = Array.isArray(selected) ? selected : [selected];
+  if (selected) encodeInputs.value = mergeUniquePaths(encodeInputs.value, Array.isArray(selected) ? selected : [selected]);
 }
 
 async function chooseDecodeInputs() {
@@ -1426,7 +1469,7 @@ async function chooseDecodeInputs() {
       },
     ],
   });
-  if (selected) decodeInputs.value = Array.isArray(selected) ? selected : [selected];
+  if (selected) decodeInputs.value = mergeUniquePaths(decodeInputs.value, Array.isArray(selected) ? selected : [selected]);
 }
 
 async function chooseScanInputs() {
@@ -1440,7 +1483,7 @@ async function chooseScanInputs() {
       },
     ],
   });
-  if (selected) scanInputs.value = Array.isArray(selected) ? selected : [selected];
+  if (selected) scanInputs.value = mergeUniquePaths(scanInputs.value, Array.isArray(selected) ? selected : [selected]);
 }
 
 async function chooseOutputDir() {
@@ -1459,10 +1502,6 @@ async function chooseKeyFile() {
     decodeKeyFiles.value = mergeUniquePaths(decodeKeyFiles.value, paths);
     decodePassword.value = "";
   }
-}
-
-function clearDecodeKeyFile() {
-  decodeKeyFiles.value = [];
 }
 
 watch(decodePassword, (value) => {
@@ -1487,12 +1526,36 @@ async function closeWindow() {
   await getCurrentWindow().close();
 }
 
+async function requestQuit() {
+  const appWindow = getCurrentWindow();
+  if (!busy.value) return appWindow.destroy();
+  await appWindow.show();
+  await appWindow.unminimize();
+  await appWindow.setFocus();
+  if (!quitAfterTask) quitDialog.value?.showModal();
+}
+
+function confirmQuit() {
+  quitDialog.value?.close();
+  if (!busy.value) return getCurrentWindow().destroy();
+  quitAfterTask = true;
+  return cancelCurrentTask();
+}
+
 async function syncWindowState() {
   const appWindow = getCurrentWindow();
   isWindowMaximized.value = await appWindow.isMaximized();
   if (isLinuxWindow) {
     const rounded = !isWindowMaximized.value && !(await appWindow.isFullscreen());
     document.documentElement.toggleAttribute("data-rounded-window", rounded);
+  }
+}
+
+async function openEncodeOutput(outputRoot: string) {
+  try {
+    await invoke("open_encode_output", { outputRoot });
+  } catch (error) {
+    errorMessage.value = String(error);
   }
 }
 
@@ -1553,13 +1616,14 @@ function decodeErrorLabel(item: DecodeItemResult): string {
   if (item.errorCode === "payload_corrupted") return t("recoveryPayloadCorrupted");
   if (item.errorCode === "invalid_input") return t("recoveryInvalidInput");
   if (item.errorCode === "authentication_failed") return t("recoveryKeyMismatch");
-  return item.error || t("recoveryOtherError");
+  return t("recoveryOtherError");
 }
 
 async function retryDeepRecovery(index: number) {
   const item = decodeResult.value?.items[index];
   if (!item || inputLocked.value || !hasDecodeCredentials.value) return;
   busy.value = true;
+  errorMessage.value = "";
   deepRecoveryRunning.value = true;
   decodeTaskSlots = [index];
   decodeTaskPaths = [item.inputPath];
@@ -1616,6 +1680,7 @@ async function runDecode() {
 }
 
 async function loadFfmpegInfo() {
+  ffmpegLoading.value = true;
   ffmpegError.value = "";
   try {
     // 许可证与哈希信息统一由后端返回，这样前端看到的路径和真正执行的视频二进制完全一致。
@@ -1624,6 +1689,8 @@ async function loadFfmpegInfo() {
   } catch (error) {
     ffmpegInfo.value = null;
     ffmpegError.value = String(error);
+  } finally {
+    ffmpegLoading.value = false;
   }
 }
 
@@ -1651,7 +1718,25 @@ async function runScan() {
   try {
     scanResult.value = await invoke<ScanResponse>("scan_privacy_watermark", { request });
     scanPage.value = 1;
-    completeTaskProgress(scanResult.value.items.length, scanResult.value.items.filter((item) => item.error).length);
+    const { items, cancelled } = scanResult.value;
+    const failed = items.filter((item) => item.error).length;
+    if (cancelled) {
+      const total = request.inputPaths.length;
+      taskProgress.value = {
+        taskId,
+        task: "scan",
+        phase: "cancelled",
+        outcome: "cancelled",
+        message: t("progressCancelled"),
+        current: items.length,
+        total,
+        percent: clampFailurePercent(undefined, items.length / total * 100, "cancelled"),
+        filesSucceeded: items.length - failed,
+        filesFailed: failed,
+      };
+    } else {
+      completeTaskProgress(items.length, failed);
+    }
   } catch (error) {
     handleTaskError(error);
   } finally {
@@ -1689,10 +1774,8 @@ function mergeLaunchContext(context: LaunchContext) {
 
 async function applyLaunchContext(context: LaunchContext) {
   if (!context.files?.length || !context.action) return;
-  // 忙时拒绝外部扫描，避免覆盖正在运行的输入。
-  // Reject external scans while busy so the active input is not overwritten.
-  if (context.action === "scan" && inputLocked.value) {
-    contextMessage.value = language.value === "zh" ? "当前任务繁忙，已拒绝外部扫描请求，请稍后重试。" : "The app is busy; the external scan request was rejected. Please try again later.";
+  if (inputLocked.value) {
+    contextMessage.value = t("contextBusy");
     return;
   }
   const files = context.files;
@@ -1724,10 +1807,15 @@ async function applyInitialLaunchContext() {
 }
 
 onMounted(() => {
+  if (isMacWindow) {
+    void getCurrentWindow().listen("pwc-quit-requested", requestQuit).then((unlisten) => {
+      unlistenQuitRequested = unlisten;
+    });
+  }
   updateViewportScale();
   void applyUiZoom();
   void syncDisplayScaleInfo();
-  void syncWindowState();
+  if (!isMacWindow) void syncWindowState();
   void getCurrentWindow().onScaleChanged(({ payload }) => {
     document.documentElement.dataset.scaleFactor = payload.scaleFactor.toFixed(2);
     void applyUiZoom();
@@ -1752,12 +1840,13 @@ onMounted(() => {
     // Final command results remain available if live events fail, preventing listener registration from locking tasks in preparation forever.
   });
   window.addEventListener("resize", updateViewportScale);
-  if (isLinuxWindow) window.addEventListener("resize", syncWindowState);
+  if (isWindowsWindow || isLinuxWindow) window.addEventListener("resize", syncWindowState);
   window.visualViewport?.addEventListener("resize", updateViewportScale);
 });
 
 onBeforeUnmount(() => {
-  finishTask();
+  clearTaskTimers();
+  unlistenQuitRequested?.();
   if (launchTimer !== undefined) window.clearTimeout(launchTimer);
   if (contextMessageTimer !== undefined) window.clearTimeout(contextMessageTimer);
   unlistenLaunchContext?.();
@@ -1766,49 +1855,49 @@ onBeforeUnmount(() => {
   unlistenScaleChanged?.();
   unlistenDragDrop?.();
   window.removeEventListener("resize", updateViewportScale);
-  if (isLinuxWindow) window.removeEventListener("resize", syncWindowState);
+  if (isWindowsWindow || isLinuxWindow) window.removeEventListener("resize", syncWindowState);
   window.visualViewport?.removeEventListener("resize", updateViewportScale);
 });
 </script>
 
 <template>
-  <main :class="['shell', `lang-${language}`]">
-    <header class="hero" data-tauri-drag-region>
-      <div class="hero-copy hero-branding" data-tauri-drag-region>
-        <BrandMark />
-        <div>
-          <p class="eyebrow">{{ t("eyebrow") }}</p>
-          <h1>{{ t("appTitle") }}</h1>
-          <p class="subtitle">{{ t("subtitle") }}</p>
-        </div>
-      </div>
-      <div class="hero-side">
-        <div class="window-controls" aria-label="Window controls">
-          <button class="minimize-window" type="button" :aria-label="t('windowMinimize')" :title="t('windowMinimize')" @click="minimizeWindow"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9" /></svg></button>
-          <button type="button" :aria-label="isWindowMaximized ? t('windowRestore') : t('windowMaximize')" :title="isWindowMaximized ? t('windowRestore') : t('windowMaximize')" @click="toggleWindowMaximize"><svg v-if="isWindowMaximized" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="5.5" width="7" height="7" rx="1" /><path d="M5.5 5.5V4.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1" /></svg><svg v-else viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.2" /></svg></button>
-          <button class="close-window" type="button" :aria-label="t('windowClose')" :title="t('windowClose')" @click="closeWindow"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
-        </div>
-        <div class="hero-preferences">
-          <div class="language-switch" aria-label="Language switch">
-            <button :class="{ active: language === 'zh' }" @click="setLanguage('zh')">中</button>
-            <button :class="{ active: language === 'en' }" @click="setLanguage('en')">EN</button>
-          </div>
-          <div class="zoom-control" :aria-label="t('uiZoomLabel')">
-            <span>{{ t("uiZoomLabel") }} {{ Math.round(uiZoom * 100) }}%</span>
-            <button type="button" :aria-label="t('uiZoomOut')" :disabled="uiZoom <= MIN_UI_ZOOM" @click="setUiZoom(uiZoom - UI_ZOOM_STEP)">−</button>
-            <button type="button" @click="resetUiZoom">{{ t("uiZoomReset") }}</button>
-            <button type="button" :aria-label="t('uiZoomIn')" :disabled="uiZoom >= MAX_UI_ZOOM" @click="setUiZoom(uiZoom + UI_ZOOM_STEP)">+</button>
+  <main :class="['shell', `lang-${language}`, { windows: isWindowsWindow, linux: isLinuxWindow, macos: isMacWindow }]" :style="isMacWindow ? { '--mac-zoom': uiZoom } : undefined">
+    <div class="app-header">
+      <header class="hero" data-tauri-drag-region>
+        <div class="hero-copy hero-branding" data-tauri-drag-region>
+          <BrandMark />
+          <div>
+            <h1>{{ t("appTitle") }}</h1>
           </div>
         </div>
-      </div>
-    </header>
+        <div class="hero-side">
+          <div v-if="!isMacWindow" class="window-controls" aria-label="Window controls">
+            <button class="minimize-window" type="button" :aria-label="t('windowMinimize')" :title="t('windowMinimize')" @click="minimizeWindow"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9" /></svg></button>
+            <button type="button" :aria-label="isWindowMaximized ? t('windowRestore') : t('windowMaximize')" :title="isWindowMaximized ? t('windowRestore') : t('windowMaximize')" @click="toggleWindowMaximize"><svg v-if="isWindowMaximized" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="5.5" width="7" height="7" :rx="isLinuxWindow ? 0.7 : 0" /><path d="M5.5 5.5v-2h7v7h-2" /></svg><svg v-else viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" :rx="isLinuxWindow ? 1 : 0" /></svg></button>
+            <button class="close-window" type="button" :aria-label="t('windowClose')" :title="t('windowClose')" @click="closeWindow"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9" /></svg></button>
+          </div>
+          <div class="hero-preferences">
+            <button type="button" class="diagnostics-button" :class="{ active: activeTab === 'ffmpeg' }" @click="selectTab('ffmpeg')">{{ t("tabFfmpeg") }}</button>
+            <div class="language-switch" aria-label="Language switch">
+              <button :class="{ active: language === 'zh' }" @click="setLanguage('zh')">中</button>
+              <button :class="{ active: language === 'en' }" @click="setLanguage('en')">EN</button>
+            </div>
+            <div class="zoom-control" :aria-label="t('uiZoomLabel')">
+              <span>{{ t("uiZoomLabel") }} {{ Math.round(uiZoom * 100) }}%</span>
+              <button type="button" :aria-label="t('uiZoomOut')" :disabled="uiZoom <= MIN_UI_ZOOM" @click="setUiZoom(uiZoom - UI_ZOOM_STEP)">−</button>
+              <button type="button" @click="resetUiZoom">{{ t("uiZoomReset") }}</button>
+              <button type="button" :aria-label="t('uiZoomIn')" :disabled="uiZoom >= MAX_UI_ZOOM" @click="setUiZoom(uiZoom + UI_ZOOM_STEP)">+</button>
+            </div>
+          </div>
+        </div>
+      </header>
 
-    <nav class="tabs" aria-label="Function tabs">
-      <button :class="{ active: activeTab === 'encode' }" @click="selectTab('encode')">{{ t("tabEncode") }}</button>
-      <button :class="{ active: activeTab === 'decode' }" @click="selectTab('decode')">{{ t("tabDecode") }}</button>
-      <button :class="{ active: activeTab === 'scan' }" @click="selectTab('scan')">{{ t("tabScan") }}</button>
-      <button :class="{ active: activeTab === 'ffmpeg' }" @click="selectTab('ffmpeg')">{{ t("tabFfmpeg") }}</button>
-    </nav>
+      <nav class="tabs" aria-label="Function tabs">
+        <button :class="{ active: activeTab === 'encode' }" @click="selectTab('encode')">{{ t("tabEncode") }}</button>
+        <button :class="{ active: activeTab === 'decode' }" @click="selectTab('decode')">{{ t("tabDecode") }}</button>
+        <button :class="{ active: activeTab === 'scan' }" @click="selectTab('scan')">{{ t("tabScan") }}</button>
+      </nav>
+    </div>
 
     <section v-if="taskProgress" class="global-task-bar" :aria-label="activeTaskLabel">
       <div class="global-task-heading"><strong>{{ activeTaskLabel }}</strong><span>{{ taskElapsedSeconds }}s</span><button v-if="busy" type="button" class="secondary-button" :disabled="cancelling" @click="cancelCurrentTask">{{ cancelling ? t("cancellingTask") : t("cancelTask") }}</button></div>
@@ -1828,107 +1917,158 @@ onBeforeUnmount(() => {
     <section v-if="activeTab === 'encode'" class="panel panel-grid encode-grid">
       <article class="card">
         <div class="section-heading"><span>01</span><div><h2>{{ t("mediaOutput") }}</h2><p>{{ t("mediaOutputDesc") }}</p></div></div>
-        <button :class="['file-picker', { 'drag-active': activeDropTarget === 'encode-inputs' }]" type="button" data-drop-target="encode-inputs" :disabled="inputLocked" @click="chooseEncodeInputs"><strong>{{ t("chooseMedia") }}</strong><span>{{ activeDropTarget === "encode-inputs" ? t("dropRelease") : pickerHint(encodeInputs, "chooseMediaHint") }}</span></button>
-        <ImportedFiles v-model:paths="encodeInputs" :disabled="inputLocked" :title="t('currentImport')" :clear-label="t('clearImportedFiles')" :remove-label="t('removeFile')" :previous-label="t('previousPage')" :next-label="t('nextPage')" />
-        <button :class="['file-picker', { 'drag-active': activeDropTarget === 'output-directory' }]" type="button" data-drop-target="output-directory" :disabled="inputLocked" @click="chooseOutputDir"><strong>{{ t("chooseOutput") }}</strong><span>{{ activeDropTarget === "output-directory" ? t("dropRelease") : (outputDir || t("chooseOutputHint")) }}</span></button>
+        <div class="card-body">
+          <button :class="['file-picker', { 'drag-active': activeDropTarget === 'encode-inputs' }]" type="button" data-drop-target="encode-inputs" :disabled="inputLocked" @click="chooseEncodeInputs"><strong>{{ t("chooseMedia") }}</strong><span>{{ activeDropTarget === "encode-inputs" ? t("dropRelease") : pickerHint(encodeInputs, "chooseMediaHint") }}</span></button>
+          <ImportedFiles v-model:paths="encodeInputs" :disabled="inputLocked" :title="t('currentImport')" :clear-label="t('clearImportedFiles')" :remove-label="t('removeFile')" :previous-label="t('previousPage')" :next-label="t('nextPage')" />
+          <button :class="['file-picker', { 'drag-active': activeDropTarget === 'output-directory' }]" type="button" data-drop-target="output-directory" :disabled="inputLocked" @click="chooseOutputDir"><strong>{{ t("chooseOutput") }}</strong><span>{{ activeDropTarget === "output-directory" ? t("dropRelease") : (outputDir || t("chooseOutputHint")) }}</span></button>
+        </div>
       </article>
 
       <article class="card main-card">
         <div class="section-heading"><span>02</span><div><h2>{{ t("contentKey") }}</h2><p>{{ t("contentKeyDesc") }}</p></div></div>
-        <label class="field"><span>{{ t("watermarkText") }}</span><textarea :value="watermarkText" :placeholder="t('watermarkPlaceholder')" @input="updateWatermarkText" @compositionend="updateWatermarkText"></textarea><small>{{ unicodeScalarCount(watermarkText) }}/800</small></label>
-        <div class="key-cards">
-          <label :class="['key-card', { selected: keyMode === 'independent' }]"><input v-model="keyMode" type="radio" value="independent" /><strong>{{ t("modeA") }}</strong><span>{{ t("modeADesc") }}</span></label>
-          <label :class="['key-card', { selected: keyMode === 'shared' }]"><input v-model="keyMode" type="radio" value="shared" /><strong>{{ t("modeB") }}</strong><span>{{ t("modeBDesc") }}</span></label>
-          <label :class="['key-card', { selected: keyMode === 'custom' }]"><input v-model="keyMode" type="radio" value="custom" /><strong>{{ t("modeC") }}</strong><span>{{ t("modeCDesc") }}</span></label>
+        <div class="card-body">
+          <label class="field"><span>{{ t("watermarkText") }}</span><textarea :value="watermarkText" :disabled="isTaskRunning('encode')" :placeholder="t('watermarkPlaceholder')" @input="updateWatermarkText" @compositionend="updateWatermarkText"></textarea><small>{{ unicodeScalarCount(watermarkText) }}/800</small></label>
+          <div class="key-cards">
+            <label :class="['key-card', { selected: keyMode === 'independent' }]"><input v-model="keyMode" :disabled="isTaskRunning('encode')" type="radio" value="independent" /><strong>{{ t("modeA") }}</strong><span>{{ t("modeADesc") }}</span></label>
+            <label :class="['key-card', { selected: keyMode === 'shared' }]"><input v-model="keyMode" :disabled="isTaskRunning('encode')" type="radio" value="shared" /><strong>{{ t("modeB") }}</strong><span>{{ t("modeBDesc") }}</span></label>
+            <label :class="['key-card', { selected: keyMode === 'custom' }]"><input v-model="keyMode" :disabled="isTaskRunning('encode')" type="radio" value="custom" /><strong>{{ t("modeC") }}</strong><span>{{ t("modeCDesc") }}</span></label>
+          </div>
         </div>
       </article>
 
       <article class="card action-card">
         <div class="section-heading"><span>03</span><div><h2>{{ t("paramsRun") }}</h2><p>{{ t("paramsRunDesc") }}</p></div></div>
-        <label v-if="keyMode === 'custom'" class="field"><span>{{ t("customPassword") }}</span><input v-model="customPassword" type="password" autocomplete="new-password" :placeholder="t('customPasswordHint')" /></label>
-        <details class="advanced-settings"><summary>{{ t("advancedOptions") }}</summary><label class="field range-field"><span>{{ t("embedStrength") }}: {{ strength }}</span><input v-model.number="strength" type="range" min="3" max="20" step="1" /><small>{{ t("strengthHint") }}</small></label>
-        <label v-if="encodeHasVideo" class="field range-field"><span>{{ t("frameParallelism") }}: {{ frameParallelism }}</span><input v-model.number="frameParallelism" type="range" min="1" max="8" step="1" /><small>{{ t("frameParallelismHint") }}</small></label></details>
-        <label class="toggle-row"><input v-model="writeKeyFile" type="checkbox" :disabled="keyMode !== 'custom'" /><span><strong>{{ t("writeKey") }}</strong><small>{{ keyMode === "custom" ? t("writeKeyCustom") : t("writeKeyRandom") }}</small></span></label>
-        <small class="field-warning">{{ t("keyFileWarning") }}</small>
-        <div class="task-actions">
-          <button class="primary" :disabled="!canEncode || inputLocked" @click="runEncode">{{ isTaskRunning('encode') ? t("encoding") : t("startEncode") }}</button>
-          <button v-if="showProgress('encode') && busy && activeTaskId === taskProgress?.taskId" class="secondary-button cancel-button" type="button" :disabled="cancelling" @click="cancelCurrentTask">{{ cancelling ? t("cancellingTask") : t("cancelTask") }}</button>
-        </div>
-        <div v-if="encodeResult" :class="['result-card', encodeResult.cancelled || encodeResult.manifestError || encodeResult.items.some((item) => item.succeeded === false) ? '' : 'success']">
-          <h3>{{ encodeResult.cancelled ? t("progressCancelled") : encodeResult.manifestError || encodeResult.items.some((item) => item.succeeded === false) ? t("progressCompletedWithErrors") : t("encodeDone") }}</h3>
-          <p>{{ t("output") }}: {{ encodeResult.outputRoot }}</p>
-          <p v-if="encodeResult.manifestPath">{{ t("evidenceManifest") }}: {{ encodeResult.manifestPath }}</p>
-          <p v-if="encodeResult.manifestError" class="field-warning">{{ language === 'zh' ? `证据清单写入失败：${encodeResult.manifestError}` : 'Evidence manifest could not be written.' }}</p>
-          <p class="field-warning">{{ t("keyFileWarning") }}</p>
-          <ResultPager v-model:page="encodePage" :total="encodeResult.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" /><div class="result-items">
-            <article v-for="item in visibleEncodeItems" :key="item.outputPath || item.inputPath">
-              <strong>{{ basename(item.outputPath || item.inputPath) }}</strong>
-              <span>{{ encodeItemStatus(item) }}</span>
-              <small class="path-line">{{ item.outputPath || item.inputPath }}</small>
-            </article>
+        <div class="card-body">
+          <label v-if="keyMode === 'custom'" class="field"><span>{{ t("customPassword") }}</span><input v-model="customPassword" :disabled="isTaskRunning('encode')" type="password" autocomplete="new-password" :placeholder="t('customPasswordHint')" /></label>
+          <details class="advanced-settings disclosure">
+            <summary>
+              <svg class="settings-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 5h11m4 0h5M2 12h4m4 0h12M2 19h9m4 0h7"/><circle cx="15" cy="5" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="19" r="2"/></svg>
+              <span class="disclosure-label">{{ t("advancedOptions") }}</span>
+              <span class="disclosure-value">{{ t("strengthSummary") }} <b>{{ strength }}</b><template v-if="encodeHasVideo"> · <b>{{ frameParallelism }}×</b></template></span>
+            </summary>
+            <div class="advanced-body">
+              <div class="field range-field">
+                <span><label for="embed-strength">{{ t("embedStrength") }}</label><output for="embed-strength">{{ strength }}</output></span>
+                <input id="embed-strength" v-model.number="strength" :disabled="isTaskRunning('encode')" type="range" min="3" max="20" step="1" />
+                <small>{{ t("strengthHint") }}</small>
+              </div>
+              <div v-if="encodeHasVideo" class="field range-field">
+                <span><label for="encode-parallelism">{{ t("frameParallelism") }}</label><output for="encode-parallelism">{{ frameParallelism }}</output></span>
+                <input id="encode-parallelism" v-model.number="frameParallelism" :disabled="isTaskRunning('encode')" type="range" min="1" max="8" step="1" />
+                <small>{{ t("frameParallelismHint") }}</small>
+              </div>
+            </div>
+          </details>
+          <label class="toggle-row"><input v-model="writeKeyFile" type="checkbox" :disabled="keyMode !== 'custom' || isTaskRunning('encode')" /><span><strong>{{ t("writeKey") }}</strong><small>{{ keyMode === "custom" ? t("writeKeyCustom") : t("writeKeyRandom") }}</small></span></label>
+          <small v-if="writeKeyFile" class="field-warning key-warning"><svg class="warning-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2Q8 5 3 5v6q0 6 9 11 9-5 9-11V5q-5 0-9-3Z"/><path d="m12 8 3 3-3 3-3-3Z" fill="currentColor" stroke="none"/></svg>{{ t("keyFileWarning") }}</small>
+          <div class="task-actions">
+            <button class="primary" :disabled="!canEncode || inputLocked" @click="runEncode">{{ isTaskRunning('encode') ? t("encoding") : t("startEncode") }}</button>
+          </div>
+          <div v-if="encodeResult" :class="['result-card', encodeResult.cancelled || encodeResult.manifestError || encodeResult.items.some((item) => item.succeeded === false) ? '' : 'success']">
+            <h3>{{ encodeResult.cancelled ? t("progressCancelled") : encodeResult.manifestError || encodeResult.items.some((item) => item.succeeded === false) ? t("progressCompletedWithErrors") : t("encodeDone") }}</h3>
+            <template v-if="encodeResult.items.some((item) => item.succeeded !== false && item.outputPath)">
+              <p>{{ t("output") }}: {{ encodeResult.outputRoot }}</p>
+              <button class="secondary-button" type="button" @click="openEncodeOutput(encodeResult.outputRoot)">{{ t("openOutput") }}</button>
+            </template>
+            <p v-else>{{ t("noMediaOutput") }}</p>
+            <p v-if="encodeResult.manifestPath">{{ t("evidenceManifest") }}: {{ encodeResult.manifestPath }}</p>
+            <p v-if="encodeResult.manifestError" class="field-warning">{{ language === 'zh' ? `证据清单写入失败：${encodeResult.manifestError}` : 'Evidence manifest could not be written.' }}</p>
+            <p v-if="encodeResult.sharedKeyPath || encodeResult.items.some((item) => item.keyPath)" class="field-warning key-warning"><svg class="warning-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2Q8 5 3 5v6q0 6 9 11 9-5 9-11V5q-5 0-9-3Z"/><path d="m12 8 3 3-3 3-3-3Z" fill="currentColor" stroke="none"/></svg>{{ t("keyFileWarning") }}</p>
+            <ResultPager v-model:page="encodePage" :total="encodeResult.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" /><div class="result-items">
+              <article v-for="item in visibleEncodeItems" :key="item.outputPath || item.inputPath">
+                <strong>{{ basename(item.outputPath || item.inputPath) }}</strong>
+                <span>{{ encodeItemStatus(item) }}</span>
+                <small class="path-line">{{ item.outputPath || item.inputPath }}</small>
+              </article>
+            </div>
           </div>
         </div>
       </article>
     </section>
 
     <section v-else-if="activeTab === 'decode'" class="panel panel-grid decode-grid">
-      <article class="card"><div class="section-heading"><span>01</span><div><h2>{{ t("selectDecodeMedia") }}</h2><p>{{ t("selectDecodeMediaDesc") }}</p></div></div><button :class="['file-picker tall', { 'drag-active': activeDropTarget === 'decode-inputs' }]" type="button" data-drop-target="decode-inputs" :disabled="inputLocked" @click="chooseDecodeInputs"><strong>{{ t("chooseWatermarked") }}</strong><span>{{ activeDropTarget === "decode-inputs" ? t("dropRelease") : pickerHint(decodeInputs, "chooseMediaClick") }}</span></button><ImportedFiles v-model:paths="decodeInputs" :disabled="inputLocked" :title="t('currentImport')" :clear-label="t('clearImportedFiles')" :remove-label="t('removeFile')" :previous-label="t('previousPage')" :next-label="t('nextPage')" /></article>
+      <article class="card"><div class="section-heading"><span>01</span><div><h2>{{ t("selectDecodeMedia") }}</h2><p>{{ t("selectDecodeMediaDesc") }}</p></div></div><div class="card-body"><button :class="['file-picker tall', { 'drag-active': activeDropTarget === 'decode-inputs' }]" type="button" data-drop-target="decode-inputs" :disabled="inputLocked" @click="chooseDecodeInputs"><strong>{{ t("chooseWatermarked") }}</strong><span>{{ activeDropTarget === "decode-inputs" ? t("dropRelease") : pickerHint(decodeInputs, "chooseMediaClick") }}</span></button><ImportedFiles v-model:paths="decodeInputs" :disabled="inputLocked" :title="t('currentImport')" :clear-label="t('clearImportedFiles')" :remove-label="t('removeFile')" :previous-label="t('previousPage')" :next-label="t('nextPage')" /></div></article>
       <article class="card action-card">
         <div class="section-heading"><span>02</span><div><h2>{{ t("credentials") }}</h2><p>{{ t("credentialsDesc") }}</p></div></div>
-        <div class="credential-picker">
-          <button :class="['file-picker', { 'drag-active': activeDropTarget === 'key-file' }]" type="button" data-drop-target="key-file" :disabled="inputLocked" @click="chooseKeyFile">
-            <strong>{{ t("chooseKeyFile") }}</strong>
-            <span>{{ activeDropTarget === "key-file" ? t("dropRelease") : pickerHint(decodeKeyFiles, "chooseKeyFileHint") }}</span>
-          </button>
-          <div v-if="decodeKeyFiles.length" class="import-summary key-import-summary">
-            <div class="file-list inline-list"><span v-for="name in previewNames(decodeKeyFiles)" :key="name">{{ name }}</span><span v-if="restCount(decodeKeyFiles)">+{{ restCount(decodeKeyFiles) }}</span></div>
+        <div class="card-body">
+          <div class="credential-picker">
+            <button :class="['file-picker', { 'drag-active': activeDropTarget === 'key-file' }]" type="button" data-drop-target="key-file" :disabled="inputLocked" @click="chooseKeyFile">
+              <strong>{{ t("chooseKeyFile") }}</strong>
+              <span>{{ activeDropTarget === "key-file" ? t("dropRelease") : pickerHint(decodeKeyFiles, "chooseKeyFileHint") }}</span>
+            </button>
+            <ImportedFiles v-model:paths="decodeKeyFiles" :disabled="inputLocked" :title="t('currentImport')" :clear-label="t('clearKeyFile')" :remove-label="t('removeFile')" :previous-label="t('previousPage')" :next-label="t('nextPage')" />
           </div>
-          <button v-if="decodeKeyFiles.length" class="secondary-button clear-key-button" type="button" @click="clearDecodeKeyFile">{{ t("clearKeyFile") }}</button>
+          <label class="field"><span>{{ t("orPassword") }}</span><input v-model="decodePassword" :disabled="isTaskRunning('decode')" type="password" autocomplete="current-password" :placeholder="t('passwordModeC')" /><small v-if="decodePassword && unicodeScalarCount(decodePassword) < 12" class="field-warning">{{ t("customPasswordHint") }}</small></label>
+          <details v-if="decodeHasVideo" class="advanced-settings disclosure">
+            <summary>
+              <svg class="settings-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 5h11m4 0h5M2 12h4m4 0h12M2 19h9m4 0h7"/><circle cx="15" cy="5" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="19" r="2"/></svg>
+              <span class="disclosure-label">{{ t("advancedOptions") }}</span>
+              <span class="disclosure-value">{{ t("parallelismSummary") }} <b>{{ decodeFrameParallelism }}×</b></span>
+            </summary>
+            <div class="advanced-body">
+              <div class="field range-field">
+                <span><label for="decode-parallelism">{{ t("decodeFrameParallelism") }}</label><output for="decode-parallelism">{{ decodeFrameParallelism }}</output></span>
+                <input id="decode-parallelism" v-model.number="decodeFrameParallelism" :disabled="isTaskRunning('decode')" type="range" min="1" max="8" step="1" />
+                <small>{{ t("decodeFrameParallelismHint") }}</small>
+              </div>
+            </div>
+          </details>
+          <div class="task-actions"><button class="primary" :disabled="!canDecode || inputLocked" @click="runDecode">{{ isTaskRunning('decode') ? t("decoding") : t("startDecode") }}</button></div>
         </div>
-        <label class="field"><span>{{ t("orPassword") }}</span><input v-model="decodePassword" type="password" autocomplete="current-password" :placeholder="t('passwordModeC')" /></label>
-        <details v-if="decodeHasVideo" class="advanced-settings"><summary>{{ t("advancedOptions") }}</summary><label class="field range-field"><span>{{ t("decodeFrameParallelism") }}: {{ decodeFrameParallelism }}</span><input v-model.number="decodeFrameParallelism" type="range" min="1" max="8" step="1" /><small>{{ t("decodeFrameParallelismHint") }}</small></label></details>
-        <div class="task-actions"><button class="primary" :disabled="!canDecode || inputLocked" @click="runDecode">{{ isTaskRunning('decode') ? t("decoding") : t("startDecode") }}</button><button v-if="showProgress('decode') && busy && activeTaskId === taskProgress?.taskId" class="secondary-button cancel-button" type="button" :disabled="cancelling" @click="cancelCurrentTask">{{ cancelling ? t("cancellingTask") : t("cancelTask") }}</button></div>
-              </article>
+      </article>
       <article class="card result-panel">
         <div class="section-heading"><span>03</span><div><h2>{{ t("detectResult") }}</h2><p>{{ t("detectResultDesc") }}</p></div></div>
-        <div v-if="decodeResult" class="result-card success decode-results">
-          <p class="result-count">{{ decodeSummary }}</p>
-          <ResultPager v-model:page="decodePage" :total="decodeResult.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" />
-          <article v-for="{ item, index } in visibleDecodeItems" :key="`${item.inputPath}-${index}`" :class="['decode-item', { failed: !item.succeeded }]">
-            <div class="decode-title"><strong>{{ index + 1 }}. {{ basename(item.inputPath) }}</strong><span v-if="item.succeeded" :class="['integrity', item.integrity]">{{ integrityLabel(item.integrity) }}<template v-if="item.mediaType === 'video' && item.allFramesAuthenticated === false"> · {{ language === 'zh' ? '部分恢复' : 'Partially recovered' }}</template></span><span v-else class="integrity failed">{{ t("decodeFailed") }}</span></div>
-            <p v-if="item.text" class="watermark-output">{{ item.text }}</p>
-            <template v-else><p class="decode-error">{{ decodeErrorLabel(item) }}</p><button v-if="item.errorCode === 'recovery_timeout' || item.errorCode === 'header_not_found' || item.errorCode === 'payload_corrupted'" class="secondary-button" type="button" :disabled="busy" @click="retryDeepRecovery(index)">{{ t("deepRecovery") }}</button></template>
-            <details class="result-details"><summary>{{ t("resultDetails") }}</summary><small class="path-line">{{ item.inputPath }}</small><p v-if="item.error">{{ item.error }}</p>
-            <small v-if="item.succeeded && item.mediaType === 'image'">{{ t("fingerprintDistance") }} {{ item.fingerprintDistance ?? "-" }} · {{ t("correctedCodewords") }} {{ item.correctedCodewords }}</small>
-            <small v-else-if="item.succeeded">{{ t("validFrames") }} {{ item.validFrames ?? 0 }}/{{ item.frameCount ?? 0 }} · {{ t("expectedFrames") }} {{ item.expectedFrameCount ?? "-" }} · {{ t("modifiedFrames") }} {{ item.modifiedFrames ?? 0 }} · {{ t("missingFrames") }} {{ item.missingFrames ?? 0 }} · {{ t("insertedFrames") }} {{ item.insertedFrames ?? 0 }} · {{ t("deletedFrames") }} {{ item.deletedFrames ?? 0 }} · {{ t("replacedFrames") }} {{ item.replacedFrames ?? 0 }} · {{ t("duplicateFrames") }} {{ item.duplicateFrames ?? 0 }} · {{ t("outOfOrderFrames") }} {{ item.outOfOrderFrames ?? 0 }} · {{ t("unreadableFrames") }} {{ item.unreadableFrames ?? 0 }} · {{ t("transformedFrames") }} {{ item.transformedFrames ?? 0 }}</small>
-            <small v-if="item.mediaType === 'video' && item.uncertainFrames != null">{{ language === 'zh' ? '不确定帧' : 'Uncertain frames' }}: {{ item.uncertainFrames }}</small>
-            <small v-if="item.timelineAnomalies?.length" class="timeline-summary">{{ t("timelineAnomalies") }}: {{ timelineAnomalySummary(item.timelineAnomalies) }}</small>
-            <small v-if="item.succeeded && item.syncRegistration">{{ t("syncRegistration") }} {{ item.syncRegistration.rotationDegrees.toFixed(2) }}° / ×{{ item.syncRegistration.scale.toFixed(3) }} / Δ{{ item.syncRegistration.translationX }},{{ item.syncRegistration.translationY }} / {{ item.syncRegistration.score.toFixed(2) }}</small>
-            <small v-if="item.syncRegistration?.mirrored">{{ t("mirroredTransform") }}</small><small v-if="item.syncRegistration?.shearX">{{ t("shearTransform") }} {{ (Math.atan(item.syncRegistration.shearX) * 180 / Math.PI).toFixed(2) }}°</small>
-            <small v-if="item.succeeded && item.tamperRegions.length">{{ t("tamperRegions") }} {{ item.tamperRegions.length }}</small></details>
-          </article>
+        <div class="card-body">
+          <div v-if="decodeResult" class="result-card success decode-results">
+            <p class="result-count">{{ decodeSummary }}</p>
+            <ResultPager v-model:page="decodePage" :total="decodeResult.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" />
+            <article v-for="{ item, index } in visibleDecodeItems" :key="`${item.inputPath}-${index}`" :class="['decode-item', { failed: !item.succeeded }]">
+              <div class="decode-title"><strong>{{ index + 1 }}. {{ basename(item.inputPath) }}</strong><span v-if="item.succeeded" :class="['integrity', item.integrity]">{{ integrityLabel(item.integrity) }}<template v-if="item.mediaType === 'video' && item.allFramesAuthenticated === false"> · {{ language === 'zh' ? '部分恢复' : 'Partially recovered' }}</template></span><span v-else class="integrity failed">{{ t("decodeFailed") }}</span></div>
+              <p v-if="item.text" class="watermark-output">{{ item.text }}</p>
+              <template v-else><p class="decode-error">{{ decodeErrorLabel(item) }}</p><button v-if="item.errorCode === 'recovery_timeout' || item.errorCode === 'header_not_found' || item.errorCode === 'payload_corrupted'" class="secondary-button" type="button" :disabled="inputLocked || !hasDecodeCredentials" @click="retryDeepRecovery(index)">{{ t("deepRecovery") }}</button></template>
+              <details class="result-details disclosure"><summary><span class="disclosure-label">{{ t("resultDetails") }}</span></summary><small class="path-line">{{ item.inputPath }}</small><p v-if="item.error">{{ item.error }}</p>
+              <small v-if="item.succeeded && item.mediaType === 'image'">{{ t("fingerprintDistance") }} {{ item.fingerprintDistance ?? "-" }} · {{ t("correctedCodewords") }} {{ item.correctedCodewords }}</small>
+              <small v-else-if="item.succeeded">{{ t("validFrames") }} {{ item.validFrames ?? 0 }}/{{ item.frameCount ?? 0 }} · {{ t("expectedFrames") }} {{ item.expectedFrameCount ?? "-" }} · {{ t("modifiedFrames") }} {{ item.modifiedFrames ?? 0 }} · {{ t("missingFrames") }} {{ item.missingFrames ?? 0 }} · {{ t("insertedFrames") }} {{ item.insertedFrames ?? 0 }} · {{ t("deletedFrames") }} {{ item.deletedFrames ?? 0 }} · {{ t("replacedFrames") }} {{ item.replacedFrames ?? 0 }} · {{ t("duplicateFrames") }} {{ item.duplicateFrames ?? 0 }} · {{ t("outOfOrderFrames") }} {{ item.outOfOrderFrames ?? 0 }} · {{ t("unreadableFrames") }} {{ item.unreadableFrames ?? 0 }} · {{ t("transformedFrames") }} {{ item.transformedFrames ?? 0 }}</small>
+              <small v-if="item.mediaType === 'video' && item.uncertainFrames != null">{{ language === 'zh' ? '不确定帧' : 'Uncertain frames' }}: {{ item.uncertainFrames }}</small>
+              <small v-if="item.timelineAnomalies?.length" class="timeline-summary">{{ t("timelineAnomalies") }}: {{ timelineAnomalySummary(item.timelineAnomalies) }}</small>
+              <small v-if="item.succeeded && item.syncRegistration">{{ t("syncRegistration") }} {{ item.syncRegistration.rotationDegrees.toFixed(2) }}° / ×{{ item.syncRegistration.scale.toFixed(3) }} / Δ{{ item.syncRegistration.translationX }},{{ item.syncRegistration.translationY }} / {{ item.syncRegistration.score.toFixed(2) }}</small>
+              <small v-if="item.syncRegistration?.mirrored">{{ t("mirroredTransform") }}</small><small v-if="item.syncRegistration?.shearX">{{ t("shearTransform") }} {{ (Math.atan(item.syncRegistration.shearX) * 180 / Math.PI).toFixed(2) }}°</small>
+              <small v-if="item.succeeded && item.tamperRegions.length">{{ t("tamperRegions") }} {{ item.tamperRegions.length }}</small></details>
+            </article>
+          </div>
+          <p v-else class="empty-state">{{ t("waitingDecode") }}</p>
         </div>
-        <p v-else class="empty-state">{{ t("waitingDecode") }}</p>
       </article>
     </section>
 
     <section v-else-if="activeTab === 'scan'" class="panel panel-grid scan-grid">
-      <article class="card action-card"><div class="section-heading"><span>01</span><div><h2>{{ t("importUnknown") }}</h2><p>{{ t("importUnknownDesc") }}</p></div></div><button :class="['file-picker tall', { 'drag-active': activeDropTarget === 'scan-inputs' }]" type="button" data-drop-target="scan-inputs" :disabled="inputLocked" @click="chooseScanInputs"><strong>{{ t("chooseUnknown") }}</strong><span>{{ activeDropTarget === "scan-inputs" ? t("dropRelease") : pickerHint(scanInputs, "unknownHint") }}</span></button><ImportedFiles v-model:paths="scanInputs" :disabled="inputLocked" :title="t('currentImport')" :clear-label="t('clearImportedFiles')" :remove-label="t('removeFile')" :previous-label="t('previousPage')" :next-label="t('nextPage')" /><div class="task-actions"><button class="primary" :disabled="!canScan || inputLocked" @click="runScan">{{ isTaskRunning('scan') ? t("scanning") : t("scanWatermark") }}</button><button v-if="showProgress('scan') && busy && activeTaskId === taskProgress?.taskId" class="secondary-button cancel-button" type="button" :disabled="cancelling" @click="cancelCurrentTask">{{ cancelling ? t("cancellingTask") : t("cancelTask") }}</button></div><p class="hint-text">{{ t("scanHint") }}</p></article>
-      <article class="card result-panel wide-result"><div class="section-heading"><span>02</span><div><h2>{{ t("scanFeedback") }}</h2><p>{{ t("scanFeedbackDesc") }}</p></div></div><div v-if="scanResult" class="scan-results"><ResultPager v-model:page="scanPage" :total="scanResult.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" /><article v-for="item in visibleScanItems" :key="item.inputPath" class="scan-item"><div class="decode-title"><strong>{{ basename(item.inputPath) }}</strong><span :class="['scan-status', item.error ? 'failed' : item.status]">{{ item.error ? t("failure") : item.status === "detected" ? t("foundTrace") : t("notDetected") }}</span></div><p class="scan-summary">{{ (item.error ? (item.errorCode === 'image_too_large' && item.imagePixels ? t('imageTooLarge', item.imagePixels) : (language === 'zh' ? item.error : t('scanFailed'))) : (item.status === 'detected' ? (language === 'zh' ? '发现公开水印头；内容尚未使用密钥验证。' : 'Public watermark header found; content has not been authenticated with a key.') : (language === 'zh' ? '未发现公开水印头；这不能证明不存在水印。' : 'No public watermark header found; this does not prove the absence of a watermark.'))) }}</p><small v-if="item.width && item.height">{{ t("imageSize") }} {{ item.width }}×{{ item.height }}</small><div v-if="item.detections.length" class="detection-list"><article v-for="detection in item.detections" :key="`${detection.detector}-${detection.label}`"><div><strong>{{ detection.kind === 'public_header' ? (language === 'zh' ? '公开水印头' : 'Public watermark header') : (language === 'zh' ? '关键词线索' : 'Keyword clue') }}</strong><span>{{ detectionAccessLabel(detection) }}</span></div><p v-if="detection.header">{{ detection.header.algorithm }} · salt {{ detection.header.saltHex }} · {{ language === 'zh' ? '载荷字节' : 'Payload bytes' }} {{ detection.header.bodyLen }} · {{ language === 'zh' ? '步长' : 'Route step' }} {{ detection.header.routeStep }} · {{ language === 'zh' ? '强度' : 'Strength' }} {{ detection.header.strength }} · {{ detection.header.originalWidth ?? '–' }}×{{ detection.header.originalHeight ?? '–' }}</p><p v-else>{{ language === 'en' && detection.label === 'Stable Diffusion 参数块' ? 'Stable Diffusion parameter block' : detection.label }}: {{ detection.content }}</p></article></div></article></div><p v-else class="empty-state">{{ t("waitingScan") }}</p></article>
+      <article class="card action-card"><div class="section-heading"><span>01</span><div><h2>{{ t("importUnknown") }}</h2><p>{{ t("importUnknownDesc") }}</p></div></div><div class="card-body"><button :class="['file-picker tall', { 'drag-active': activeDropTarget === 'scan-inputs' }]" type="button" data-drop-target="scan-inputs" :disabled="inputLocked" @click="chooseScanInputs"><strong>{{ t("chooseUnknown") }}</strong><span>{{ activeDropTarget === "scan-inputs" ? t("dropRelease") : pickerHint(scanInputs, "unknownHint") }}</span></button><ImportedFiles v-model:paths="scanInputs" :disabled="inputLocked" :title="t('currentImport')" :clear-label="t('clearImportedFiles')" :remove-label="t('removeFile')" :previous-label="t('previousPage')" :next-label="t('nextPage')" /><div class="task-actions"><button class="primary" :disabled="!canScan || inputLocked" @click="runScan">{{ isTaskRunning('scan') ? t("scanning") : t("scanWatermark") }}</button></div><p class="hint-text">{{ t("scanHint") }}</p></div></article>
+      <article class="card result-panel wide-result"><div class="section-heading"><span>02</span><div><h2>{{ t("scanFeedback") }}</h2><p>{{ t("scanFeedbackDesc") }}</p></div></div><div class="card-body"><div v-if="scanResult" class="scan-results"><p v-if="scanResult.cancelled">{{ t("scanCancelled", { count: scanResult.items.length }) }}</p><ResultPager v-model:page="scanPage" :total="scanResult.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" /><article v-for="item in visibleScanItems" :key="item.inputPath" class="scan-item"><div class="decode-title"><strong>{{ basename(item.inputPath) }}</strong><span :class="['scan-status', item.error ? 'failed' : item.status]">{{ item.error ? t("failure") : item.status === "detected" ? t("foundTrace") : t("notDetected") }}</span></div><p class="scan-summary">{{ (item.error ? (item.errorCode === 'image_too_large' && item.imagePixels ? t('imageTooLarge', item.imagePixels) : (language === 'zh' ? item.error : t('scanFailed'))) : (item.status === 'detected' ? (language === 'zh' ? '发现公开水印头；内容尚未使用密钥验证。' : 'Public watermark header found; content has not been authenticated with a key.') : (language === 'zh' ? '未发现公开水印头；这不能证明不存在水印。' : 'No public watermark header found; this does not prove the absence of a watermark.'))) }}</p><small v-if="item.width && item.height">{{ t("imageSize") }} {{ item.width }}×{{ item.height }}</small><div v-if="item.detections.length" class="detection-list"><article v-for="detection in item.detections" :key="`${detection.detector}-${detection.label}`"><div><strong>{{ detection.kind === 'public_header' ? (language === 'zh' ? '公开水印头' : 'Public watermark header') : (language === 'zh' ? '关键词线索' : 'Keyword clue') }}</strong><span>{{ detectionAccessLabel(detection) }}</span></div><p v-if="detection.header">{{ detection.header.algorithm }} · salt {{ detection.header.saltHex }} · {{ language === 'zh' ? '载荷字节' : 'Payload bytes' }} {{ detection.header.bodyLen }} · {{ language === 'zh' ? '步长' : 'Route step' }} {{ detection.header.routeStep }} · {{ language === 'zh' ? '强度' : 'Strength' }} {{ detection.header.strength }} · {{ detection.header.originalWidth ?? '–' }}×{{ detection.header.originalHeight ?? '–' }}</p><p v-else>{{ language === 'en' && detection.label === 'Stable Diffusion 参数块' ? 'Stable Diffusion parameter block' : detection.label }}: {{ detection.content }}</p></article></div></article></div><p v-else class="empty-state">{{ t("waitingScan") }}</p></div></article>
     </section>
 
     <section v-else class="panel panel-grid ffmpeg-grid">
-      <article class="card runtime-card"><div class="section-heading"><span>FF</span><div><h2>{{ t("runtimeStatus") }}</h2><p>{{ t("runtimeStatusDesc") }}</p></div></div><div :class="['runtime-overview', ffmpegStatus.className]"><div><strong>{{ ffmpegStatus.label }}</strong><span>{{ ffmpegStatus.detail }}</span></div><button class="secondary-button" type="button" @click="loadFfmpegInfo">{{ t("refresh") }}</button></div><div v-if="ffmpegInfo" class="ffmpeg-meta status-grid"><p><strong>{{ t("platform") }}</strong><span>{{ ffmpegInfo.platform }}</span></p><p><strong>{{ t("ffmpegBuild") }}</strong><span>{{ ffmpegInfo.version }}</span></p><p><strong>{{ t("utcCompileDate") }}</strong><span>{{ ffmpegInfo.utcCompileDate || t("undeclared") }}</span></p><p><strong>{{ t("licenseJudgement") }}</strong><span>{{ ffmpegInfo.buildLicense }}</span></p><p><strong>{{ t("manifestTime") }}</strong><span>{{ ffmpegInfo.generatedAt || t("notGenerated") }}</span></p><p><strong>{{ t("sourceDesc") }}</strong><span>{{ ffmpegInfo.source }}</span></p></div><div v-if="releaseInfo" class="ffmpeg-meta status-grid"><p><strong>{{ t("autoUpdate") }}</strong><span>{{ releaseInfo.automaticUpdate ? t("enabled") : t("disabled") }}</span></p><p><strong>{{ t("updateManifest") }}</strong><span>{{ releaseInfo.manifestUrl || t("notGenerated") }}</span></p><p><strong>{{ t("packageSignature") }}</strong><span>{{ releaseInfo.packageSigning.signature || t("notGenerated") }}</span></p></div><div v-else-if="ffmpegError" class="status-card error"><strong>{{ t("ffmpegResourceFailed") }}</strong><p>{{ ffmpegError }}</p></div></article>
-      <article class="card result-panel"><div class="section-heading"><span>SHA</span><div><h2>{{ t("binaryHash") }}</h2><p>{{ t("binaryHashDesc") }}</p></div></div><div v-if="ffmpegBinaries.length" class="binary-list"><article v-for="binary in ffmpegBinaries" :key="binary.name" class="binary-card"><div class="decode-title"><strong>{{ binary.name }}</strong><span :class="['scan-status', binary.hashOk ? 'not_detected' : 'detected']">{{ binary.hashOk ? t("hashOk") : t("hashNeedsFix") }}</span></div><p class="mono">{{ binary.versionLine || t("versionLineMissing") }}</p><small>{{ t("path") }}: {{ binary.path }}</small><small>{{ t("expectedSha") }}: {{ binary.expectedSha256 || t("notGenerated") }}</small><small>{{ t("actualSha") }}: {{ binary.actualSha256 || t("notRead") }}</small><small v-if="binary.error" class="error-text binary-error">{{ binary.error }}</small></article></div><p v-else class="empty-state">{{ t("noCurrentBinary") }}</p></article>
-      <article class="card result-panel"><div class="section-heading"><span>LIC</span><div><h2>{{ t("licenseBuild") }}</h2><p>{{ t("licenseBuildDesc") }}</p></div></div><div v-if="ffmpegInfo" class="license-box"><h3>{{ t("buildParams") }}</h3><p class="mono">{{ ffmpegInfo.buildConfigure }}</p><h3>{{ t("licenseOutput") }}</h3><pre>{{ ffmpegInfo.licenseText }}</pre></div><p v-else class="empty-state">{{ t("waitingFfmpeg") }}</p></article>
+      <article class="card runtime-card"><div class="section-heading"><span>FF</span><div><h2>{{ t("runtimeStatus") }}</h2><p>{{ t("runtimeStatusDesc") }}</p></div></div><div class="card-body"><div :class="['runtime-overview', ffmpegStatus.className]"><div><strong>{{ ffmpegStatus.label }}</strong><span>{{ ffmpegStatus.detail }}</span></div><button class="secondary-button" type="button" :disabled="ffmpegLoading" @click="loadFfmpegInfo">{{ t("refresh") }}</button></div><div v-if="ffmpegInfo" class="ffmpeg-meta status-grid"><p><strong>{{ t("platform") }}</strong><span>{{ ffmpegInfo.platform }}</span></p><p><strong>{{ t("ffmpegBuild") }}</strong><span>{{ ffmpegInfo.version }}</span></p><p><strong>{{ t("utcCompileDate") }}</strong><span>{{ ffmpegInfo.utcCompileDate || t("undeclared") }}</span></p><p><strong>{{ t("licenseJudgement") }}</strong><span>{{ ffmpegInfo.buildLicense }}</span></p><p><strong>{{ t("manifestTime") }}</strong><span>{{ ffmpegInfo.generatedAt || t("notGenerated") }}</span></p><p><strong>{{ t("sourceDesc") }}</strong><span>{{ ffmpegInfo.source }}</span></p></div><div v-if="releaseInfo" class="ffmpeg-meta status-grid"><p><strong>{{ t("autoUpdate") }}</strong><span>{{ releaseInfo.automaticUpdate ? t("enabled") : t("disabled") }}</span></p><p><strong>{{ t("updateManifest") }}</strong><span>{{ releaseInfo.manifestUrl || t("notGenerated") }}</span></p><p><strong>{{ t("packageSignature") }}</strong><span>{{ releaseInfo.packageSigning.signature || t("notGenerated") }}</span></p></div><div v-if="ffmpegError" class="status-card error"><strong>{{ t("ffmpegResourceFailed") }}</strong><p>{{ ffmpegError }}</p></div></div></article>
+      <article class="card result-panel"><div class="section-heading"><span>SHA</span><div><h2>{{ t("binaryHash") }}</h2><p>{{ t("binaryHashDesc") }}</p></div></div><div class="card-body"><div v-if="ffmpegBinaries.length" class="binary-list"><article v-for="binary in ffmpegBinaries" :key="binary.name" class="binary-card"><div class="decode-title"><strong>{{ binary.name }}</strong><span :class="['scan-status', binary.hashOk ? 'not_detected' : 'detected']">{{ binary.hashOk ? t("hashOk") : t("hashNeedsFix") }}</span></div><p class="mono">{{ binary.versionLine || t("versionLineMissing") }}</p><small>{{ t("path") }}: {{ binary.path }}</small><small>{{ t("expectedSha") }}: {{ binary.expectedSha256 || t("notGenerated") }}</small><small>{{ t("actualSha") }}: {{ binary.actualSha256 || t("notRead") }}</small><small v-if="binary.error" class="error-text binary-error">{{ binary.error }}</small></article></div><p v-else class="empty-state">{{ t("noCurrentBinary") }}</p></div></article>
+      <article class="card result-panel"><div class="section-heading"><span>LIC</span><div><h2>{{ t("licenseBuild") }}</h2><p>{{ t("licenseBuildDesc") }}</p></div></div><div class="card-body"><div v-if="ffmpegInfo" class="license-box"><h3>{{ t("buildParams") }}</h3><p class="mono">{{ ffmpegInfo.buildConfigure }}</p><h3>{{ t("licenseOutput") }}</h3><pre>{{ ffmpegInfo.licenseText }}</pre></div><p v-else class="empty-state">{{ t("waitingFfmpeg") }}</p></div></article>
     </section>
+
+    <dialog v-if="isMacWindow" ref="quitDialog" class="quit-dialog" aria-labelledby="quit-title">
+      <h2 id="quit-title">{{ t("quitTitle") }}</h2>
+      <p>{{ activeTaskLabel }} · {{ progressPercent }}% · {{ progressPanelProps.status }}</p>
+      <p>{{ t("quitNotice") }}</p>
+      <div class="quit-dialog-actions">
+        <button type="button" class="quit-stop" @click="confirmQuit">{{ t(busy && !cancelling ? "quitStop" : "quitApp") }}</button>
+        <button type="button" class="quit-continue" autofocus @click="quitDialog?.close()">{{ t(busy && !cancelling ? "quitContinue" : "stayInApp") }}</button>
+      </div>
+    </dialog>
 
     <div v-if="errorMessage" class="error-box" role="alert">
       <div class="error-box-head">
         <strong>{{ t("failure") }}</strong>
         <button type="button" :aria-label="t('closeFailure')" @click="errorMessage = ''">×</button>
       </div>
-      <p>{{ displayErrorMessage }}</p>
+      <p v-if="displayErrorMessage">{{ displayErrorMessage }}</p>
+      <details v-else class="error-details disclosure"><summary><span class="disclosure-label">{{ t("diagnosticDetails") }}</span></summary><p>{{ errorMessage }}</p></details>
     </div>
 
     <footer>

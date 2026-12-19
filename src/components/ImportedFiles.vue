@@ -29,10 +29,9 @@ function removePath(index: number) {
 </script>
 
 <template>
-  <details v-if="paths.length" class="import-summary imported-files">
-    <summary>{{ title }} <span>{{ paths.length }}</span></summary>
+  <details v-if="paths.length" class="import-summary imported-files disclosure">
+    <summary><span class="disclosure-label">{{ title }}</span><span class="disclosure-value">{{ paths.length }}</span></summary>
     <div class="import-summary-head">
-      <small>{{ paths.length }} {{ title }}</small>
       <button type="button" :disabled="disabled" @click="emit('update:paths', [])">{{ clearLabel }}</button>
     </div>
     <ul class="imported-file-list">

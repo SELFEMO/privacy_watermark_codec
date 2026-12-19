@@ -162,6 +162,7 @@ pub struct ScanItemResult {
 #[serde(rename_all = "camelCase")]
 pub struct ScanResponse {
     pub items: Vec<ScanItemResult>,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

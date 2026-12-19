@@ -1,6 +1,6 @@
 # Privacy Watermark Codec
 
-**Version 1.0.4** | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · User guide](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started)
+**Version 2.0.1** | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · User guide](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started)
 
 Privacy Watermark Codec is a local-first desktop app for invisible privacy watermarking. It embeds encrypted watermark text into images or videos, extracts the watermark with the matching key file or custom password, and reports likely tampering with perceptual fingerprints.
 
@@ -432,29 +432,38 @@ This fallback prevents installed Linux packages from exiting before the WebView 
 
 ## App usage
 
+The three main tabs are **Encode**, **Decode**, and **Unknown image scan**. For FFmpeg information, open **Diagnostics** next to the language switcher in the header.
+
+In all three tabs, selecting files or dropping them onto the media area adds them to the current list. The app skips duplicate paths. Clear the list first to replace its contents.
+
+On macOS, click the red close button or press Command-W to hide the window. Your inputs stay in place and active tasks keep running. Click the Dock icon to bring back the same window.
+
+If you choose **Quit** from the app menu or press Command-Q during a task, select **Continue Processing** to keep working or **Cancel Task and Quit** to stop the task. The app waits for cleanup to finish before quitting. Choosing **Quit** from the Dock icon’s context menu follows macOS behavior and skips the app’s confirmation prompt.
+
 ### Encode
 
-1. Open encode mode.
-2. Click to choose images/videos, or drop files, multiple files, or folders onto the media zone; folders are recursively filtered for supported media.
+1. Open **Encode**.
+2. Select images or videos, or drop files or folders onto the media area. The app searches dropped folders and their subfolders for supported media.
 3. Click to choose an output directory, or drop the target folder onto the output zone.
 4. Enter watermark text.
-5. Choose independent key, shared batch key, or custom password.
+5. Choose an independent key for each file, a shared batch key, or a custom password. The first two modes always write key files. With a custom password, saving a key file is optional.
 6. Start encoding.
-7. Keep the output media, generated `.key` file, and evidence manifest.
+7. After at least one file encodes successfully, you can open the output folder from the results. In independent key mode, the app opens the directory you selected. With a shared key or custom password, it opens the subfolder for this batch.
+8. Keep the output media, any generated `.key` files, and the evidence manifest.
 
 ### Decode
 
-1. Open decode mode.
-2. Click to choose encoded media, or drop files/folders onto the media zone to append them.
-3. Click to choose or drop a `.key`/JSON key file, or enter the original custom password.
+1. Open **Decode**.
+2. Select encoded media or drop files or folders onto the media area.
+3. Select or drop a `.key` or JSON key file, or enter the original custom password. You can remove imported keys individually.
 4. Start decoding and inspection.
-5. Review extracted text, tamper status, and suspicious regions. Retry an individual recovery failure with deep recovery; expand technical details separately.
+5. Review extracted text, tamper status, and suspicious regions. Retry an individual recovery failure with deep recovery. Expand technical details separately.
 
-### Scan
+### Unknown image scan
 
 1. Click to choose unknown images, drop images/folders, or import them from the Windows right-click menu.
-2. Start scan.
-3. Review whether a project watermark header, privacy metadata, or AI watermark traces are found.
+2. Start the scan. Use the global **Cancel task** button to stop scanning and keep results for completed images.
+3. Review any project watermark headers, privacy metadata, or AI watermark traces. Keyword matches are clues and do not verify the content.
 
 A positive project-header scan means an encrypted project watermark may be present. It does not reveal watermark text without the key or password. A negative scan result is not proof that the image is watermark-free.
 

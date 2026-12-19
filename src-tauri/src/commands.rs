@@ -1,6 +1,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -40,6 +41,26 @@ pub async fn encode_media(
     tauri::async_runtime::spawn_blocking(move || encode_media_blocking(app, request, registry))
         .await
         .map_err(|error| format!("后台任务异常终止：{error}"))?
+}
+
+#[tauri::command]
+pub async fn open_encode_output(output_root: PathBuf) -> Result<(), String> {
+    if !output_root.is_absolute() || !output_root.is_dir() {
+        return Err("编码输出目录不存在或不是绝对路径".into());
+    }
+
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("/usr/bin/open");
+    #[cfg(target_os = "macos")]
+    command.args(["-a", "Finder"]);
+    #[cfg(target_os = "windows")]
+    let mut command = Command::new("explorer.exe");
+    #[cfg(target_os = "linux")]
+    let mut command = Command::new("xdg-open");
+
+    let mut child = command.arg(output_root).spawn().map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || child.wait());
+    Ok(())
 }
 
 #[tauri::command]
@@ -545,13 +566,14 @@ fn scan_privacy_watermark_blocking(
         0.0,
         None,
     );
-    cancellation.check()?;
 
     let mut items = Vec::with_capacity(request.input_paths.len());
     let mut files_failed = 0usize;
     let mut files_succeeded = 0usize;
     for (file_index, input_string) in request.input_paths.iter().enumerate() {
-        cancellation.check()?;
+        if cancellation.is_cancelled() {
+            break;
+        }
         let input = PathBuf::from(input_string);
         emit_file_progress(
             &app,
@@ -564,7 +586,6 @@ fn scan_privacy_watermark_blocking(
             0.50,
             &input,
         );
-        cancellation.check()?;
         let item = if !input.is_file() {
             files_failed += 1;
             failed_scan_item(&input, format!("输入文件不存在：{}", input.display()))
@@ -590,7 +611,7 @@ fn scan_privacy_watermark_blocking(
                         image_pixels: None,
                     }
                 }
-                Err(CoreError::Cancelled) => return Err(CoreError::Cancelled.to_string()),
+                Err(CoreError::Cancelled) => break,
                 Err(error) => {
                     error!(input = %input.display(), %error, "未知来源图片扫描失败");
                     files_failed += 1;
@@ -619,32 +640,27 @@ fn scan_privacy_watermark_blocking(
 
     // 扫描完成事件也携带统计，才能让界面正确区分全部成功、部分失败与全失败。
     // Scan completion includes counts so the UI can distinguish full success, partial failure, and complete failure.
-    cancellation.check()?;
+    let cancelled = items.len() < total_files;
+    let (phase, message, outcome) = if cancelled {
+        ("cancelled", "扫描已取消，已完成的结果已保留", TaskOutcome::Cancelled)
+    } else if files_failed > 0 {
+        ("completed_with_errors", "未知来源图片扫描结束，部分文件失败", TaskOutcome::CompletedWithErrors)
+    } else {
+        ("completed", "未知来源图片扫描完成", TaskOutcome::Completed)
+    };
     emit_progress_detailed(
         &app,
         task_id,
         TaskProgressKind::Scan,
-        if files_failed > 0 {
-            "completed_with_errors"
-        } else {
-            "completed"
-        },
-        if files_failed > 0 {
-            "未知来源图片扫描结束，部分文件失败"
-        } else {
-            "未知来源图片扫描完成"
-        },
+        phase,
+        message,
         ProgressDetail {
-            current: total_files,
+            current: items.len(),
             total: total_files,
-            percent: 100.0,
+            percent: batch_percent(items.len(), total_files, 0.0),
             current_path: None,
-            outcome: if files_failed > 0 {
-                TaskOutcome::CompletedWithErrors
-            } else {
-                TaskOutcome::Completed
-            },
-            file_fraction: Some(1.0),
+            outcome,
+            file_fraction: (!cancelled).then_some(1.0),
             files_succeeded: Some(files_succeeded),
             files_failed: Some(files_failed),
             unit_kind: Some(ProgressUnitKind::File),
@@ -656,9 +672,9 @@ fn scan_privacy_watermark_blocking(
     info!(
         completed = files_succeeded,
         failed = files_failed,
-        "未知来源图片隐私水印扫描完成"
+        "未知来源图片隐私水印扫描结束"
     );
-    Ok(ScanResponse { items })
+    Ok(ScanResponse { items, cancelled })
 }
 
 fn decode_media_blocking(
