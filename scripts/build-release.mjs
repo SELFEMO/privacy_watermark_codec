@@ -740,7 +740,16 @@ try {
     let restoreAppImageFfmpegResources = () => {};
     try {
       const bundleEnv = environmentForBundle(bundleName);
+      const buildArgs = tauriBuildArgs(macWork ? "app" : bundleName);
       if (process.platform === "linux" && bundleName === "appimage") {
+        const arch = process.arch === "arm64" ? "arm64" : "amd64";
+        const gtk = spawnSync("dpkg-query", ["-W", "-f=${Version}", `libgtk-3-0t64:${arch}`], { encoding: "utf8" });
+        if (targetPlatform === `linux_${process.arch}` && gtk.stdout === "3.24.52-0ubuntu1") {
+          const library = join(projectRoot, "target", ".tauri", "gtk-3.24.52-e6372d29", process.arch, "libgtk-3.so.0");
+          if (!existsSync(library)) await run("bash", ["scripts/prepare-appimage-gtk.sh", library]);
+          const files = { "/usr/lib/libgtk-3.so.0": library };
+          buildArgs.push("--config", JSON.stringify({ bundle: { linux: { appimage: { files } } } }));
+        }
         // 先把 Tauri 需要的 GitHub release helper 缓存到本地镜像，是为了绕过 release-assets CDN 在慢网络下触发的 Tauri 全局下载超时。
         // Caching Tauri's GitHub release helpers in a local mirror first avoids the global Tauri download timeout triggered by slow release-assets CDN responses.
         appImageToolsMirror = await startAppImageToolsMirror({ projectRoot, targetPlatform });
@@ -749,7 +758,6 @@ try {
       }
       const outputs = bundleNamesFromText(bundleName);
       for (const output of outputs) bundleSnapshots.set(output, bundleSnapshot(output));
-      const buildArgs = tauriBuildArgs(macWork ? "app" : bundleName);
       if (macWork) {
         const resources = { [join(macWork, "ffmpeg")]: "vendor/ffmpeg/" };
         buildArgs.push("--config", JSON.stringify({ bundle: { resources } }));
