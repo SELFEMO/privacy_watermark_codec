@@ -151,18 +151,6 @@ function resolveRuntimePlatform(platform) {
   return candidatePlatformKeys(platform).find(platformHasRequiredRuntime) || platform;
 }
 
-function firstExistingFfmpeg() {
-  const preferred = resolveRuntimePlatform(currentPlatformKey());
-  const preferredFile = join(ffmpegRoot, preferred, platformDefinitions[preferred][0]);
-  if (existsSync(preferredFile) && statSync(preferredFile).isFile()) return preferredFile;
-
-  for (const [platform, files] of Object.entries(platformDefinitions)) {
-    const candidate = join(ffmpegRoot, platform, files[0]);
-    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
-  }
-  return null;
-}
-
 function parseVersionDeclaration() {
   if (!existsSync(versionPath)) return { declaredVersion: null, utcCompileDate: null };
   const text = readFileSync(versionPath, "utf8");
@@ -189,8 +177,9 @@ function parseVersionInfo(text) {
 function inferLicense(versionText, licenseText) {
   const combined = `${versionText}\n${licenseText}`.toLowerCase();
   if (combined.includes("--enable-nonfree")) return "nonfree-build-check-required";
-  if (combined.includes("--enable-gpl") || combined.includes("gnu general public license")) {
-    return "GPL-2.0-or-later-build-check-required";
+  if (combined.includes("--enable-gpl") || /gnu general public license|\bgpl version [23]\b/.test(combined)) {
+    const version3 = combined.includes("--enable-version3") || /\b(?:either|gpl|general public license) version 3\b/.test(combined);
+    return version3 ? "GPL-3.0-or-later-build-check-required" : "GPL-2.0-or-later-build-check-required";
   }
   if (combined.includes("lesser general public license") || combined.includes("lgpl")) {
     return "LGPL-2.1-or-later-build-check-required";
@@ -321,11 +310,28 @@ for (const [platform, files] of Object.entries(platformDefinitions)) {
   platforms[platform] = buildPlatformEntry(platform, files);
 }
 
-const sample = buildPlatform === "linux_arm64" && !isCurrentHostPlatform(buildPlatform)
-  ? null
-  : firstExistingFfmpeg();
-const versionText = sample ? safeRun(sample, ["-version"]) : "";
-const licenseText = sample ? safeRun(sample, ["-L"]) : "";
+const crossBuild = !candidatePlatformKeys(buildPlatform).includes(currentPlatformKey());
+const binary = platforms[runtimePlatform]?.ffmpeg;
+let versionText = "";
+let licenseText = "";
+if (binary?.sha256) {
+  const sample = join(macBundleDir || ffmpegRoot, runtimePlatform, binary.file);
+  if (crossBuild) {
+    const bytes = readFileSync(sample);
+    const readField = (prefix) => {
+      const offset = bytes.indexOf(`\0${prefix}`);
+      const start = offset + 1 + prefix.length;
+      const end = bytes.indexOf(0, start);
+      if (offset < 0 || end <= start) throw new Error(`Missing ${runtimePlatform} FFmpeg metadata: ${prefix}`);
+      return bytes.toString("utf8", start, end).trim();
+    };
+    versionText = `ffmpeg version ${readField("%s version ")}\nconfiguration: ${readField("%sconfiguration: ")}`;
+    licenseText = readField("libavutil license: ");
+  } else {
+    versionText = safeRun(sample, ["-version"]);
+    licenseText = safeRun(sample, ["-L"]);
+  }
+}
 const parsed = parseVersionInfo(versionText);
 const declared = parseVersionDeclaration();
 
@@ -344,7 +350,7 @@ if (declared.utcCompileDate) {
 
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 console.log(`Wrote ${manifestPath}`);
-if (!macBundleDir) mirrorCurrentPlatformResources();
+if (!macBundleDir && !crossBuild) mirrorCurrentPlatformResources();
 
 for (const [platform, entry] of Object.entries(platforms)) {
   const found = Object.entries(entry)
