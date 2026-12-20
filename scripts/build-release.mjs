@@ -11,7 +11,6 @@ import { applyRustToolchainToProcessEnv } from "./rust-env.mjs";
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const configPath = join(projectRoot, "src-tauri", "tauri.conf.json");
 const config = JSON.parse(readFileSync(configPath, "utf8"));
-const ffmpegManifestPath = join(projectRoot, "src-tauri", "vendor", "ffmpeg", "manifest.json");
 const releaseOutputDir = join(projectRoot, "release");
 const encodedFfmpegMagic = Buffer.from("PWC_FFMPEG_XOR_V1\n", "utf8");
 const encodedFfmpegXorKey = 0xA5;
@@ -82,6 +81,9 @@ function bundleNamesFromText(value) {
 const bundle = requestedBundle || defaultBundleForPlatform();
 const targetTriple = requestedTargetTriple || (process.platform === "linux" ? targetTripleFromArchAlias(process.arch) : null);
 const targetPlatform = targetPlatformFromTriple(targetTriple);
+const windowsBundleDir = targetPlatform?.startsWith("windows_") ? `target/.tauri/ffmpeg/${targetPlatform}` : null;
+const windowsBundleConfig = windowsBundleDir && `${windowsBundleDir}/resources.json`;
+const ffmpegManifestPath = join(projectRoot, windowsBundleDir || "src-tauri/vendor/ffmpeg", "manifest.json");
 
 function sanitize(text) {
   // 构建日志中的体积、耗时和包文件名本身就是排错依据；这里不再删除数字，避免把 Vite/RPM/Tauri 输出清空成误导信息。
@@ -646,6 +648,15 @@ function patchTauriResourcesForTarget(platform) {
   const nonFfmpegResources = currentResources.filter((entry) => !isFfmpegResource(entry));
   const resources = [...nonFfmpegResources, ...targetBundleResources(platform)];
 
+  if (windowsBundleConfig) {
+    const resourceMap = Object.fromEntries(resources.map((resource) => [
+      resource === "vendor/ffmpeg/manifest.json" ? ffmpegManifestPath : resource,
+      resource.replace(/\/\*$/, "/"),
+    ]));
+    writeFileSync(join(projectRoot, windowsBundleConfig), JSON.stringify({ bundle: { resources: resourceMap } }));
+    return;
+  }
+
   config.bundle = { ...(config.bundle || {}), resources };
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}
 `);
@@ -698,6 +709,9 @@ try {
     const resources = join(macWork, "ffmpeg");
     mkdirSync(resources);
     manifestArgs.push("--macos-bundle-dir", resources);
+  } else if (windowsBundleDir) {
+    mkdirSync(join(projectRoot, windowsBundleDir), { recursive: true });
+    manifestArgs.push("--bundle-manifest-dir", windowsBundleDir);
   }
   await run(nodePath, manifestArgs);
   const bundlePlatform = macWork ? targetPlatform : resolveFfmpegPlatformForBundle(targetPlatform);
@@ -739,6 +753,8 @@ try {
       if (macWork) {
         const resources = { [join(macWork, "ffmpeg")]: "vendor/ffmpeg/" };
         buildArgs.push("--config", JSON.stringify({ bundle: { resources } }));
+      } else if (windowsBundleConfig) {
+        buildArgs.push("--config", windowsBundleConfig);
       }
       await run(tauriBin, buildArgs, true, bundleEnv, {
         logPath: appImageBundleLogPath(bundleName),

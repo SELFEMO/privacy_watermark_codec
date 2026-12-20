@@ -28,10 +28,6 @@ jobs:
         shell: powershell
         run: npm ci
 
-      - name: Refresh bundled FFmpeg manifest
-        shell: powershell
-        run: npm run ffmpeg:manifest
-
       - name: Clean previous build outputs
         shell: powershell
         run: npm run clean

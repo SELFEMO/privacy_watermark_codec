@@ -281,6 +281,10 @@ Choose one command per build. The script clears `release/` by default, so save a
 
 `desktop:build:windows:all` builds x64 first, then passes `--keep-release` to the ARM64 build so both NSIS installers remain in `release/`.
 
+Windows release builds generate a separate FFmpeg manifest for each target in `target/.tauri/ffmpeg/windows_x64/manifest.json` or `target/.tauri/ffmpeg/windows_arm64/manifest.json`. Each installer includes its target's manifest at `vendor/ffmpeg/manifest.json`, with the matching build information and SHA-256 hashes.
+
+These builds leave `src-tauri/vendor/ffmpeg/manifest.json` and any local edits intact. `npm run desktop:dev` and `npm run ffmpeg:manifest` still refresh that file for the host platform.
+
 The `tauri:build:windows:all` commands produce both NSIS and MSI for a single architecture. If you build MSI packages, make sure the [VBScript optional feature](https://v2.tauri.app/start/prerequisites/#vbscript-for-msi-installers) is enabled in Windows.
 
 ### macOS

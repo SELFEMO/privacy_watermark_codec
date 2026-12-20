@@ -26,7 +26,9 @@ const projectRoot = resolve(scriptDir, "..");
 const ffmpegRoot = resolve(projectRoot, "src-tauri", "vendor", "ffmpeg");
 const bundleIndex = process.argv.indexOf("--macos-bundle-dir");
 const macBundleDir = bundleIndex >= 0 ? process.argv[bundleIndex + 1] : null;
-const manifestPath = join(macBundleDir || ffmpegRoot, "manifest.json");
+const manifestDirIndex = process.argv.indexOf("--bundle-manifest-dir");
+const bundleManifestDir = manifestDirIndex >= 0 ? resolve(projectRoot, process.argv[manifestDirIndex + 1]) : macBundleDir;
+const manifestPath = join(bundleManifestDir || ffmpegRoot, "manifest.json");
 const versionPath = join(ffmpegRoot, "VERSION.txt");
 
 const platformDefinitions = {
@@ -300,7 +302,7 @@ if (macBundleDir) {
 const platforms = {};
 let populatedPlatformCount = 0;
 for (const [platform, files] of Object.entries(platformDefinitions)) {
-  if (macBundleDir && platform !== runtimePlatform) continue;
+  if (bundleManifestDir && platform !== runtimePlatform) continue;
   const directory = join(ffmpegRoot, platform);
   if (!existsSync(directory)) {
     mkdirSync(directory, { recursive: true });
@@ -350,7 +352,7 @@ if (declared.utcCompileDate) {
 
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 console.log(`Wrote ${manifestPath}`);
-if (!macBundleDir && !crossBuild) mirrorCurrentPlatformResources();
+if (!bundleManifestDir && !crossBuild) mirrorCurrentPlatformResources();
 
 for (const [platform, entry] of Object.entries(platforms)) {
   const found = Object.entries(entry)

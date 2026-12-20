@@ -281,6 +281,10 @@ npm run desktop:build
 
 `desktop:build:windows:all` 先构建 x64，再为 ARM64 构建传入 `--keep-release`，使两个 NSIS 安装包都保留在 `release/` 中。
 
+Windows 发布构建按目标架构分别生成 FFmpeg 清单，路径为 `target/.tauri/ffmpeg/windows_x64/manifest.json` 或 `target/.tauri/ffmpeg/windows_arm64/manifest.json`。每个安装包都将对应清单放在 `vendor/ffmpeg/manifest.json`，其中的构建信息和 SHA-256 摘要与目标架构匹配。
+
+发布构建会保留 `src-tauri/vendor/ffmpeg/manifest.json` 及其本地修改。`npm run desktop:dev` 和 `npm run ffmpeg:manifest` 仍会按当前主机架构刷新这份源码清单。
+
 `tauri:build:windows:all` 系列命令为单个架构生成 NSIS 和 MSI 两种安装包。构建 MSI 时，还需确认 Windows 已启用 [VBScript 可选功能](https://v2.tauri.app/start/prerequisites/#vbscript-for-msi-installers)。
 
 ### macOS
