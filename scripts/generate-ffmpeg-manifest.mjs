@@ -338,7 +338,7 @@ const declared = parseVersionDeclaration();
 const manifest = {
   version: declared.declaredVersion || parsed.version,
   source:
-    "Bundled FFmpeg binaries stored under src-tauri/vendor/ffmpeg. Keep upstream download URL, source URL, license files, and build notes together with this project.",
+    "FFmpeg tools are bundled in the resource directory for this platform. See the binary list for their actual paths and SHA-256 verification results. Keep upstream download URL, source URL, license files, and build notes together with this project.",
   buildLicense: inferLicense(versionText, licenseText),
   buildConfigure: parsed.configure,
   platforms,
