@@ -90,11 +90,7 @@ The static product site lives in `docs/` and can be published directly with GitH
 
 Building from source requires Node.js (including npm), Rust, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 
-On Linux hosts, AppImage packaging also needs these commands:
-
-```Shell
-sudo apt install patchelf binutils file
-```
+For Linux dependencies and initial setup, see the [Linux build guide](LINUX_BUILD.md#prepare-the-host).
 
 ### Windows build prerequisites
 
@@ -242,17 +238,6 @@ npm run desktop:dev
 
 The desktop launcher prefers `127.0.0.1:1420`. If that port is occupied or belongs to a Windows/Hyper-V excluded-port range, the launcher probes for a bindable port and uses a Tauri runtime configuration to synchronize the same address with both Vite and the WebView. The terminal prints the selected development URL, so `vite.config.ts` and `tauri.conf.json` do not need manual edits. Standalone `npm run dev` also allows Vite to choose another available port.
 
-Linux development mode temporarily writes user-level desktop entries and hicolor icons before the Tauri window starts. This helps GNOME/Ubuntu Dock match the debug window to the real app icon. The wrapper removes those temporary files on normal exit.
-
-If the terminal is killed or stale development icons remain, run either cleanup command from the project root:
-
-```Shell
-npm run tauri:dev:cleanup
-npm run linux:desktop:cleanup
-```
-
-Both cleanup commands call the same script. They only remove project-managed temporary development entries and refresh desktop/icon caches; they do not uninstall `.deb` or `.rpm` packages.
-
 ## Packaging commands
 
 Build the default bundle for the current platform:
@@ -310,105 +295,15 @@ npm run tauri:build:macos:arm64:dmg
 4. Create a `release-vX.Y.Z` draft. Upload both `privacy-watermark-codec-macos-{arm64,x64}.dmg` files, both `privacy-watermark-codec-linux-{arm64,x64}.deb` files and any other installers under their original names. Wait for GitHub to finish uploading and supply each SHA-256 digest before publishing. No separate checksum file is required. Digests check file integrity and cannot establish publisher identity. For a preview, use `pre-release-vX.Y.Z` and select Prerelease.
 5. On publication, the [Homebrew workflow](.github/workflows/homebrew.yml) checks the tagged source version and all four digests, then pushes only `Casks/privacy-watermark-codec.rb` to the tap’s `main` branch. If assets are missing, the previous Cask stays in place. After uploading, go to Actions → Update Homebrew Cask → Run workflow, select `main` and enter the published `release_tag` (for example, `release-v1.0.3`). An existing version can receive its first checksums. Downgrades and changes to pinned digests are rejected. Publish installer fixes as a new patch version.
 
-### Linux stable installers
+### Linux
 
-On Linux, `npm run desktop:build` and `npm run desktop:build:linux` build **DEB and RPM for the host architecture**. They do not run AppImage tooling. Before cross-compiling for ARM64 on Ubuntu 26.04 x64, run `rustup target add aarch64-unknown-linux-gnu` and `bash scripts/prepare-linux-arm64.sh` once. The script prepares the cross-compiler and sysroot under `temp/linux-arm64/`. See the [ARM64 setup and package inspection guide](LINUX_ARM64_BUILD.md).
-
-| Command | Packages in `release/` |
+| Build target | Command |
 | --- | --- |
-| `npm run desktop:build:linux:x64` | x64 DEB and RPM |
-| `npm run desktop:build:linux:arm64` | ARM64 DEB and RPM |
-| `npm run desktop:build:linux:all` | Both pairs, x64 first |
+| Native DEB and RPM | `npm run desktop:build:linux` |
+| Four installers for x64 and ARM64 | `npm run desktop:build:linux:all` |
+| Native AppImage | `npm run tauri:build:linux:appimage` |
 
-For a clean dual-architecture build, save any previous packages elsewhere first. The dual build clears `release/` at the start and keeps the x64 pair during the ARM64 build.
-
-```Shell
-npm run clean &&
-npm install --registry=https://registry.npmmirror.com &&
-npm run desktop:build:linux:all
-```
-
-Each pair uses one Tauri invocation. If either format fails, the command fails and that pair is not collected. To select individual formats or use the existing installer commands, run one of the following:
-
-```Shell
-npm run tauri:build:linux:installers:x64
-npm run tauri:build:linux:deb:x64
-npm run tauri:build:linux:rpm:x64
-```
-
-ARM64 aliases are also available:
-
-```Shell
-npm run tauri:build:linux:installers:arm64
-npm run tauri:build:linux:deb:arm64
-npm run tauri:build:linux:rpm:arm64
-```
-
-On a matching Ubuntu/Debian x64 target, install the DEB from the project root.
-
-```Shell
-sudo apt install ./release/privacy-watermark-codec-linux-x64.deb
-```
-
-To remove the DEB installation later, use the package name from the original file.
-
-```Shell
-sudo apt remove "$(dpkg-deb -f ./release/privacy-watermark-codec-linux-x64.deb Package)"
-```
-
-On a matching Fedora x64 target, use DNF. Replace `x64` with `arm64` on ARM64. Check runtime dependencies on the target distribution, especially glibc and WebKitGTK. An Ubuntu 26.04 build does not establish compatibility with older distributions.
-
-```Shell
-sudo dnf install ./release/privacy-watermark-codec-linux-x64.rpm
-```
-
-To remove the RPM installation later, use the package name from the original file.
-
-```Shell
-sudo dnf remove "$(rpm -qp --qf '%{NAME}' ./release/privacy-watermark-codec-linux-x64.rpm)"
-```
-
-### Linux AppImage, optional
-
-AppImage is kept as an optional single-file Linux distribution format. It is useful when users want to download one executable file and run it without installing a package, but it has higher maintenance cost because it depends on linuxdeploy, AppImage helper downloads, WebKitGTK/GStreamer dependency collection, and local ELF patching tools.
-
-Normal AppImage flow:
-
-```Shell
-npm run tauri:build:linux:appimage:diagnose
-npm run tauri:build:linux:appimage:prefetch
-npm run tauri:build:linux:appimage:x64
-```
-
-Run the generated AppImage:
-
-```Shell
-chmod u+x ./release/privacy-watermark-codec-linux-x64.AppImage
-./release/privacy-watermark-codec-linux-x64.AppImage
-```
-
-Verbose AppImage retry for diagnosis only:
-
-```Shell
-PWC_APPIMAGE_VERBOSE=1 npm run tauri:build:linux:appimage:x64
-```
-
-If GitHub release-asset downloads are slow or blocked, the build script first caches required helper binaries under `target/.tauri/pwc-appimage-tools`, caches raw linuxdeploy helper scripts under `target/.tauri`, and serves release helpers to Tauri through a temporary local mirror. You can also provide a mirror template:
-
-```text
-PWC_APPIMAGE_TOOLS_MIRROR_TEMPLATE=https://mirror.example.com/<owner>/<repo>/releases/download/<version>/<asset> npm run tauri:build:linux:appimage:prefetch
-TAURI_BUNDLER_TOOLS_GITHUB_MIRROR_TEMPLATE=https://mirror.example.com/<owner>/<repo>/releases/download/<version>/<asset> npm run tauri:build:linux:appimage:x64
-```
-
-During AppImage packaging, Linux FFmpeg binaries are temporarily encoded as `.pwcbin` non-ELF resources so linuxdeploy does not run `patchelf` on the large prebuilt FFmpeg executables. The build script restores the source tree after packaging. At runtime, the Rust backend restores `.pwcbin` resources into the user data cache and verifies them against the manifest hashes before use. AppImage builds set `LDAI_NO_APPSTREAM=1` because appimagetool can treat optional AppStream warnings as fatal; DEB/RPM packages still install the system metainfo file.
-
-### Linux all formats for one architecture
-
-```Shell
-npm run tauri:build:linux:x64:all
-```
-
-This builds DEB and RPM first, then attempts AppImage. If AppImage fails after DEB/RPM are already produced, the script keeps the successful installer packages in `release/` and reports AppImage as optional.
+Packaging clears `release/` by default. See the [Linux build guide](LINUX_BUILD.md) to prepare an ARM64 cross-build, add an AppImage or inspect packages.
 
 ## Release output
 
@@ -504,7 +399,7 @@ See [macOS 1.0.3 build and launch results](VALIDATION.md#macos-103) for that ver
 | macOS x64 | 1.0.3 built and launched under Rosetta | Built the Intel APP and DMG. Launched the app from the mounted DMG on Apple silicon. Native Intel hardware remains unverified. |
 | Linux x64 / amd64 DEB      | Verified                                       | Package installs and launches; runtime data falls back to the user data directory when system install paths are not writable.                                               |
 | Linux x64 / amd64 RPM      | Verified through local conversion/install flow | Package launches after install; distribution-native RPM testing is still recommended.                                                                                       |
-| Linux x64 / amd64 AppImage | Optional                                       | Previous failures reached appimagetool and failed on optional AppStream validation. The AppImage build now sets`LDAI_NO_APPSTREAM=1`; DEB/RPM still keep system metadata. |
+| Linux x64 / amd64 AppImage | 2.0.1 built and launched | Verified FFmpeg hashes, GStreamer `appsink` and the GTK keyboard accessibility fix on Ubuntu 26.04 x64. |
 | Linux ARM64 | DEB and RPM cross-builds succeeded | Both packages were built on Ubuntu 26.04 x64. Installation and runtime on ARM64 hardware remain unverified. |
 
 ## Security notes
@@ -521,30 +416,9 @@ If Rust reports ``error: linker `link.exe` not found``, several dependency build
 
 In Visual Studio Installer, check the [MSVC tools for the target architecture and the Windows SDK](#windows-build-prerequisites). Install or repair missing components, then open a new Command Prompt and retry the original command.
 
-### AppImage reports missing tools
+### Linux builds and desktop integration
 
-```Shell
-npm run tauri:build:linux:appimage:diagnose
-sudo apt install patchelf binutils file
-```
-
-### AppImage fails during AppStream validation
-
-If `pwc-appimage-build.log` contains `Failed to validate AppStream information with appstreamcli`, rebuild with this updated tree. The AppImage build now sets `LDAI_NO_APPSTREAM=1`, the environment variable supported by `linuxdeploy-plugin-appimage`, because AppImage metadata warnings can stop `appimagetool`; DEB/RPM packages still include system metainfo.
-
-### AppImage output is too long
-
-Do not use `PWC_APPIMAGE_VERBOSE=1` for normal builds. Use it only when AppImage fails and you need a detailed `target/**/release/pwc-appimage-build.log`.
-
-### Linux Dock still shows an old icon
-
-Unpin the old icon, run the cleanup command for development entries, and restart the app:
-
-```Shell
-npm run linux:desktop:cleanup
-```
-
-If a system package was installed, refresh desktop caches or log out and back in.
+See [Linux troubleshooting](LINUX_BUILD.md#troubleshooting) for cross-compilation dependencies, AppImage downloads and mounting, GStreamer plugins and Dock icons.
 
 ## Local regression checks
 

@@ -90,11 +90,7 @@ privacy-watermark-codec/
 
 从源码构建需要 Node.js（含 npm）、Rust 和当前平台的 [Tauri 原生依赖](https://v2.tauri.app/start/prerequisites/)。
 
-Linux 主机构建 AppImage 还需要：
-
-```Shell
-sudo apt install patchelf binutils file
-```
+Linux 依赖和首次构建步骤见 [Linux 构建指南](LINUX_BUILD.zh-CN.md#准备主机环境)。
 
 ### Windows 构建环境
 
@@ -242,17 +238,6 @@ npm run desktop:dev
 
 桌面启动器默认优先使用 `127.0.0.1:1420`。如果该端口已被其他程序占用，或落入 Windows/Hyper-V 的系统保留端口范围，启动器会先探测可绑定端口，再通过 Tauri 的运行时配置把同一个地址同步给 Vite 与 WebView。终端会输出实际使用的开发地址，因此无需手动修改 `vite.config.ts` 或 `tauri.conf.json`。单独执行 `npm run dev` 时，Vite 也允许自动选择其他可用端口。
 
-Linux 开发模式会在 Tauri 窗口启动前临时写入用户级 `.desktop` 文件和 hicolor 图标，让 GNOME/Ubuntu Dock 能把调试窗口匹配到真实应用图标。正常退出时，包装脚本会删除这些临时文件。
-
-如果终端被强制关闭，或应用菜单/Dock 里残留开发态图标，请在项目根目录运行任意一个清理命令：
-
-```Shell
-npm run tauri:dev:cleanup
-npm run linux:desktop:cleanup
-```
-
-两个清理命令调用同一个脚本。它们只删除项目托管的临时开发入口并刷新桌面/图标缓存，不会卸载 `.deb` 或 `.rpm` 安装包。
-
 ## 打包命令
 
 构建当前平台默认包：
@@ -310,105 +295,15 @@ npm run tauri:build:macos:arm64:dmg
 4. 创建 `release-vX.Y.Z` 草稿，按原名上传 `privacy-watermark-codec-macos-{arm64,x64}.dmg` 和 `privacy-watermark-codec-linux-{arm64,x64}.deb` 共四份文件及其他要分发的安装包。确认上传完成且 GitHub 已提供 SHA-256 后再发布正式版。无需独立校验文件。摘要验证下载内容的一致性，不能证明发布者身份。预发布使用 `pre-release-vX.Y.Z` 并勾选 Prerelease。
 5. [Homebrew 工作流](.github/workflows/homebrew.yml) 在正式版发布时核对标签源码版本和四份摘要，只推送 `Casks/privacy-watermark-codec.rb` 到 Tap 的 `main`。若先发布后补传，原配方保持不变。补齐后在 Actions → Update Homebrew Cask → Run workflow 选择 `main`，将 `release_tag` 填为已发布的正式标签（如 `release-v1.0.3`）。可为旧版首次补齐摘要，不能回退版本或替换已固定的同版摘要。修复安装包应发布新补丁版。
 
-### Linux 稳定安装包
+### Linux
 
-在 Linux 上，`npm run desktop:build` 和 `npm run desktop:build:linux` 默认生成**当前主机架构的 DEB 和 RPM**，不调用 AppImage 工具。在 Ubuntu 26.04 x64 主机上首次交叉编译 ARM64 前，依次执行 `rustup target add aarch64-unknown-linux-gnu` 和 `bash scripts/prepare-linux-arm64.sh`。脚本将交叉编译器和独立的 sysroot 放在 `temp/linux-arm64/` 下。详见 [ARM64 环境准备与安装包检查指南](LINUX_ARM64_BUILD.md)。
-
-| 命令 | `release/` 中的产物 |
+| 构建目标 | 命令 |
 | --- | --- |
-| `npm run desktop:build:linux:x64` | x64 的 DEB 和 RPM |
-| `npm run desktop:build:linux:arm64` | ARM64 的 DEB 和 RPM |
-| `npm run desktop:build:linux:all` | 先 x64 后 ARM64，共四个包 |
+| 本机架构的 DEB 和 RPM | `npm run desktop:build:linux` |
+| x64 和 ARM64 的 DEB 和 RPM，共四个包 | `npm run desktop:build:linux:all` |
+| 本机架构的 AppImage | `npm run tauri:build:linux:appimage` |
 
-如果需要干净构建，请先另存旧安装包。双架构命令在开始时清理 `release/`，构建 ARM64 时保留本轮的 x64 产物。
-
-```Shell
-npm run clean &&
-npm install --registry=https://registry.npmmirror.com &&
-npm run desktop:build:linux:all
-```
-
-每个架构只调用一次 Tauri。任一必需格式失败时，命令返回非零状态，该架构的产物不会复制到 `release/`。如需单独生成某种格式或使用已有安装包入口，请按需选择以下命令。
-
-```Shell
-npm run tauri:build:linux:installers:x64
-npm run tauri:build:linux:deb:x64
-npm run tauri:build:linux:rpm:x64
-```
-
-ARM64 也提供对应别名：
-
-```Shell
-npm run tauri:build:linux:installers:arm64
-npm run tauri:build:linux:deb:arm64
-npm run tauri:build:linux:rpm:arm64
-```
-
-在架构匹配的 Ubuntu/Debian x64 目标机上，从项目根目录安装 DEB。
-
-```Shell
-sudo apt install ./release/privacy-watermark-codec-linux-x64.deb
-```
-
-需要卸载时，从原 DEB 文件读取包名并移除。
-
-```Shell
-sudo apt remove "$(dpkg-deb -f ./release/privacy-watermark-codec-linux-x64.deb Package)"
-```
-
-在 Fedora x64 目标机上通过 DNF 安装或卸载。ARM64 目标机请将上述及下列文件名中的 `x64` 换成 `arm64`。Ubuntu 26.04 构建的程序可能依赖较新的 glibc，目标发行版还需核对 WebKitGTK 等运行库，旧系统兼容性以实机结果为准。
-
-```Shell
-sudo dnf install ./release/privacy-watermark-codec-linux-x64.rpm
-```
-
-需要卸载时，从原 RPM 文件读取包名并移除。
-
-```Shell
-sudo dnf remove "$(rpm -qp --qf '%{NAME}' ./release/privacy-watermark-codec-linux-x64.rpm)"
-```
-
-### Linux AppImage，可选
-
-AppImage 被保留为可选的 Linux 单文件分发格式。它适合“下载一个文件、赋权后直接运行”的场景，但维护成本高于 DEB/RPM，因为它依赖 linuxdeploy、AppImage helper 下载、WebKitGTK/GStreamer 依赖收集和本机 ELF 修补工具。
-
-正常 AppImage 流程：
-
-```Shell
-npm run tauri:build:linux:appimage:diagnose
-npm run tauri:build:linux:appimage:prefetch
-npm run tauri:build:linux:appimage:x64
-```
-
-运行生成的 AppImage：
-
-```Shell
-chmod u+x ./release/privacy-watermark-codec-linux-x64.AppImage
-./release/privacy-watermark-codec-linux-x64.AppImage
-```
-
-只有排查失败时才建议打开详细日志：
-
-```Shell
-PWC_APPIMAGE_VERBOSE=1 npm run tauri:build:linux:appimage:x64
-```
-
-如果 GitHub release-asset 下载慢或被拦截，构建脚本会先把所需 helper 二进制缓存到 `target/.tauri/pwc-appimage-tools`，把 raw linuxdeploy helper 脚本缓存到 `target/.tauri`，再为 Tauri 启动临时本地镜像。也可以提供镜像模板：
-
-```text
-PWC_APPIMAGE_TOOLS_MIRROR_TEMPLATE=https://mirror.example.com/<owner>/<repo>/releases/download/<version>/<asset> npm run tauri:build:linux:appimage:prefetch
-TAURI_BUNDLER_TOOLS_GITHUB_MIRROR_TEMPLATE=https://mirror.example.com/<owner>/<repo>/releases/download/<version>/<asset> npm run tauri:build:linux:appimage:x64
-```
-
-AppImage 打包期间，Linux FFmpeg 二进制会临时编码为 `.pwcbin` 非 ELF 资源，避免 linuxdeploy 对大型预编译 FFmpeg 执行 `patchelf`。打包结束后源码目录会自动恢复。运行 AppImage 时，Rust 后端会把 `.pwcbin` 还原到用户可写缓存目录，并继续按清单哈希校验。AppImage 构建会设置 `LDAI_NO_APPSTREAM=1`，因为 appimagetool 可能把可选 AppStream 元数据警告当作致命错误；DEB/RPM 仍会安装系统 metainfo 文件。
-
-### Linux 单架构全格式命令
-
-```Shell
-npm run tauri:build:linux:x64:all
-```
-
-该命令会先构建 DEB 和 RPM，再尝试 AppImage。如果 DEB/RPM 已经成功，而 AppImage 失败，脚本会保留 `release/` 中已经成功的安装包，并把 AppImage 标记为可选失败项。
+打包默认清空 `release/`。首次交叉编译 ARM64、追加 AppImage 或检查安装包时，请参阅 [Linux 构建指南](LINUX_BUILD.zh-CN.md)。
 
 ## 发布产物
 
@@ -503,7 +398,7 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 | macOS x64 | 1.0.3 打包与 Rosetta 启动通过 | 已生成 Intel 版 APP 和 DMG，在 Apple Silicon 上从挂载的镜像转译启动。尚未在 Intel Mac 真机上验证。 |
 | Linux x64 / amd64 DEB      | 已验证                      | 安装包可安装并启动；系统安装路径不可写时运行数据会回退到用户数据目录。                                                                     |
 | Linux x64 / amd64 RPM      | 已通过本地转换/安装流程验证 | 安装后可启动；仍建议在原生 RPM 发行版上复核。                                                                                              |
-| Linux x64 / amd64 AppImage | 可选格式                    | 当前失败已经进入 appimagetool 阶段，并卡在可选 AppStream 校验。AppImage 构建现在设置`LDAI_NO_APPSTREAM=1`；DEB/RPM 仍保留系统 metainfo。 |
+| Linux x64 / amd64 AppImage | 2.0.1 已打包并启动 | 在 Ubuntu 26.04 x64 上验证了 FFmpeg 哈希、GStreamer `appsink` 和 GTK 键盘无障碍修复。 |
 | Linux ARM64 | DEB 和 RPM 交叉打包成功 | 在 Ubuntu 26.04 x64 上完成打包，尚未在 ARM64 真机上验证安装和运行。 |
 
 ## 安全提醒、
@@ -520,30 +415,9 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 
 请在 Visual Studio Installer 中检查[目标架构的 MSVC 生成工具和 Windows SDK](#windows-构建环境)。补装缺失的组件或修复已有组件后，重新打开命令提示符（CMD），重试原命令。
 
-### AppImage 提示缺少工具
+### Linux 构建与桌面问题
 
-```Shell
-npm run tauri:build:linux:appimage:diagnose
-sudo apt install patchelf binutils file
-```
-
-### AppImage 在 AppStream 校验阶段失败
-
-如果 `pwc-appimage-build.log` 中出现 `Failed to validate AppStream information with appstreamcli`，请使用当前更新后的代码重新构建。AppImage 构建现在会设置 `linuxdeploy-plugin-appimage` 支持的 `LDAI_NO_APPSTREAM=1`，因为 AppImage 元数据警告可能让 `appimagetool` 直接失败；DEB/RPM 安装包仍会包含系统 metainfo。
-
-### AppImage 输出太长
-
-正常构建不要使用 `PWC_APPIMAGE_VERBOSE=1`。只有 AppImage 失败且需要查看 `target/**/release/pwc-appimage-build.log` 时再打开详细输出。
-
-### Linux Dock 仍显示旧图标
-
-先取消固定旧图标，然后清理开发态入口并重新启动：
-
-```Shell
-npm run linux:desktop:cleanup
-```
-
-如果安装过系统包，可以刷新桌面缓存或注销后重新登录。
+有关交叉编译依赖、AppImage 下载与挂载、GStreamer 插件和 Dock 图标，请查看 [Linux 常见问题](LINUX_BUILD.zh-CN.md#常见问题)。
 
 ## 本地回归
 
