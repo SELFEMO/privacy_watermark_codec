@@ -25,7 +25,6 @@ pub struct FfmpegRuntimeInfo {
     pub source: String,
     pub build_license: String,
     pub build_configure: String,
-    pub generated_at: Option<String>,
     pub utc_compile_date: Option<String>,
     pub ffmpeg: Option<FfmpegBinaryInfo>,
     pub ffprobe: Option<FfmpegBinaryInfo>,
@@ -52,7 +51,6 @@ struct FfmpegManifest {
     source: Option<String>,
     build_license: Option<String>,
     build_configure: Option<String>,
-    generated_at: Option<String>,
     utc_compile_date: Option<String>,
     platforms: HashMap<String, PlatformManifest>,
 }
@@ -130,7 +128,6 @@ fn get_ffmpeg_info_blocking(app: AppHandle) -> Result<FfmpegRuntimeInfo, String>
         source: manifest.source.unwrap_or_else(|| "unknown".into()),
         build_license: manifest.build_license.unwrap_or_else(|| "unknown".into()),
         build_configure: manifest.build_configure.unwrap_or_else(|| "unknown".into()),
-        generated_at: manifest.generated_at,
         utc_compile_date: manifest.utc_compile_date,
         ffmpeg,
         ffprobe,

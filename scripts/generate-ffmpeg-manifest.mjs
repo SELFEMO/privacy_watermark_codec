@@ -335,7 +335,6 @@ const manifest = {
     "Bundled FFmpeg binaries stored under src-tauri/vendor/ffmpeg. Keep upstream download URL, source URL, license files, and build notes together with this project.",
   buildLicense: inferLicense(versionText, licenseText),
   buildConfigure: parsed.configure,
-  generatedAt: new Date().toISOString(),
   platforms,
 };
 

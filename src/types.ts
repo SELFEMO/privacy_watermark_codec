@@ -1,5 +1,27 @@
 export type KeyMode = "independent" | "shared" | "custom";
 
+export type DropTarget = "encode-inputs" | "output-directory" | "decode-inputs" | "key-file" | "scan-inputs";
+
+export interface MediaForms {
+  encode: {
+    inputPaths: string[];
+    outputDir: string;
+    text: string;
+    keyMode: KeyMode;
+    customPassword: string;
+    customWriteKeyFile: boolean;
+    strength: number;
+    frameParallelism: number;
+  };
+  decode: {
+    inputPaths: string[];
+    keyFiles: string[];
+    customPassword: string;
+    frameParallelism: number;
+  };
+  scan: { inputPaths: string[] };
+}
+
 export interface EncodeRequest {
   inputPaths: string[];
   outputDir: string;
@@ -15,24 +37,24 @@ export interface EncodeRequest {
 export interface EncodeItemResult {
   inputPath: string;
   outputPath: string;
-  keyPath?: string;
-  manifestPath?: string;
+  keyPath: string | null;
+  manifestPath: string | null;
   mediaType: "image" | "video";
-  psnr?: number;
-  frameCount?: number;
-  worstFrameIndex?: number | null;
-  worstFramePsnrDb?: number | null;
-  succeeded?: boolean;
-  error?: string;
+  psnr: number | null;
+  frameCount: number | null;
+  worstFrameIndex: number | null;
+  worstFramePsnrDb: number | null;
+  succeeded: boolean;
+  error: string | null;
 }
 
 export interface EncodeResponse {
   outputRoot: string;
   items: EncodeItemResult[];
-  manifestError?: string | null;
-  cancelled?: boolean;
-  sharedKeyPath?: string;
-  manifestPath?: string;
+  manifestError: string | null;
+  cancelled: boolean;
+  sharedKeyPath: string | null;
+  manifestPath: string | null;
 }
 
 export interface DecodeRequest {
@@ -61,8 +83,8 @@ export interface SyncRegistration {
   translationX: number;
   translationY: number;
   score: number;
-  shearX?: number;
-  mirrored?: boolean;
+  shearX: number;
+  mirrored: boolean;
 }
 
 
@@ -75,41 +97,41 @@ export type TimelineAnomalyKind =
 
 export interface TimelineAnomalyRange {
   kind: TimelineAnomalyKind;
-  physicalStartFrame?: number;
-  physicalEndFrame?: number;
-  expectedStartFrame?: number;
-  expectedEndFrame?: number;
+  physicalStartFrame: number | null;
+  physicalEndFrame: number | null;
+  expectedStartFrame: number | null;
+  expectedEndFrame: number | null;
   count: number;
 }
 
 export interface DecodeItemResult {
   inputPath: string;
   succeeded: boolean;
-  error?: string;
+  error: string | null;
   errorCode?: "header_not_found" | "recovery_timeout" | "authentication_failed" | "payload_corrupted" | "cancelled" | "invalid_input" | "image_too_large" | "other";
   imagePixels?: { actual: number; limit: number };
   mediaType: "image" | "video";
   text: string;
   integrity: "intact" | "uncertain" | "modified";
-  fingerprintDistance?: number;
+  fingerprintDistance: number | null;
   correctedCodewords: number;
-  frameCount?: number;
-  expectedFrameCount?: number;
-  validFrames?: number;
-  allFramesAuthenticated?: boolean | null;
-  uncertainFrames?: number | null;
-  modifiedFrames?: number;
-  missingFrames?: number;
-  insertedFrames?: number;
-  deletedFrames?: number;
-  duplicateFrames?: number;
-  outOfOrderFrames?: number;
-  replacedFrames?: number;
-  unreadableFrames?: number;
-  transformedFrames?: number;
+  frameCount: number | null;
+  expectedFrameCount: number | null;
+  validFrames: number | null;
+  allFramesAuthenticated: boolean | null;
+  uncertainFrames: number | null;
+  modifiedFrames: number | null;
+  missingFrames: number | null;
+  insertedFrames: number | null;
+  deletedFrames: number | null;
+  duplicateFrames: number | null;
+  outOfOrderFrames: number | null;
+  replacedFrames: number | null;
+  unreadableFrames: number | null;
+  transformedFrames: number | null;
   timelineAnomalies: TimelineAnomalyRange[];
   tamperRegions: TamperRegion[];
-  syncRegistration?: SyncRegistration;
+  syncRegistration: SyncRegistration | null;
 }
 
 export interface DecodeResponse {
@@ -117,7 +139,7 @@ export interface DecodeResponse {
 }
 
 export interface DecodeItemEvent {
-  taskId?: string;
+  taskId: string | null;
   current: number;
   total: number;
   item: DecodeItemResult;
@@ -130,7 +152,7 @@ export interface ScanRequest {
 
 export interface ScanDetection {
   kind: "public_header" | "keyword_clue";
-  header?: { algorithm: string; saltHex: string; bodyLen: number; routeStep: number; strength: number; originalWidth: number | null; originalHeight: number | null } | null;
+  header: { algorithm: string; saltHex: string; bodyLen: number; routeStep: number; strength: number; originalWidth: number | null; originalHeight: number | null } | null;
   detector: string;
   label: string;
   content: string;
@@ -143,9 +165,9 @@ export interface ScanItemResult {
   status: "detected" | "not_detected";
   summary: string;
   detections: ScanDetection[];
-  width?: number;
-  height?: number;
-  error?: string;
+  width: number | null;
+  height: number | null;
+  error: string | null;
   errorCode?: "image_too_large";
   imagePixels?: { actual: number; limit: number };
 }
@@ -164,7 +186,7 @@ export type TaskOutcome = "running" | "completed" | "completed_with_errors" | "f
 export type ProgressUnitKind = "file" | "frame" | "geometry";
 
 export interface TaskProgressEvent {
-  taskId?: string;
+  taskId?: string | null;
   task: TaskProgressKind;
   phase: string;
   message: string;
@@ -172,7 +194,7 @@ export interface TaskProgressEvent {
   current: number;
   total: number;
   percent: number;
-  currentPath?: string;
+  currentPath?: string | null;
   outcome?: TaskOutcome;
   fileFraction?: number;
   filesSucceeded?: number;
@@ -190,7 +212,7 @@ export interface FfmpegBinaryInfo {
   actualSha256: string;
   hashOk: boolean;
   versionLine: string;
-  error?: string;
+  error: string | null;
 }
 
 export interface FfmpegRuntimeInfo {
@@ -199,10 +221,9 @@ export interface FfmpegRuntimeInfo {
   source: string;
   buildLicense: string;
   buildConfigure: string;
-  generatedAt?: string;
-  utcCompileDate?: string;
-  ffmpeg?: FfmpegBinaryInfo;
-  ffprobe?: FfmpegBinaryInfo;
+  utcCompileDate: string | null;
+  ffmpeg: FfmpegBinaryInfo | null;
+  ffprobe: FfmpegBinaryInfo | null;
   extraBinaries: FfmpegBinaryInfo[];
   licenseText: string;
 }
@@ -222,7 +243,7 @@ export interface ReleaseMetadata {
 }
 
 export interface LaunchContext {
-  action?: "encode" | "decode" | "scan" | string;
+  action: string | null;
   files: string[];
 }
 

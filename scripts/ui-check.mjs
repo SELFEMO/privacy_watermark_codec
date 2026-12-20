@@ -29,7 +29,22 @@ await page.addInitScript(()=>{
   if(command==='plugin:dialog|open')return Array.from({length:1000},(_,i)=>`/test/photos/${i}.png`);
   if(command==='decode_media'){
    const request=args.request;window.__test.requests.push(request);
-   const items=request.inputPaths.map((inputPath,i)=>({inputPath,succeeded:request.recoveryMode==='deep'||i!==0,errorCode:i===0?'recovery_timeout':undefined,error:i===0?'timeout':undefined,mediaType:'image',text:'temporary test',integrity:'intact',correctedCodewords:0,tamperRegions:[],timelineAnomalies:[]}));
+   const items=request.inputPaths.map((inputPath,i)=>{
+    const timedOut=i===0&&request.recoveryMode!=='deep';
+    return {
+     inputPath,mediaType:'image',succeeded:!timedOut,
+     error:timedOut?'已达到几何恢复时间上限；可选择深入恢复，超时不表示图片没有水印':null,
+     ...(timedOut?{errorCode:'recovery_timeout'}:{}),
+     text:timedOut?'':'temporary test',integrity:timedOut?'uncertain':'intact',
+     fingerprintDistance:timedOut?null:0,correctedCodewords:0,
+     frameCount:null,expectedFrameCount:null,validFrames:null,modifiedFrames:null,missingFrames:null,
+     insertedFrames:null,deletedFrames:null,duplicateFrames:null,outOfOrderFrames:null,replacedFrames:null,
+     unreadableFrames:null,transformedFrames:null,allFramesAuthenticated:null,uncertainFrames:null,
+     tamperRegions:[],timelineAnomalies:[],
+     syncRegistration:timedOut?null:{rotationDegrees:0,scale:1,translationX:0,translationY:0,score:1,shearX:0,mirrored:false},
+    };
+   });
+   if(request.recoveryMode!=='deep')window.__test.firstFailure={taskId:request.taskId,current:1,total:items.length,item:items[0]};
    return await new Promise((resolve,reject)=>{window.__test.pending={resolve:()=>resolve({items}),reject,request,items};setTimeout(()=>{for(let i=items.length-1;i>=0;i--)emit('pwc-decode-item',{taskId:request.taskId,current:i+1,total:items.length,item:items[i]});},20);});
   }
   if(command==='cancel_task'){setTimeout(()=>window.__test.pending?.reject('任务已取消'),250);return;}
@@ -66,7 +81,7 @@ await page.evaluate(()=>window.__test.pending.resolve());
 await page.waitForFunction(()=>document.querySelector('.result-count')?.textContent.includes('成功 1000'));
 assert.equal(await page.locator('.decode-item').count(),50);
 assert.equal(await page.evaluate(()=>window.__test.requests[1].recoveryMode),'deep');
-await page.evaluate(()=>window.__test.emit('pwc-decode-item',{taskId:window.__test.requests[0].taskId,current:1,item:{inputPath:window.__test.requests[0].inputPaths[0],succeeded:false,error:'late failure'}}));
+await page.evaluate(()=>window.__test.emit('pwc-decode-item',window.__test.firstFailure));
 await page.waitForTimeout(50);
 assert.ok((await page.locator('.result-count').textContent()).includes('成功 1000'));
 await page.screenshot({path:path.join(artifacts,'ui-zh.png')});

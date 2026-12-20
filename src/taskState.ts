@@ -1,4 +1,32 @@
-import type { DecodeItemEvent, DecodeItemResult } from "./types";
+import type { DecodeItemEvent, DecodeItemResult, EncodeResponse } from "./types";
+
+export const RESULT_PAGE_SIZE = 50;
+
+export function isVideoPath(path: string): boolean {
+  return /\.(mp4|mov|mkv|avi|webm)$/i.test(path);
+}
+
+export function unicodeScalarCount(value: string): number {
+  return Array.from(value).length;
+}
+
+export function basename(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
+}
+
+export function summarizeEncode(response: EncodeResponse) {
+  let failedCount = 0;
+  let hasOutput = false;
+  let hasKey = Boolean(response.sharedKeyPath);
+  for (const item of response.items) {
+    if (item.succeeded === false) failedCount++;
+    else if (item.outputPath) hasOutput = true;
+    if (item.keyPath) hasKey = true;
+  }
+  return { ...response, failedCount, hasOutput, hasKey };
+}
+
+export type EncodeResult = ReturnType<typeof summarizeEncode>;
 
 export function decodeEventSlot(event: DecodeItemEvent, activeId: string, paths: string[], slots: number[]): number | undefined {
   // 任务编号、序号和路径共同校验，防止旧事件或单项重试把批次其他位置覆盖。
@@ -11,8 +39,12 @@ export function decodeEventSlot(event: DecodeItemEvent, activeId: string, paths:
 
 // 有正文但未认证所有视频帧属于部分恢复，不能计入完整成功。
 // A recovered payload without authentication of every video frame is partial, not a full success.
+export function decodePartiallyRecovered(item: DecodeItemResult | undefined): boolean {
+  return item?.succeeded === true && item.mediaType === "video" && item.allFramesAuthenticated === false;
+}
+
 export function decodeFullySucceeded(item: DecodeItemResult): boolean {
-  return item.succeeded && !(item.mediaType === "video" && item.allFramesAuthenticated === false);
+  return item.succeeded && !decodePartiallyRecovered(item);
 }
 
 export function decodeCountDelta(previous: DecodeItemResult | undefined, next: DecodeItemResult) {
@@ -20,3 +52,15 @@ export function decodeCountDelta(previous: DecodeItemResult | undefined, next: D
   // Repeated events change only the status delta, keeping retransmissions and final snapshots from inflating counts.
   return { completed: previous ? 0 : 1, succeeded: Number(decodeFullySucceeded(next)) - Number(previous ? decodeFullySucceeded(previous) : false) };
 }
+
+export function summarizeDecode(items: DecodeItemResult[]) {
+  let succeeded = 0;
+  let partial = 0;
+  for (const item of items) {
+    if (decodePartiallyRecovered(item)) partial++;
+    else if (item.succeeded) succeeded++;
+  }
+  return { items, completed: items.length, succeeded, partial };
+}
+
+export type DecodeResult = ReturnType<typeof summarizeDecode>;
