@@ -88,12 +88,26 @@ privacy-watermark-codec/
 
 ## 环境准备
 
-需要安装 Node.js、Rust，以及 Tauri 在当前平台所需的原生依赖。
+从源码构建需要 Node.js（含 npm）、Rust 和当前平台的 [Tauri 原生依赖](https://v2.tauri.app/start/prerequisites/)。
 
 Linux 主机构建 AppImage 还需要：
 
 ```Shell
 sudo apt install patchelf binutils file
+```
+
+### Windows 构建环境
+
+使用已发布的 Windows 安装包无需安装 Rust 或 MSVC。在 Windows x64 上从源码构建时，请先准备以下工具。
+
+1. 在 [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 安装器中选择 **使用 C++ 的桌面开发**，确认已勾选 **MSVC x64/x86 生成工具** 和 **Windows SDK**（本项目使用 Windows 11 SDK 验证）。无需安装完整的 Visual Studio IDE。
+2. 通过 [rustup](https://rustup.rs/) 安装 Rust 时选择 MSVC 工具链（`x86_64-pc-windows-msvc`）。运行开发版还需要 [WebView2 运行时](https://v2.tauri.app/start/prerequisites/#webview2)。
+3. 使用 Git LFS [恢复各目标架构的 FFmpeg 二进制文件](#克隆项目并恢复-ffmpeg-大文件)。
+
+在 x64 主机上[交叉构建 ARM64](https://v2.tauri.app/distribute/windows-installer/#building-for-32-bit-or-arm) 时，还需在 Visual Studio Installer 中勾选 **MSVC ARM64/ARM64EC 生成工具**。首次构建 ARM64 安装包或运行双架构命令 `npm run desktop:build:windows:all` 前，请为当前 Rust 工具链添加 ARM64 编译目标。
+
+```bat
+rustup target add aarch64-pc-windows-msvc
 ```
 
 ## 克隆项目并恢复 FFmpeg 大文件
@@ -251,17 +265,23 @@ npm run desktop:build
 
 ### Windows
 
-```Shell
-npm run tauri:build:windows
-npm run tauri:build:windows:nsis:x64
-npm run tauri:build:windows:nsis:arm64
-npm run tauri:build:windows:msi:x64
-npm run tauri:build:windows:msi:arm64
-npm run tauri:build:windows:all:x64
-npm run tauri:build:windows:all:arm64
-```
+每次构建请选择一条命令。脚本默认清空 `release/`，请先另存需要保留的安装包。
 
-`windows` 短命令会为当前 Windows 宿主架构构建 NSIS 安装器。`all` 命令会同时构建 NSIS 和 MSI。
+| 目标架构 | 安装包 | 命令 |
+| --- | --- | --- |
+| x64 + ARM64 | 2 × NSIS `.exe` | `npm run desktop:build:windows:all` |
+| 当前主机架构 | NSIS `.exe` | `npm run tauri:build:windows` |
+| x64 | NSIS `.exe` | `npm run tauri:build:windows:nsis:x64` |
+| ARM64 | NSIS `.exe` | `npm run tauri:build:windows:nsis:arm64` |
+| x64 | MSI `.msi` | `npm run tauri:build:windows:msi:x64` |
+| ARM64 | MSI `.msi` | `npm run tauri:build:windows:msi:arm64` |
+| 当前主机架构 | NSIS `.exe` + MSI `.msi` | `npm run tauri:build:windows:all` |
+| x64 | NSIS `.exe` + MSI `.msi` | `npm run tauri:build:windows:all:x64` |
+| ARM64 | NSIS `.exe` + MSI `.msi` | `npm run tauri:build:windows:all:arm64` |
+
+`desktop:build:windows:all` 先构建 x64，再为 ARM64 构建传入 `--keep-release`，使两个 NSIS 安装包都保留在 `release/` 中。
+
+`tauri:build:windows:all` 系列命令为单个架构生成 NSIS 和 MSI 两种安装包。构建 MSI 时，还需确认 Windows 已启用 [VBScript 可选功能](https://v2.tauri.app/start/prerequisites/#vbscript-for-msi-installers)。
 
 ### macOS
 
@@ -398,6 +418,7 @@ release/
 
 ```text
 privacy-watermark-codec-windows-x64.exe
+privacy-watermark-codec-windows-arm64.exe
 privacy-watermark-codec-windows-x64.msi
 privacy-watermark-codec-macos-x64.app
 privacy-watermark-codec-macos-x64.dmg
@@ -472,8 +493,8 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 
 | 平台                       | 当前状态                    | 说明                                                                                                                                       |
 | -------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Windows x64                | 已验证                      | 编码、解码、打包和 NSIS 安装器流程已在早期验证中通过。                                                                                     |
-| Windows ARM64              | 已支持，待真机复核          | 脚本和 FFmpeg 目录名已预留，发布前需要真机测试。                                                                                           |
+| Windows x64 | 2.0.1 NSIS 在 Windows 11 x64 上构建通过 | 开发版主窗口显示正常。静态检查确认包内主程序及 `ffmpeg`、`ffprobe`、`ffplay` 均为 x64。本次未运行 2.0.1 安装包。早期版本曾通过安装、编码和解码验证。 |
+| Windows ARM64 | 2.0.1 NSIS 在 Windows 11 x64 上交叉构建通过 | 静态检查确认包内主程序及 `ffmpeg`、`ffprobe`、`ffplay` 均为 ARM64。尚未在 ARM64 真机上验证安装和启动。 |
 | macOS ARM64 | 1.0.3 打包与原生启动通过 | 在 macOS 27.2.1 上生成 APP 和 DMG，直接从挂载的镜像在 Apple Silicon 上启动并检查主窗口。 |
 | macOS x64 | 1.0.3 打包与 Rosetta 启动通过 | 已生成 Intel 版 APP 和 DMG，在 Apple Silicon 上从挂载的镜像转译启动。尚未在 Intel Mac 真机上验证。 |
 | Linux x64 / amd64 DEB      | 已验证                      | 安装包可安装并启动；系统安装路径不可写时运行数据会回退到用户数据目录。                                                                     |
@@ -488,6 +509,12 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 - 视频处理前会按清单校验 FFmpeg 文件；替换 FFmpeg 后必须重新生成清单再发布。
 
 ## 常见问题
+
+### Windows 找不到 `link.exe`
+
+当 Rust 报出 ``error: linker `link.exe` not found`` 时，多个依赖的构建脚本可能同时编译失败。项目预检会运行 `cargo --version`，该命令无法检查链接器是否可用。
+
+请在 Visual Studio Installer 中检查[目标架构的 MSVC 生成工具和 Windows SDK](#windows-构建环境)。补装缺失的组件或修复已有组件后，重新打开命令提示符（CMD），重试原命令。
 
 ### AppImage 提示缺少工具
 

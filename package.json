@@ -17,6 +17,7 @@
     "desktop:build": "node scripts/build-release.mjs",
     "desktop:build:clean": "node scripts/desktop-workflow.mjs build",
     "desktop:build:windows": "node scripts/build-release.mjs nsis",
+    "desktop:build:windows:all": "npm run tauri:build:windows:x64 && npm run tauri:build:windows:arm64 -- --keep-release",
     "desktop:build:macos": "node scripts/build-release.mjs app,dmg",
     "desktop:build:macos:all": "npm run tauri:build:macos:arm64:dmg && npm run tauri:build:macos:x64:dmg -- --keep-release",
     "desktop:build:linux": "node scripts/build-release.mjs deb,rpm",

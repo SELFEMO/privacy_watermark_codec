@@ -88,12 +88,26 @@ The static product site lives in `docs/` and can be published directly with GitH
 
 ## Prerequisites
 
-Install Node.js, Rust, and the Linux/macOS/Windows native dependencies required by Tauri on your platform.
+Building from source requires Node.js (including npm), Rust, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 On Linux hosts, AppImage packaging also needs these commands:
 
 ```Shell
 sudo apt install patchelf binutils file
+```
+
+### Windows build prerequisites
+
+Prebuilt Windows installers do not require Rust or MSVC. To build from source on Windows x64, follow these steps.
+
+1. In [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/), select **Desktop development with C++**. Include the **MSVC x64/x86 build tools** and a **Windows SDK** (tested with the Windows 11 SDK). The full Visual Studio IDE is optional.
+2. Select the MSVC toolchain (`x86_64-pc-windows-msvc`) when installing Rust with [rustup](https://rustup.rs/). Running the development build also requires the [WebView2 Runtime](https://v2.tauri.app/start/prerequisites/#webview2).
+3. Use Git LFS to [restore the FFmpeg binaries](#clone-and-restore-large-ffmpeg-files) for each target architecture.
+
+To [build for ARM64 from x64](https://v2.tauri.app/distribute/windows-installer/#building-for-32-bit-or-arm), also select **MSVC Build Tools for ARM64/ARM64EC** in Visual Studio Installer. Add the Rust target once per toolchain before running an ARM64 build or the dual-architecture command `npm run desktop:build:windows:all`.
+
+```bat
+rustup target add aarch64-pc-windows-msvc
 ```
 
 ## Clone and restore large FFmpeg files
@@ -251,17 +265,23 @@ npm run desktop:build
 
 ### Windows
 
-```Shell
-npm run tauri:build:windows
-npm run tauri:build:windows:nsis:x64
-npm run tauri:build:windows:nsis:arm64
-npm run tauri:build:windows:msi:x64
-npm run tauri:build:windows:msi:arm64
-npm run tauri:build:windows:all:x64
-npm run tauri:build:windows:all:arm64
-```
+Choose one command per build. The script clears `release/` by default, so save any installers you want to keep first.
 
-The short `windows` command builds the NSIS installer for the current Windows host architecture. The `all` commands build both NSIS and MSI.
+| Target | Installers | Command |
+| --- | --- | --- |
+| x64 + ARM64 | 2 × NSIS `.exe` | `npm run desktop:build:windows:all` |
+| Host | NSIS `.exe` | `npm run tauri:build:windows` |
+| x64 | NSIS `.exe` | `npm run tauri:build:windows:nsis:x64` |
+| ARM64 | NSIS `.exe` | `npm run tauri:build:windows:nsis:arm64` |
+| x64 | MSI `.msi` | `npm run tauri:build:windows:msi:x64` |
+| ARM64 | MSI `.msi` | `npm run tauri:build:windows:msi:arm64` |
+| Host | NSIS `.exe` + MSI `.msi` | `npm run tauri:build:windows:all` |
+| x64 | NSIS `.exe` + MSI `.msi` | `npm run tauri:build:windows:all:x64` |
+| ARM64 | NSIS `.exe` + MSI `.msi` | `npm run tauri:build:windows:all:arm64` |
+
+`desktop:build:windows:all` builds x64 first, then passes `--keep-release` to the ARM64 build so both NSIS installers remain in `release/`.
+
+The `tauri:build:windows:all` commands produce both NSIS and MSI for a single architecture. If you build MSI packages, make sure the [VBScript optional feature](https://v2.tauri.app/start/prerequisites/#vbscript-for-msi-installers) is enabled in Windows.
 
 ### macOS
 
@@ -398,6 +418,7 @@ Canonical names:
 
 ```text
 privacy-watermark-codec-windows-x64.exe
+privacy-watermark-codec-windows-arm64.exe
 privacy-watermark-codec-windows-x64.msi
 privacy-watermark-codec-macos-x64.app
 privacy-watermark-codec-macos-x64.dmg
@@ -473,8 +494,8 @@ See [macOS 1.0.3 build and launch results](VALIDATION.md#macos-103) for that ver
 
 | Platform                   | Current status                                 | Notes                                                                                                                                                                       |
 | -------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Windows x64                | Verified                                       | Encoding, decoding, packaging, and NSIS installer flow have passed in earlier validation.                                                                                   |
-| Windows ARM64              | Supported, pending device review               | Scripts and FFmpeg directory names are present; test on real hardware before release.                                                                                       |
+| Windows x64 | 2.0.1 NSIS built on Windows 11 x64 | The development build displayed the main window. Static checks confirmed that the packaged app, `ffmpeg`, `ffprobe`, and `ffplay` are x64. The 2.0.1 installer was not run. Installation, encoding, and decoding passed on earlier versions. |
+| Windows ARM64 | 2.0.1 NSIS cross-compiled on Windows 11 x64 | Static checks confirmed that the packaged app, `ffmpeg`, `ffprobe`, and `ffplay` are ARM64. Installation and launch on ARM64 hardware remain unverified. |
 | macOS ARM64 | 1.0.3 built and launched natively | Built the APP and DMG on macOS 27.2.1. Launched the app from the mounted DMG on Apple silicon and checked the main window. |
 | macOS x64 | 1.0.3 built and launched under Rosetta | Built the Intel APP and DMG. Launched the app from the mounted DMG on Apple silicon. Native Intel hardware remains unverified. |
 | Linux x64 / amd64 DEB      | Verified                                       | Package installs and launches; runtime data falls back to the user data directory when system install paths are not writable.                                               |
@@ -489,6 +510,12 @@ See [macOS 1.0.3 build and launch results](VALIDATION.md#macos-103) for that ver
 - FFmpeg binaries are checked against the generated manifest before video processing, so replacing bundled FFmpeg files requires regenerating the manifest before release.
 
 ## Troubleshooting
+
+### Windows cannot find `link.exe`
+
+If Rust reports ``error: linker `link.exe` not found``, several dependency build scripts may fail together. The project's preflight check runs `cargo --version`, which does not check the linker.
+
+In Visual Studio Installer, check the [MSVC tools for the target architecture and the Windows SDK](#windows-build-prerequisites). Install or repair missing components, then open a new Command Prompt and retry the original command.
 
 ### AppImage reports missing tools
 
