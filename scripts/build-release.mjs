@@ -583,12 +583,16 @@ async function packageMacApp(work, includeDmg) {
   if (!includeDmg) return;
 
   // A second Tauri invocation for "dmg" would rebuild the app we just verified.
+  const source = join(work, "source");
   const writable = join(work, "installer.dmg");
+  const compressed = join(work, "compressed.dmg");
   const mount = join(work, productName);
   const output = join(bundleDir, "dmg", `${productName}_${normalizedReleaseTarget().arch}.dmg`);
   mkdirSync(dirname(output), { recursive: true });
-  await run("hdiutil", ["create", "-srcfolder", app, "-volname", productName, "-fs", "HFS+", "-format", "UDRW", writable]);
-  await run("hdiutil", ["attach", "-nobrowse", "-noautoopen", "-mountpoint", mount, writable]);
+  mkdirSync(source);
+  await run("/usr/bin/ditto", [app, join(source, name)]);
+  await run("diskutil", ["image", "create", "from", "--format", "RAW", "--volumeName", productName, source, writable]);
+  await run("diskutil", ["image", "attach", "--nobrowse", "--mountPoint", mount, writable]);
   try {
     symlinkSync("/Applications", join(mount, "Applications"));
     mkdirSync(join(mount, ".background"));
@@ -619,15 +623,16 @@ async function packageMacApp(work, includeDmg) {
       end tell
     end tell`]);
   } finally {
-    await run("hdiutil", ["detach", mount]);
+    await run("diskutil", ["eject", mount]);
   }
-  await run("hdiutil", ["convert", writable, "-format", "UDZO", "-ov", "-o", output]);
-  await run("hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, output]);
+  await run("diskutil", ["image", "create", "from", "--format", "UDZO", writable, compressed]);
+  await run("diskutil", ["image", "attach", "--readOnly", "--nobrowse", "--mountPoint", mount, compressed]);
   try {
     await verifyMacApp(join(mount, name));
   } finally {
-    await run("hdiutil", ["detach", mount]);
+    await run("diskutil", ["eject", mount]);
   }
+  renameSync(compressed, output);
 }
 
 function patchTauriResourcesForTarget(platform) {

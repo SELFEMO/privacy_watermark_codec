@@ -1,14 +1,21 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, all(target_os = "linux", not(dev))))]
+use std::io::Write;
+#[cfg(all(target_os = "linux", not(dev)))]
+use std::io::{BufReader, BufWriter};
 use std::{
     collections::HashMap,
     fs,
-    io::{BufReader, BufWriter, Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     process::Command,
 };
-use tauri::{path::BaseDirectory, AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(not(dev))]
+use tauri::Manager;
 
+#[cfg(all(target_os = "linux", not(dev)))]
 use crate::storage;
 
 #[derive(Debug, Clone)]
@@ -68,16 +75,33 @@ struct BinaryManifest {
     sha256: String,
 }
 
+#[cfg(any(test, all(target_os = "linux", not(dev))))]
 const ENCODED_FFMPEG_MAGIC: &[u8] = b"PWC_FFMPEG_XOR_V1\n";
+#[cfg(any(test, all(target_os = "linux", not(dev))))]
 const ENCODED_FFMPEG_XOR_KEY: u8 = 0xA5;
+#[cfg(all(target_os = "linux", not(dev)))]
 const FFMPEG_CACHE_DIR_NAME: &str = "ffmpeg-cache";
 
+#[cfg(dev)]
+fn ffmpeg_root(_app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/ffmpeg"))
+}
+
+#[cfg(not(dev))]
+fn ffmpeg_root(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .resource_dir()
+        .map(|dir| dir.join("vendor/ffmpeg"))
+        .map_err(|error| format!("无法确定 FFmpeg 应用资源目录：{error}"))
+}
+
 pub fn bundled_tools(app: &AppHandle) -> Result<FfmpegTools, String> {
-    let manifest = load_manifest(app)?;
+    let root = ffmpeg_root(app)?;
+    let manifest = load_manifest(&root)?;
     let (platform, platform_entry) = resolve_platform_entry(&manifest)?;
 
-    let ffmpeg = verified_binary_path(app, platform, "ffmpeg", &platform_entry.ffmpeg)?;
-    let ffprobe = verified_binary_path(app, platform, "ffprobe", &platform_entry.ffprobe)?;
+    let ffmpeg = verified_binary_path(&root, platform, "ffmpeg", &platform_entry.ffmpeg)?;
+    let ffprobe = verified_binary_path(&root, platform, "ffprobe", &platform_entry.ffprobe)?;
     Ok(FfmpegTools { ffmpeg, ffprobe })
 }
 
@@ -89,71 +113,60 @@ pub async fn get_ffmpeg_info(app: AppHandle) -> Result<FfmpegRuntimeInfo, String
 }
 
 fn get_ffmpeg_info_blocking(app: AppHandle) -> Result<FfmpegRuntimeInfo, String> {
-    let manifest = load_manifest(&app)?;
-    let platform_result = resolve_platform_entry(&manifest);
-    let (platform, platform_entry) = match platform_result {
-        Ok((platform, entry)) => (platform.to_owned(), Some(entry)),
-        Err(_) => (primary_platform_key()?.to_owned(), None),
-    };
+    let root = ffmpeg_root(&app)?;
+    let manifest = load_manifest(&root)?;
+    let (platform, platform_entry) = resolve_platform_entry(&manifest)?;
 
-    let ffmpeg = platform_entry
-        .map(|entry| binary_info(&app, &platform, "ffmpeg", &entry.ffmpeg))
-        .transpose()?;
-    let ffprobe = platform_entry
-        .map(|entry| binary_info(&app, &platform, "ffprobe", &entry.ffprobe))
-        .transpose()?;
+    let ffmpeg = binary_info(&root, platform, "ffmpeg", &platform_entry.ffmpeg)?;
+    let ffprobe = binary_info(&root, platform, "ffprobe", &platform_entry.ffprobe)?;
     let mut extra_binaries = Vec::new();
-    if let Some(ffplay) = platform_entry.and_then(|entry| entry.ffplay.as_ref()) {
-        extra_binaries.push(binary_info(&app, &platform, "ffplay", ffplay)?);
+    if let Some(ffplay) = &platform_entry.ffplay {
+        extra_binaries.push(binary_info(&root, platform, "ffplay", ffplay)?);
     }
 
-    let license_text = ffmpeg
-        .as_ref()
-        .and_then(|info| {
-            if info.error.is_none() {
-                command_text(Path::new(&info.path), "-L").ok()
-            } else {
-                None
-            }
-        })
-        .filter(|text| !text.trim().is_empty())
-        .or_else(|| read_resource_text(&app, "vendor/ffmpeg/LICENSE.txt").ok())
+    let license_text = if ffmpeg.error.is_none() && ffmpeg.hash_ok {
+        command_text(Path::new(&ffmpeg.path), "-L").ok()
+    } else {
+        None
+    };
+    let license_text = license_text
+        .filter(|text| !text.is_empty())
+        .or_else(|| read_resource_text(&root.join("LICENSE.txt")).ok())
         .unwrap_or_else(|| {
             "未找到 FFmpeg 许可证文本。请保留发行包附带的 LICENSE/COPYING 文件。".into()
         });
 
     Ok(FfmpegRuntimeInfo {
-        platform,
+        platform: platform.to_owned(),
         version: manifest.version.unwrap_or_else(|| "unknown".into()),
         source: manifest.source.unwrap_or_else(|| "unknown".into()),
         build_license: manifest.build_license.unwrap_or_else(|| "unknown".into()),
         build_configure: manifest.build_configure.unwrap_or_else(|| "unknown".into()),
         utc_compile_date: manifest.utc_compile_date,
-        ffmpeg,
-        ffprobe,
+        ffmpeg: Some(ffmpeg),
+        ffprobe: Some(ffprobe),
         extra_binaries,
         license_text,
     })
 }
 
-fn load_manifest(app: &AppHandle) -> Result<FfmpegManifest, String> {
-    let text = read_resource_text(app, "vendor/ffmpeg/manifest.json")?;
+fn load_manifest(root: &Path) -> Result<FfmpegManifest, String> {
+    let text = read_resource_text(&root.join("manifest.json"))?;
     serde_json::from_str(&text).map_err(|error| format!("FFmpeg manifest.json 格式错误：{error}"))
 }
 
-fn read_resource_text(app: &AppHandle, resource: &str) -> Result<String, String> {
-    let path = resolve_existing_resource_path(app, resource)?;
-    fs::read_to_string(&path)
+fn read_resource_text(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path)
         .map_err(|error| format!("无法读取资源文件 {}：{error}", path.display()))
 }
 
 fn verified_binary_path(
-    app: &AppHandle,
+    root: &Path,
     platform: &str,
     name: &str,
     manifest: &BinaryManifest,
 ) -> Result<PathBuf, String> {
-    let path = resolve_binary_path(app, platform, manifest)?;
+    let path = resolve_binary_path(root, platform, name, manifest)?;
     ensure_binary_executable(&path)?;
     let actual = sha256_file(&path)?;
 
@@ -169,9 +182,7 @@ fn verified_binary_path(
             }
         }
         Err(error) => {
-            if cfg!(debug_assertions) {
-                // 开发态允许用实际文件哈希临时通过，是为了避免 target/debug 资源缓存导致明明有二进制却无法调试视频功能；正式构建仍会由 strict 脚本拦截。
-                // Development may temporarily trust the actual file hash to avoid target/debug resource-cache false negatives; release builds are still blocked by the strict manifest script.
+            if cfg!(dev) {
                 tracing::warn!(binary = name, %actual, %error, "FFmpeg manifest 未写入期望哈希，开发态临时使用实际哈希");
             } else {
                 return Err(error);
@@ -183,23 +194,23 @@ fn verified_binary_path(
 }
 
 fn binary_info(
-    app: &AppHandle,
+    root: &Path,
     platform: &str,
     name: &str,
     manifest: &BinaryManifest,
 ) -> Result<FfmpegBinaryInfo, String> {
-    let path = resolve_binary_path(app, platform, manifest)?;
+    let path = resolve_binary_path(root, platform, name, manifest)?;
     let executable_result = ensure_binary_executable(&path);
     let actual_result = sha256_file(&path);
     let actual = actual_result.clone().unwrap_or_default();
-    let expected_is_valid = validate_expected_hash(name, &manifest.sha256).is_ok();
-    let expected = if expected_is_valid {
-        manifest.sha256.to_lowercase()
-    } else {
+    let expected_result = validate_expected_hash(name, &manifest.sha256);
+    let expected = if cfg!(dev) && expected_result.is_err() {
         actual.clone()
+    } else {
+        manifest.sha256.to_lowercase()
     };
     let hash_ok = actual_result.is_ok() && !actual.is_empty() && actual == expected;
-    let version_line = if path.is_file() {
+    let version_line = if executable_result.is_ok() && hash_ok {
         command_text(&path, "-version")
             .unwrap_or_default()
             .lines()
@@ -213,12 +224,10 @@ fn binary_info(
         executable_result.err()
     } else if actual_result.is_err() {
         actual_result.err()
-    } else if expected_is_valid {
+    } else if cfg!(dev) {
         None
     } else {
-        // 已读到真实二进制时不在 UI 中继续报错，避免用户已放入 FFmpeg 后仍看到“未生成”的误导提示；发布校验仍由 npm run ffmpeg:manifest:strict 负责。
-        // Once the real binary is readable, the UI no longer shows a misleading missing-hash error; release validation remains enforced by npm run ffmpeg:manifest:strict.
-        None
+        expected_result.err()
     };
 
     Ok(FfmpegBinaryInfo {
@@ -246,24 +255,41 @@ fn validate_expected_hash(name: &str, value: &str) -> Result<(), String> {
 }
 
 fn resolve_binary_path(
-    app: &AppHandle,
+    root: &Path,
     platform: &str,
+    name: &str,
     manifest: &BinaryManifest,
 ) -> Result<PathBuf, String> {
-    let relative = format!("vendor/ffmpeg/{platform}/{}", manifest.file);
-    if let Ok(path) = resolve_existing_resource_path(app, &relative) {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    if manifest.file != file {
+        return Err(format!(
+            "FFmpeg 清单中 {platform}/{name} 的文件名应为 {file}"
+        ));
+    }
+    let path = root.join(platform).join(file);
+    if path.is_file() {
         return Ok(path);
     }
 
-    let encoded_relative = format!("{relative}.pwcbin");
-    let encoded_path = resolve_existing_resource_path(app, &encoded_relative).map_err(|raw_error| {
-        format!(
-            "未找到 FFmpeg 二进制 {relative}，也未找到 AppImage 编码资源 {encoded_relative}。原始错误：{raw_error}"
-        )
-    })?;
-    materialize_encoded_binary(platform, manifest, &encoded_path)
+    #[cfg(all(target_os = "linux", not(dev)))]
+    {
+        let encoded_path = path.with_extension("pwcbin");
+        if encoded_path.is_file() {
+            return materialize_encoded_binary(platform, manifest, &encoded_path);
+        }
+        Err(format!(
+            "未找到 FFmpeg 二进制 {} 或 AppImage 编码资源 {}",
+            path.display(),
+            encoded_path.display()
+        ))
+    }
+    #[cfg(any(not(target_os = "linux"), dev))]
+    {
+        Err(format!("未找到 FFmpeg 二进制 {}", path.display()))
+    }
 }
 
+#[cfg(all(target_os = "linux", not(dev)))]
 fn materialize_encoded_binary(
     platform: &str,
     manifest: &BinaryManifest,
@@ -277,7 +303,7 @@ fn materialize_encoded_binary(
         .map_err(|error| format!("无法创建 FFmpeg 缓存目录 {}：{error}", output_dir.display()))?;
     let output_path = output_dir.join(&manifest.file);
 
-    if is_regular_file(&output_path) {
+    if output_path.is_file() {
         if let (Ok(()), Ok(actual)) = (
             validate_expected_hash(&manifest.file, &manifest.sha256),
             sha256_file(&output_path),
@@ -332,6 +358,7 @@ fn materialize_encoded_binary(
     Ok(output_path)
 }
 
+#[cfg(any(test, all(target_os = "linux", not(dev))))]
 fn restore_encoded_bytes(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
     let mut magic = vec![0_u8; ENCODED_FFMPEG_MAGIC.len()];
     input.read_exact(&mut magic)?;
@@ -371,80 +398,6 @@ mod encoded_resource_tests {
         assert_eq!(restored, original);
         assert!(restore_encoded_bytes(&b"invalid"[..], Vec::new()).is_err());
     }
-}
-
-fn resolve_existing_resource_path(app: &AppHandle, resource: &str) -> Result<PathBuf, String> {
-    let candidates = candidate_resource_paths(app, resource);
-    for candidate in &candidates {
-        if is_regular_file(candidate) {
-            return Ok(candidate.clone());
-        }
-    }
-
-    // 开发态优先读取项目内 vendor，打包态再读取 Tauri Resource；这能避免 target/debug 下不存在资源时误报。
-    // Development prefers the project vendor directory, while packaged builds fall back to Tauri resources to avoid false misses under target/debug.
-    let joined = candidates
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect::<Vec<_>>()
-        .join("\n- ");
-    Err(format!(
-        "未找到资源文件 {resource}。已检查路径：\n- {joined}"
-    ))
-}
-
-fn candidate_resource_paths(app: &AppHandle, resource: &str) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-
-    // 先检查项目源码目录，是因为 tauri dev 时用户实际替换 FFmpeg 的位置就在 src-tauri/vendor/ffmpeg。
-    // The source directory is checked first because developers replace FFmpeg under src-tauri/vendor/ffmpeg during tauri dev.
-    candidates.push(manifest_dir.join(resource));
-
-    if let Some(project_root) = manifest_dir.parent() {
-        candidates.push(project_root.join("src-tauri").join(resource));
-        candidates.push(project_root.join(resource));
-    }
-
-    if let Ok(current_dir) = std::env::current_dir() {
-        candidates.push(current_dir.join("src-tauri").join(resource));
-        candidates.push(current_dir.join(resource));
-    }
-
-    if let Ok(path) = app.path().resolve(resource, BaseDirectory::Resource) {
-        candidates.push(path);
-    }
-
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            candidates.push(
-                exe_dir
-                    .join("vendor")
-                    .join(resource.strip_prefix("vendor/").unwrap_or(resource)),
-            );
-            candidates.push(exe_dir.join("resources").join(resource));
-            candidates.push(exe_dir.join(resource));
-            if let Some(parent) = exe_dir.parent() {
-                candidates.push(parent.join("Resources").join(resource));
-                candidates.push(parent.join("resources").join(resource));
-                candidates.push(parent.join(resource));
-            }
-        }
-    }
-
-    let mut unique = Vec::new();
-    for candidate in candidates {
-        if !unique.iter().any(|item: &PathBuf| item == &candidate) {
-            unique.push(candidate);
-        }
-    }
-    unique
-}
-
-fn is_regular_file(path: &Path) -> bool {
-    fs::metadata(path)
-        .map(|metadata| metadata.is_file())
-        .unwrap_or(false)
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
