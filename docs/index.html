@@ -63,7 +63,9 @@
     a { text-decoration: none }
     button, select { background: none; font: inherit; color: inherit; padding: 0; border: 0 }
     button, summary, select { cursor: pointer }
-    button, a { transition: background-color .18s, color .18s, border-color .18s, box-shadow .18s }
+    button, a, summary, select { transition: background-color .16s, color .16s, border-color .16s, box-shadow .16s, filter .16s }
+    :is(button, .btn, .tag, .tools a):active { filter: brightness(.88) }
+    .dark :is(button, .btn, .tag, .tools a):active { filter: brightness(1.18) }
     :focus-visible { outline: 3px solid var(--accent); outline-offset: 4px }
     [hidden] { display: none !important }
     .wrap { width: min(1240px, 90%); margin-inline: auto }
@@ -79,10 +81,11 @@
     .topbar { position: sticky; top: 0; background: var(--glass); backdrop-filter: blur(18px); z-index: 8; border-bottom: 1px solid var(--line) }
     .topbar .wrap { height: var(--bar) }
     .navlinks { gap: clamp(20px,2.5vw,36px); font-size: 15px; color: var(--muted); font-weight: 550 }
+    .navlinks a { display: flex; align-items: center; min-height: 44px; white-space: nowrap }
     .navlinks a:hover, footer a:hover, .tools a:hover { color: var(--accent) }
-    .tools { gap: 5px; font-size: 14px; font-weight: 600 }
+    .tools { flex: none; gap: 5px; font-size: 14px; font-weight: 600; white-space: nowrap }
     .tools button, .tools a, .reset, .copy {
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 39px; min-width: 39px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 44px; min-width: 44px;
       padding: 0 8px; border-radius: 10px;
     }
     .tools .ic { width: 20px; height: 20px }
@@ -95,14 +98,14 @@
     .contours { position: absolute; inset: auto 0 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; color: var(--accent); opacity: .12; mask-image: linear-gradient(95deg,transparent 2%,#0003 28%,#000 70%) }
     .hero { display: grid; grid-template-columns: .94fr 1.06fr; gap: 5%; padding: clamp(56px,6.3vw,98px) 0; align-items: center }
     .hero > *, .download-grid > *, .row > *, .command code { min-width: 0 }
-    .tag { width: fit-content; max-width: 100%; padding: 5px 12px; border-radius: 24px; background: var(--tint); color: var(--accent); font-weight: 650; font-size: 13px; gap: 8px; overflow-wrap: anywhere }
+    .tag { width: fit-content; max-width: 100%; min-height: 36px; padding: 6px 12px; border-radius: 24px; background: var(--tint); color: var(--accent); font-weight: 650; font-size: 14px; gap: 8px; overflow-wrap: anywhere }
     .tag::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none }
     .tag:hover { box-shadow: 0 0 0 1px var(--accent) }
-    h1 { font-size: clamp(44px,4.65vw,70px); line-height: 1.09; letter-spacing: -.047em; font-weight: 770; margin: 24px 0 20px }
+    h1 { font-size: clamp(44px,4.5vw,62px); line-height: 1.09; letter-spacing: -.03em; font-weight: 770; margin: 24px 0 20px }
     :lang(zh-CN) h1 { font-size: clamp(42px,4.55vw,68px); letter-spacing: -.038em; line-height: 1.22 }
     h1 span { display: block }
     h1 span + span { color: var(--accent); background: linear-gradient(110deg,var(--accent) 23%,var(--sky)); background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent }
-    .lead { color: var(--muted); font-size: clamp(17px,1.34vw,20px); max-width: 49ch; line-height: 1.7 }
+    .lead { color: var(--muted); font-size: clamp(17px,1.34vw,20px); max-width: 49ch; line-height: 1.7; text-wrap: balance }
     .action { gap: 13px; flex-wrap: wrap; margin: 32px 0 24px }
     .btn { min-height: 50px; justify-content: center; padding: 10px 21px; border-radius: 12px; border: 1px solid var(--line); font-weight: 650; background: var(--paper) }
     .btn:hover { border-color: var(--accent); color: var(--accent) }
@@ -115,15 +118,17 @@
     .lab .bar { height: 53px; padding-inline: 5px 0 }
     .lab h2 { display:flex; align-items:center; gap:8px; font-size: 15px; font-weight: 650; letter-spacing: 0 }
     .lab h2 .ic { color: var(--accent) }
-    .reset { font-size: 13px; color: var(--muted) }
+    .reset { font-size: 14px; color: var(--muted); white-space: nowrap }
+    .preview { position: relative }
     .picture { position: relative; border-radius: 13px; overflow: hidden; isolation: isolate; aspect-ratio: 1.78; color: white; background: #112e4d }
     .picture img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 24% }
-    .picture::after { position: absolute; content: ""; inset: 0; background: linear-gradient(transparent 45%,#02122d18 61%,#02142cce); pointer-events: none }
-    .photo-status, .compare { position: absolute; top: 14px; right: 14px; display: flex; gap: 6px; background: #061c35bf; border: 1px solid #ffffff45; padding: 5px 11px; border-radius: 22px; align-items: center; z-index: 1; font-size: 12px; font-weight: 600; backdrop-filter: blur(12px) }
-    .compare { padding: 3px; gap: 0 }
-    .compare button { padding: 6px 12px; border-radius: 18px; font-size: 13px }
+    .picture::after { position: absolute; content: ""; inset: 0; background: linear-gradient(transparent 35%,#02142c70 65%,#02142cce); pointer-events: none }
+    .photo-status, .compare { position: absolute; top: 14px; right: 14px; display: flex; gap: 6px; background: #061c35bf; border: 1px solid #ffffff45; padding: 5px 11px; border-radius: 22px; align-items: center; z-index: 1; font-size: 13px; font-weight: 600; backdrop-filter: blur(12px) }
+    .compare { padding: 3px; gap: 0; border-radius: 26px }
+    .compare button { min-height: 44px; padding: 0 12px; border-radius: 22px; font-size: 14px }
     .compare [aria-pressed="true"] { background: white; color: #10223e }
-    .caption { position: absolute; bottom: 18px; left: 21px; right: 14px; z-index: 1; text-shadow: 0 1px 4px #00102780 }
+    .caption { position: absolute; bottom: 18px; left: 21px; right: 14px; color: white; text-shadow: 0 1px 4px #00102780 }
+    .lab[data-step="inspect"] .caption { right: 38% }
     .caption b { display:block; line-height:1.3; font-size: clamp(18px,1.5vw,22px); letter-spacing: -.018em }
     .caption span { display: block; margin-top: 3px; font-size: 14px; color:#ecf6ff }
     .boat { position:absolute; top:46%; left:65%; width:22%; height:32%; z-index: 1; border: 2px dashed #ffe192; border-radius: 5px; background: #ffa21312 }
@@ -132,34 +137,36 @@
     .switches { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; margin-top: 13px }
     .switches button, .os { min-height: 44px; padding: 5px 8px; font-weight: 630; font-size: 14px; color: var(--muted); background: var(--wash); border-radius: 10px; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; gap: 7px }
     .switches button:hover, .os:hover { border-color: var(--accent); color:var(--accent) }
-    .switches button[aria-pressed="true"], .os[aria-pressed="true"], .lab[data-step="original"] .switches button:first-child { color:var(--accent); background:var(--tint); border-color:color-mix(in srgb,var(--accent) 44%,var(--line)) }
-    .demo-note { display: block; text-align: center; color: var(--muted); font-size: 13px; margin: 10px auto 0; line-height: 1.4 }
-    .section { padding-block: clamp(64px,6.5vw,100px) }
+    .switches button[aria-pressed="true"], .os[aria-pressed="true"] { color:var(--accent); background:var(--tint); border-color:color-mix(in srgb,var(--accent) 44%,var(--line)) }
+    .demo-note { display: block; text-align: center; text-wrap: balance; color: var(--muted); font-size: 14px; margin: 12px auto 0; line-height: 1.5 }
+    .section { padding-block: clamp(64px,6.5vw,96px) }
     .soft { background: var(--wash); border-block: 1px solid var(--line) }
     .overline { font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin-bottom: 13px }
-    h2 { font-weight: 720; line-height: 1.2; font-size: clamp(32px,3vw,46px); letter-spacing: -.04em; text-wrap: balance }
+    h2 { font-weight: 720; line-height: 1.2; font-size: clamp(32px,3vw,46px); letter-spacing: -.03em; text-wrap: balance }
     :lang(zh-CN) h2 { letter-spacing: -.02em }
-    h3 { line-height: 1.3; letter-spacing: -.02em; font-size: 21px }
-    .feature-grid, .steps { display: grid; grid-template-columns: repeat(3,1fr); gap: 36px 48px; margin-top: 46px }
-    .feature-grid article { border-top: 1px solid var(--line); padding-top: 25px }
-    .feature-grid article > .ic { width: 30px; height: 30px; color: var(--accent); margin-bottom: 15px }
-    .section p:not(.overline), .steps li { color: var(--muted); line-height: 1.75 }
-    .section h3 + p, .steps h3 { margin-top: 10px }
+    h3 { line-height: 1.3; letter-spacing: -.02em; font-size: 21px; text-wrap: balance }
+    .feature-grid, .steps { --column-gap:48px; display:grid; grid-template-columns:repeat(3,1fr); gap:32px var(--column-gap); margin-top:48px }
+    .feature-grid article, .steps li { display:grid; grid-row:span 4; grid-template-rows:subgrid; row-gap:8px; align-items:start }
+    .feature-grid article { border-top:1px solid var(--line); padding-top:24px }
+    .feature-grid article > .ic { width:30px; height:30px; color:var(--accent); margin-bottom:8px }
+    .section p:not(.overline), .steps li { color: var(--muted); line-height: 1.75; text-wrap: pretty }
     .guide { display: inline-flex; color: var(--accent); font-weight: 620; font-size: 14px; margin-top: 13px; gap: 5px }
     .guide:hover { text-decoration: underline; text-underline-offset: 4px }
+    .feature-grid .guide, .steps .guide { justify-self:start; min-height:32px; margin-top:0 }
     .steps { padding: 0; list-style: none }
     .steps li { position: relative }
-    .steps li + li::before { content: ""; position: absolute; top: 21px; right: calc(100% + 17px); width: calc(100% - 76px); border-top: 1px dashed var(--line) }
+    .steps li + li::before { content:""; position:absolute; top:21px; left:calc(42px + 16px - 100% - var(--column-gap)); right:calc(100% + 16px); border-top:1px dashed var(--line) }
     .steps strong { display: grid; place-items: center; width: 42px; height: 42px; color: var(--accent); background: var(--paper); border: 1px solid var(--line); border-radius: 50%; font-variant-numeric: tabular-nums }
-    .steps h3 { margin: 17px 0 9px; color: var(--ink) }
+    .steps h3 { margin-top:8px; color:var(--ink) }
+    .steps li > div { display:flex; flex-wrap:wrap; column-gap:16px }
     .download-heading { flex-wrap: wrap }
-    .download-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px; margin-top: 35px }
+    .download-grid { display: grid; grid-template-columns: 1.1fr 1fr; align-items: start; gap: 28px; margin-top: 35px }
     .packages, .brew { display: flex; flex-direction: column; padding: 28px; background: var(--paper); border: 1px solid var(--line); border-radius: 20px }
-    .download-grid .guide { align-self: flex-start; margin-top: auto; padding-top: 13px }
+    .download-grid .guide { align-self: flex-start; margin-top: 8px; min-height: 44px }
     .systems { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px }
     .arch { margin: 18px 0; font-size: 14px; gap: 14px; flex-wrap: wrap }
     .arch-field { position: relative; flex: 1 1 210px }
-    #arch { display: block; appearance: none; width: 100%; padding: 8px 40px 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper) }
+    #arch { display: block; appearance: none; width: 100%; min-height: 44px; padding: 8px 40px 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper) }
     #arch:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
     .arch-field::after {
       content: ""; position: absolute; top: 50%; right: 16px; width: 7px; height: 7px;
@@ -171,15 +178,16 @@
     .asset div { flex: 1 1 200px }
     .asset b { display: block; font-size: 16px; overflow-wrap: anywhere }
     .asset small { display: block; color: var(--muted); font-size: 13px }
-    .asset .btn { min-height: 39px; font-size: 14px; padding: 8px 13px }
+    .asset .btn { min-height: 44px; font-size: 14px; padding: 8px 13px }
     .brew { background: #0a1d35; color: #f0f8ff; border-color: #1d3c60 }
     .brew .guide { color:#8cd8ff }
     .brew .ic { color:#8cd8ff }
     .brew .row { justify-content: start }
-    .brew .row img { display: block }
-    .brew .command { flex-wrap: nowrap; justify-content: space-between; padding: 10px 11px 10px 15px; background:#041328; border:1px solid #294361; border-radius:10px }
-    .command code { font: 13px/1.65 ui-monospace, "SFMono-Regular", Consolas, monospace; overflow-wrap: anywhere; color:#cbebff }
-    .copy { color: white; background:#183253; font-size:13px; flex:none }
+    .brew .row a { display: grid; place-items: center; flex: none; width: 44px; height: 44px }
+    .brew .command { flex-wrap: wrap; gap: 8px; padding: 8px 8px 8px 12px; background:#041328; border:1px solid #294361; border-radius:10px }
+    .command code { flex: 1 1 23ch; font: 13px/1.65 ui-monospace, "SFMono-Regular", Consolas, monospace; overflow-wrap: anywhere; color:#cbebff }
+    .command code span { display: inline-block; max-width: 100%; vertical-align: top }
+    .copy { color: white; background:#183253; font-size:13px; flex:none; margin-left: auto }
     .copy:hover { background:#235089 }
     .brew p.label { margin:18px 0 7px; font-size: 13px; color:#bbd2ec }
     .notice .guide { margin: 0 0 0 4px }
@@ -187,27 +195,28 @@
     .asset + .asset { padding-top: 14px }
     .asset:last-child { padding-bottom: 5px }
     .copy-feedback { margin-left: 10px; color: #98ebde }
-    .notice { display:flex; gap:12px; margin-top:22px; font-size:14px; align-items: baseline }
-    .privacy { padding: clamp(28px,4vw,58px); border-radius:24px; background:linear-gradient(105deg,var(--tint),var(--wash)); display:grid; grid-template-columns: .85fr 1.15fr; gap:34px; border:1px solid var(--line) }
-    .privacy p + p { margin-top:10px }
+    .notice { margin-top:24px; font-size:14px }
+    .privacy { padding: clamp(24px,4vw,56px); border-radius:24px; background:linear-gradient(105deg,var(--tint),var(--wash)); display:grid; grid-template-columns: .85fr 1.15fr; gap:32px; border:1px solid var(--line) }
+    .privacy p + p { margin-top:12px }
     .faq { display:grid; grid-template-columns: .72fr 1.28fr; gap:7%; padding-top:80px }
     details { border-bottom:1px solid var(--line) }
-    summary { font-weight:640; list-style:none; display:flex; gap:15px; justify-content:space-between; align-items:center; padding:20px 0; line-height:1.45 }
+    summary { font-weight:640; list-style:none; display:flex; gap:16px; justify-content:space-between; align-items:center; padding:20px 0; line-height:1.45 }
+    summary:hover, details[open] summary { color:var(--accent) }
     summary::-webkit-details-marker { display:none }
-    summary::after { content:"+"; color:var(--accent); font-size:23px; line-height:1; font-weight:400 }
+    summary::after { content:"+"; color:var(--accent); font-size:23px; line-height:1; font-weight:400; flex:0 0 16px; text-align:center }
     details[open] summary::after { content:"−" }
-    details p { padding:0 25px 20px 0 }
+    details p { padding:0 32px 20px 0 }
     footer { border-top:1px solid var(--line); padding-block:32px; color:var(--muted); font-size:14px }
-    footer .row, footer nav { display:flex; align-items:center; gap:20px; flex-wrap:wrap }
+    footer .row, footer nav { display:flex; align-items:center; gap:8px 24px; flex-wrap:wrap }
+    footer nav a { display:flex; align-items:center; min-height:44px; min-width:44px }
     footer .brand { font-size:16px; color:var(--ink) }
     footer .brand img { width:35px; height:35px }
     @media (max-width: 1080px) {
       .wrap { width:92% }
       .hero { gap: 3%; grid-template-columns: 1fr 1.08fr }
-      .feature-grid { gap: 32px }
+      .feature-grid, .steps { --column-gap:32px }
       .brand { font-size:16px }
       .navlinks { gap:17px; font-size:14px }
-      .lab .caption span { font-size:13px }
       .download-grid { grid-template-columns:1fr 1fr; gap:17px }
       .packages,.brew { padding:18px }
     }
@@ -215,7 +224,7 @@
       :root { --bar: 66px }
       .wrap { width:min(90%,740px) }
       .tools .menu { display:inline-flex }
-      .navlinks { display:none; position:absolute; top:100%; inset-inline:0; padding:10px 5% 20px; background:var(--bg); border-bottom:1px solid var(--line); box-shadow:var(--shadow) }
+      .navlinks { display:none; position:absolute; top:100%; inset-inline:0; max-height:calc(100dvh - var(--bar)); overflow-y:auto; padding:8px max(5%, (100% - 740px) / 2) 16px; background:var(--bg); border-bottom:1px solid var(--line); box-shadow:var(--shadow) }
       .navlinks.open { display:grid; gap:0 }
       .navlinks a { padding:12px 0; font-size:16px }
       .hero { grid-template-columns:1fr; gap:36px; padding:44px 0 }
@@ -224,60 +233,69 @@
       .action, .platforms { justify-content:center }
       .feature-grid { grid-template-columns:repeat(2,1fr) }
       .download-grid,.faq { grid-template-columns:1fr; gap:24px }
-      .privacy { grid-template-columns:1fr; gap:18px }
-      .steps { gap:23px }
-      .steps li + li::before { right:calc(100% + 9px) }
+      .privacy { grid-template-columns:1fr; gap:16px }
+      .tag, .faq .guide, .topbar .brand { min-height:44px }
+      .steps { --column-gap:24px }
+      .steps h3 { font-size:19px }
+      .notice .guide { display:flex; width:fit-content; min-height:44px; margin:4px 0 0 }
+      .feature-grid .guide, .steps .guide, .privacy .guide, footer .brand { min-height:44px }
+      footer .row { flex-direction:column; align-items:flex-start }
     }
     @media (max-width: 620px) {
       .wrap { width:calc(100% - 36px) }
+      .topbar .wrap { gap:6px }
+      .navlinks { padding-inline:18px }
       .topbar .brand { font-size:14px; gap:6px; text-wrap:balance; line-height:1.18 }
       .topbar .brand img { width:39px; height:39px }
-      .tools { gap:1px; font-size:13px }
-      .tools button { min-width:36px; padding:0 6px }
+      .tools { gap:1px }
       .tools a,.tools button .globe { display:none }
       h1, :lang(zh-CN) h1 { font-size:clamp(32px,9.8vw,46px); margin:19px 0 14px }
       .lead { font-size:16px; line-height:1.65 }
-      .hero { padding:34px 0 38px; gap:29px }
-      .action { gap:8px; margin:22px 0 19px }
+      .hero { padding:32px 0 40px; gap:32px }
+      .action { gap:8px; margin:24px 0 16px }
       .action .btn { padding:9px 12px; font-size:14px; min-height:45px; gap:7px }
-      .platforms { font-size:12px; gap:14px }
+      .platforms { font-size:13px; gap:14px }
       .lab { padding:0 9px 10px; border-radius:17px }
-      .lab .bar { height:45px }
+      .lab .bar { height:50px }
       .lab h2 { font-size:14px }
       .picture { aspect-ratio:1.38 }
-      .caption { bottom:11px; left:12px; right:10px }
-      .caption b { font-size:16px }
-      .lab .caption span { font-size:12px }
+      .picture::after { content:none }
+      .caption { position:static; margin:12px 4px 0; color:var(--ink); text-shadow:none }
+      .caption b { font-size:17px }
+      .caption span { line-height:1.5; color:var(--muted) }
       .photo-status,.compare { top:9px; right:9px }
-      .switches { gap:5px; margin-top:9px }
+      .switches { gap:6px; margin-top:12px }
       .switches button, .os { font-size:13px; padding:5px; gap:4px }
-      .demo-note { font-size:12px }
-      .feature-grid, .steps { grid-template-columns:1fr; margin-top:24px; gap:18px }
-      .steps li { display:grid; grid-template-columns:42px 1fr; gap:4px 14px }
-      .steps strong { grid-row:span 2 }
-      .steps h3 { margin:5px 0 0 }
+      .feature-grid, .steps { grid-template-columns:1fr; margin-top:24px; gap:16px }
+      .steps li { grid-row:auto; grid-template-rows:auto; grid-template-columns:42px 1fr; gap:8px 16px }
+      .steps strong { grid-row:1 / span 3 }
       .steps li + li::before { display:none }
-      .section { padding-block:50px }
+      .section { padding-block:48px }
       h2 { font-size:28px }
-      .feature-grid article { padding-top:18px }
-      .feature-grid article > .ic { margin-bottom:8px }
-      .faq { padding-top:52px }
-      footer nav { gap:12px 18px }
+      .feature-grid article { padding-top:16px }
+      .feature-grid article > .ic { margin-bottom:0 }
+      .faq { padding-top:48px }
+      footer nav { display:grid; grid-template-columns:repeat(2,1fr); width:100%; gap:0 16px }
       .arch { gap:7px }
       .packages,.brew { padding:14px }
       .packages .os { flex-direction:column }
       .packages .os .ic { width:18px; height:18px }
-      .notice { gap:8px; font-size:13px }
+      .notice { font-size:13px }
+    }
+    @media (max-width: 374px) {
+      .caption { min-height:68px; display:flex; flex-direction:column; justify-content:center }
     }
     @media (max-width: 364px) {
+      .topbar .wrap { width:calc(100% - 20px); gap:4px }
+      .topbar .brand img { width:32px; height:32px }
       .action .btn { flex:1 0 100% }
       .switches button { flex-direction:column; gap:2px }
       .copy span { display:none }
-      .copy { min-width:34px }
-      .tools button { min-width:32px }
+      .brew .command { gap: 6px; padding: 8px }
     }
     @media (prefers-reduced-motion: reduce) {
       :root { scroll-behavior:auto }
+      .beam { display:none }
       *, *::before, *::after { transition:none !important; animation:none !important }
     }
   </style>
@@ -350,24 +368,26 @@
             <h2 id="demoTitle"><svg class="ic layers" aria-hidden="true"><use href="#i-layers"/></svg><span data-i18n="demo">Interactive demo</span></h2>
             <button class="reset" id="reset"><svg class="ic" aria-hidden="true"><use href="#i-reset"/></svg><span data-i18n="reset">Reset</span></button>
           </div>
-          <div class="picture">
-            <img src="assets/watermark-demo.webp" alt="Sunlit peaks reflected in a blue mountain lake" width="1536" height="1024" fetchpriority="high">
-            <div class="photo-status"><svg class="ic image" aria-hidden="true"><use href="#i-image"/></svg><span id="badge">Original</span></div>
-            <div class="compare" role="group" aria-label="View sample" data-label="preview" hidden>
-              <button data-view="original" aria-pressed="false" data-i18n="original">Original</button>
-              <button data-view="edited" aria-pressed="true" data-i18n="edited">Edited</button>
-            </div>
-            <div class="boat" hidden>
-              <svg viewBox="0 0 120 100" width="100%" height="100%" aria-hidden="true">
-                <ellipse cx="62" cy="78" rx="42" ry="2.5" fill="#032443" opacity=".4"/>
-                <path d="M25 69h73l-11 8H36Z" fill="#682925"/>
-                <path d="M23 68h76l-4 3H27Z" fill="#fff3dc"/>
-                <path d="M61 12v56" stroke="#422c23" stroke-width="2"/>
-                <path d="M58 16 29 64h29Z" fill="#f8ece0"/>
-                <path d="M64 21Q88 48 91 64H64Z" fill="#fa5d35"/>
-                <path d="M62 12h14l-14 5Z" fill="#d4381e"/>
-                <path d="M36 81h52m-49 4h42m-35 5h26" opacity=".5" stroke="#f5c9ad" stroke-width="2"/>
-              </svg>
+          <div class="preview">
+            <div class="picture">
+              <img src="assets/watermark-demo.webp" alt="Sunlit peaks reflected in a blue mountain lake" width="1536" height="1024" fetchpriority="high">
+              <div class="photo-status"><svg class="ic image" aria-hidden="true"><use href="#i-image"/></svg><span id="badge">Original</span></div>
+              <div class="compare" role="group" aria-label="View sample" data-label="preview" hidden>
+                <button data-view="original" aria-pressed="false" data-i18n="original">Original</button>
+                <button data-view="edited" aria-pressed="true" data-i18n="edited">Edited</button>
+              </div>
+              <div class="boat" hidden>
+                <svg viewBox="0 0 120 100" width="100%" height="100%" aria-hidden="true">
+                  <ellipse cx="62" cy="78" rx="42" ry="2.5" fill="#032443" opacity=".4"/>
+                  <path d="M25 69h73l-11 8H36Z" fill="#682925"/>
+                  <path d="M23 68h76l-4 3H27Z" fill="#fff3dc"/>
+                  <path d="M61 12v56" stroke="#422c23" stroke-width="2"/>
+                  <path d="M58 16 29 64h29Z" fill="#f8ece0"/>
+                  <path d="M64 21Q88 48 91 64H64Z" fill="#fa5d35"/>
+                  <path d="M62 12h14l-14 5Z" fill="#d4381e"/>
+                  <path d="M36 81h52m-49 4h42m-35 5h26" opacity=".5" stroke="#f5c9ad" stroke-width="2"/>
+                </svg>
+              </div>
             </div>
             <div class="caption" aria-live="polite" aria-atomic="true"><b>Mountain Lake</b><span>Try embedding a private note in this photo.</span></div>
           </div>
@@ -431,21 +451,25 @@
           <li>
             <strong>01</strong>
             <h3 data-i18n="choose">Choose your media</h3>
-            <div><p data-i18n="chooseText">In Encode, select photos, videos or a folder. Choose a separate folder for the finished files.</p>
-              <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Image-Encoding" data-wiki="Image-Encoding"><span data-i18n="imgGuide">Image tutorial</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>　<a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Video-Encoding" data-wiki="Video-Encoding"><span data-i18n="videoGuide">Video tutorial</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            <p data-i18n="chooseText">In Encode, select photos, videos or a folder. Choose a separate folder for the finished files.</p>
+            <div>
+              <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Image-Encoding" data-wiki="Image-Encoding"><span data-i18n="imgGuide">Image tutorial</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+              <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Video-Encoding" data-wiki="Video-Encoding"><span data-i18n="videoGuide">Video tutorial</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
             </div>
           </li>
           <li>
             <strong>02</strong>
             <h3 data-i18n="write">Set a message and key</h3>
-            <div><p data-i18n="writeText">Enter a short note. For your first image, keep Mode A and the default strength, then start encoding.</p>
+            <p data-i18n="writeText">Enter a short note. For your first image, keep Mode A and the default strength, then start encoding.</p>
+            <div>
               <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Key-Management" data-wiki="Key-Management"><span data-i18n="keyGuide">Choosing a key</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
             </div>
           </li>
           <li>
             <strong>03</strong>
             <h3 data-i18n="save">Check the result</h3>
-            <div><p data-i18n="saveText">Decode the output with its key. Archive the key and evidence manifest separately from the media you send.</p>
+            <p data-i18n="saveText">Decode the output with its key. Archive the key and evidence manifest separately from the media you send.</p>
+            <div>
               <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Tamper-Detection" data-wiki="Tamper-Detection"><span data-i18n="verifyGuide">Reading results</span><svg class="ic arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
             </div>
           </li>
@@ -485,17 +509,17 @@
           </div>
           <p class="label"><span data-i18n="install">Install</span><span id="installFeedback" class="copy-feedback" role="status"></span></p>
           <div class="command">
-            <code>brew install --cask selfemo/tap/privacy-watermark-codec</code>
+            <code>brew install --cask <span>selfemo/tap/<span>privacy-watermark-codec</span></span></code>
             <button class="copy" aria-controls="installFeedback" data-label="copy" aria-label="Copy"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="copy">Copy</span></button>
           </div>
           <p class="label"><span data-i18n="upgrade">Upgrade</span><span id="upgradeFeedback" class="copy-feedback" role="status"></span></p>
           <div class="command">
-            <code>brew upgrade --cask selfemo/tap/privacy-watermark-codec</code>
+            <code>brew upgrade --cask <span>selfemo/tap/<span>privacy-watermark-codec</span></span></code>
             <button class="copy" aria-controls="upgradeFeedback" data-label="copy" aria-label="Copy"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="copy">Copy</span></button>
           </div>
           <p class="label"><span data-i18n="uninstall">Uninstall</span><span id="uninstallFeedback" class="copy-feedback" role="status"></span></p>
           <div class="command">
-            <code>brew uninstall --cask selfemo/tap/privacy-watermark-codec</code>
+            <code>brew uninstall --cask <span>selfemo/tap/<span>privacy-watermark-codec</span></span></code>
             <button class="copy" aria-controls="uninstallFeedback" data-label="copy" aria-label="Copy"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="copy">Copy</span></button>
           </div>
           <a class="guide" href="https://github.com/SELFEMO/homebrew-tap/blob/main/Casks/privacy-watermark-codec.rb"><span data-i18n="tap">Check the version in the tap</span><svg class="ic external" aria-hidden="true"><use href="#i-external"/></svg></a>
@@ -542,7 +566,7 @@
       <nav>
         <a data-wiki="Getting-Started" href="https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started" data-i18n="wiki">Wiki</a>
         <a href="https://github.com/SELFEMO/privacy_watermark_codec" data-i18n="source">Source code</a>
-        <a href="https://github.com/SELFEMO/privacy_watermark_codec/releases">Releases</a>
+        <a href="https://github.com/SELFEMO/privacy_watermark_codec/releases" data-i18n="releases">GitHub Releases</a>
         <a href="https://github.com/SELFEMO/privacy_watermark_codec/issues" data-i18n="issues">Report an issue</a>
         <a href="#top" data-i18n="back">Back to top</a>
       </nav>
@@ -584,9 +608,9 @@
         "tryDemo": "Try embedding a private note in this photo.",
         "added": "Embedded",
         "embedTitle": "Watermark embedded",
-        "embedHint": "The photo looks the same. Decode it to read the note.",
+        "embedHint": "The photo looks unchanged. Try Decode.",
         "read": "Decoded",
-        "decodedTitle": "Message recovered with the sample key",
+        "decodedTitle": "Decoded with the sample key",
         "note": "© SELFEMO · Mountain Lake · PWC-2026-001",
         "change": "One region changed",
         "changeHint": "A sailboat was added. The note is still readable.",
@@ -628,15 +652,18 @@
         "pick": "Select your desktop system and processor to narrow the list.",
         "selectMac": "On your Mac, check About This Mac for Apple silicon or Intel.",
         "recommended": "Recommended",
-        "noMatch": "No matching installer in this release. Try another selection or browse all releases.",
+        "noMatch": "No installer matches this selection. Try another system or processor.",
         "empty": "This release has no desktop installers attached.",
-        "unavailable": "Could not load the latest release. Visit GitHub for available downloads.",
+        "unavailable": "Could not load the latest release from GitHub.",
         "browse": "Browse all releases",
         "download": "Download",
         "unknown": "Architecture unspecified",
-        "macHelp": "Open the DMG and drag the app into Applications.",
-        "winHelp": "Choose one installer and follow its prompts.",
-        "linuxHelp": "Use DEB for Debian or Ubuntu, RPM for Fedora, or run the AppImage directly.",
+        "dmgHelp": "Open the DMG and drag the app into Applications.",
+        "pkgHelp": "Open the PKG and follow the prompts.",
+        "winHelp": "Run the installer and follow the prompts.",
+        "appimageHelp": "Make the AppImage executable before running it.",
+        "debHelp": "Use DEB for Debian or Ubuntu.",
+        "rpmHelp": "Use RPM for Fedora.",
         "brew": "Homebrew for macOS and Linux",
         "install": "Install",
         "upgrade": "Upgrade",
@@ -753,15 +780,18 @@
         "pick": "选择桌面系统及处理器，查看匹配的安装包。",
         "selectMac": "请在 Mac 的「关于本机」中查看是 Apple 芯片还是 Intel 处理器。",
         "recommended": "推荐",
-        "noMatch": "这个发行版没有与当前选择匹配的安装包。请切换选项或查看全部发行版。",
+        "noMatch": "没有匹配的安装包，请切换系统或处理器。",
         "empty": "该发行版暂未附带桌面安装包。",
-        "unavailable": "暂时无法读取最新发行版，请前往 GitHub 查看可用下载。",
+        "unavailable": "暂时无法从 GitHub 读取最新发行版。",
         "browse": "查看全部发行版",
         "download": "下载",
         "unknown": "架构未标明",
-        "macHelp": "打开 DMG，将应用拖到「应用程序」。",
-        "winHelp": "选择一个安装包，按向导完成安装。",
-        "linuxHelp": "Debian、Ubuntu 选 DEB，Fedora 选 RPM，也可直接运行有执行权限的 AppImage。",
+        "dmgHelp": "打开 DMG，将应用拖到「应用程序」。",
+        "pkgHelp": "打开 PKG，按向导完成安装。",
+        "winHelp": "运行安装包，按向导完成安装。",
+        "appimageHelp": "请先给 AppImage 添加执行权限，再运行它。",
+        "debHelp": "Debian 或 Ubuntu 请选择 DEB。",
+        "rpmHelp": "Fedora 请选择 RPM。",
         "brew": "macOS 和 Linux 的 Homebrew 安装",
         "install": "安装",
         "upgrade": "升级",
@@ -917,20 +947,32 @@
       const list = $('#assets')
       list.replaceChildren()
       const status = $('#releaseStatus')
+      const notice = $('.notice')
+      notice.hidden = true
       if (!release) {
         status.textContent = t(release === null ? 'loading' : 'unavailable')
         return
       }
       const matches = release.installers.filter(file =>
         (!selectedOS || file.os === selectedOS) && (selectedArch === 'all' || file.arch === selectedArch))
+      notice.hidden = !matches.some(file => file.os === 'macos')
       const rank = file => formats[file.os].indexOf(file.format)
       matches.sort((a,b) => a.os.localeCompare(b.os) || a.arch.localeCompare(b.arch) || rank(a) - rank(b))
       if (!matches.length) {
         status.textContent = t(release.installers.length ? 'noMatch' : 'empty')
         return
       }
-      const help = { macos: 'macHelp', windows: 'winHelp', linux: 'linuxHelp' }
-      status.textContent = t(!selectedOS ? 'pick' : selectedOS === 'macos' && selectedArch === 'all' ? 'selectMac' : help[selectedOS])
+      if (!selectedOS) {
+        status.textContent = t('pick')
+      } else if (selectedOS === 'windows') {
+        status.textContent = t('winHelp')
+      } else {
+        const hints = formats[selectedOS]
+          .filter(format => matches.some(file => file.format === format))
+          .map(format => t(format + 'Help'))
+        if (selectedOS === 'macos' && selectedArch === 'all') hints.unshift(t('selectMac'))
+        status.textContent = hints.join(language === 'zh' ? '' : ' ')
+      }
       let recommended = false
       for (const file of matches) {
         const row = document.createElement('div')
