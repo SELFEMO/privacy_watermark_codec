@@ -29,7 +29,6 @@ cask "privacy-watermark-codec" do
       run "ar", args: ["x", package, "data.tar.gz"], chdir: "."
       run "tar", args: ["xf", "data.tar.gz"], chdir: "."
       remove [package, "data.tar.gz"]
-      move "usr/lib/Privacy Watermark Codec/vendor", "usr/bin/vendor"
       inreplace desktop, "/usr/bin/privacy-watermark-codec", '"{{staged_path}}/usr/bin/privacy-watermark-codec"'
       inreplace desktop, "Icon=com.privacywatermark.codec", "Icon={{staged_path}}/#{icon}"
     end

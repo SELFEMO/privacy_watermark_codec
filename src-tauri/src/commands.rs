@@ -58,8 +58,19 @@ pub async fn open_encode_output(output_root: PathBuf) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let mut command = Command::new("xdg-open");
 
-    let mut child = command.arg(output_root).spawn().map_err(|error| error.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || child.wait());
+    command.arg(output_root);
+    #[cfg(target_os = "windows")]
+    command.spawn().map_err(|error| error.to_string())?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let status = tauri::async_runtime::spawn_blocking(move || command.status())
+            .await
+            .map_err(|error| format!("后台任务异常终止：{error}"))?
+            .map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err(format!("打开编码输出目录失败：{status}"));
+        }
+    }
     Ok(())
 }
 
@@ -740,7 +751,7 @@ fn decode_media_blocking(
         let item_result: Result<DecodeItemResult, String> = if let Some(error) = input_error {
             Err(error)
         } else {
-            match media_type {
+            let decoded = match media_type {
                 MediaType::Image => {
                     emit_file_progress(
                         &app,
@@ -902,7 +913,6 @@ fn decode_media_blocking(
                     sync_registration: Some(report.sync_registration),
                 })
                 .map_err(|error| {
-                    error!(input = %input.display(), %error, "图片解码失败");
                     error_code = Some(decode_error_code(&error).into());
                     if let CoreError::ImageTooLarge { pixels, limit } = &error {
                         image_pixels = Some(ImagePixels { actual: *pixels, limit: *limit });
@@ -955,7 +965,6 @@ fn decode_media_blocking(
                     sync_registration: report.sync_registration,
                 })
                 .map_err(|error| {
-                    error!(input = %input.display(), %error, "视频解码失败");
                     if error == CoreError::RecoveryTimeout.to_string() {
                         error_code = Some("recovery_timeout".into());
                     } else if error == CoreError::Cancelled.to_string() {
@@ -963,7 +972,14 @@ fn decode_media_blocking(
                     }
                     error
                 }),
+            };
+            if let Err(error) = &decoded {
+                if error_code.as_deref() == Some("cancelled") {
+                    return Err(error.clone());
+                }
+                error!(input = %input.display(), ?media_type, %error, "媒体解码失败");
             }
+            decoded
         };
 
         // 单个文件的水印损坏、密钥不匹配或格式异常不应中止整批任务；保留失败条目后继续，用户才能看到每一张图片的独立结论。

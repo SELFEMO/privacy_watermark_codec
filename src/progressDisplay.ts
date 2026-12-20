@@ -55,6 +55,8 @@ const replacements: Array<[RegExp, string]> = [
   [/已运行\s*(\d+)\s*秒/g, "elapsed $1s"],
   [/已生成\s*(\d+)\s*帧/g, "$1 frame(s) generated"],
   [/任务已取消/g, "Task cancelled"],
+  [/编码输出目录不存在或不是绝对路径/g, "The output folder does not exist or its path is not absolute."],
+  [/打开编码输出目录失败：(.+)/g, "Could not open the output folder ($1)."],
   [/后台任务异常终止[:：]\s*/g, "Background task terminated unexpectedly: "],
   [/请至少选择一个待解码媒体文件/g, "Select at least one media file to decode"],
   [/请至少选择一个待编码媒体文件/g, "Select at least one media file to encode"],

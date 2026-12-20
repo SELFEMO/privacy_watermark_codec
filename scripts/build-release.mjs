@@ -634,7 +634,7 @@ async function packageMacApp(work, includeDmg) {
   } finally {
     await run("diskutil", ["eject", mount]);
   }
-  renameSync(compressed, output);
+  cpSync(compressed, output);
 }
 
 function patchTauriResourcesForTarget(platform) {
