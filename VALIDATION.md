@@ -295,3 +295,39 @@ npm.cmd run tauri:build:windows:all -- --keep-release
 - 分别点击自定义窗口按钮，均观察到“最大化 → 还原窗口 → 最大化”的状态变化。点击关闭后窗口消失，两个进程的退出码均为 `0`。
 
 本轮覆盖 x64 包内程序的启动及窗口交互。未执行安装向导、系统注册、升级或卸载，也未复测 ARM64、媒体编解码或签名。
+
+## Linux x64 Homebrew Cask 2.0.1
+
+2026-12-25，在 Ubuntu 26.04.1 LTS（x86_64、GNOME）上使用 Homebrew 7.0.22，完成了 [2.0.1 正式版](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1) 的 Cask 安装、桌面启动、诊断和正常关闭。测试使用 [Tap 提交 `e9c49b1` 的配方](https://github.com/SELFEMO/homebrew-tap/blob/e9c49b195ed8fcc54483a23da0bf9c053b81213d/Casks/privacy-watermark-codec.rb)。该发行包包含三项媒体工具。后续源码构建改用自编译的 `ffmpeg` 和 `ffprobe`，本记录只覆盖上述发行包。
+
+### 安装与桌面入口
+
+先通过 `brew fetch --cask selfemo/tap/privacy-watermark-codec` 下载并校验发行附件。APT 预检仅列出原有的 `privacy-watermark-codec`。随后通过 Ubuntu PackageKit 卸载系统 DEB，保留用户数据，确认原有程序和系统桌面入口已移除，再以普通用户执行以下命令。
+
+```bash
+brew install --cask selfemo/tap/privacy-watermark-codec
+brew list --cask --versions privacy-watermark-codec
+desktop-file-validate ~/.local/share/applications/com.privacywatermark.codec.desktop
+gtk-launch com.privacywatermark.codec
+```
+
+| 检查项 | 实机结果 |
+| --- | --- |
+| 下载附件 | `privacy-watermark-codec-linux-x64.deb`，包头为 `2.0.1 amd64`，SHA-256 为 `a2d0cf3dd02197c0c2b1d8417db6475836ebbf0ad0f7a8a6e0f21ce018ade455`，与配方一致 |
+| 安装 | 安装命令退出码为 `0`，Homebrew 列出 `privacy-watermark-codec 2.0.1`。本机内核提供 Landlock ABI 8，Homebrew 提示完整网络限制需要 ABI 10，并应用了内核支持的限制 |
+| 桌面入口 | `desktop-file-validate` 退出码为 `0`，GIO 可列出该应用。GTK 成功加载 512 × 512 PNG，文件摘要与项目图标一致 |
+| 启动与关闭 | 从源码目录 `src-tauri/` 通过桌面入口启动。进程来自 Cask 目录下的 `usr/bin/privacy-watermark-codec`，点击关闭后正常退出 |
+
+### FFmpeg 诊断
+
+本机 Cask 根目录为 `/home/linuxbrew/.linuxbrew/Caskroom/privacy-watermark-codec/2.0.1/`。通过 AT-SPI 打开实际应用的「诊断」页，页面显示「运行时可用」和 `linux_x64`。`strace` 记录显示，应用读取该根目录下的 `usr/lib/Privacy Watermark Codec/vendor/ffmpeg/manifest.json`，执行同目录 `linux_x64/` 下的三个工具。未观察到从源码、当前工作目录或系统 `PATH` 加载 FFmpeg。
+
+三个工具均报告版本 `n8.1.2-3-gdba917bab5-20260629`，清单的许可分类为 `GPL-3.0-or-later-build-check-required`。逐项核对结果如下，清单、诊断页的期望值与实际值、独立计算的文件摘要均一致。
+
+| 工具 | SHA-256 |
+| --- | --- |
+| `ffmpeg` | `ebec41de068a0af37ec5ce5537a4948e2aec4d344388b342a1a01abcea8d82c6` |
+| `ffprobe` | `1482ecc11ac3cfff28f8ddc6d7ce3384693678f251b1a261979382d87abf39c2` |
+| `ffplay` | `3e3bbfb590514302dedc64ebe8cbb887710345f71b80cca7cb6827c0e418c06d` |
+
+本轮未验证 Linux ARM64 真机、跨版本升级、Cask 卸载或实际媒体编解码。图标检查覆盖桌面入口和 GTK 加载，未单独目视检查 GNOME Dock 渲染。

@@ -370,6 +370,7 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 | Windows ARM64 | 2.0.1 NSIS 在 Windows 11 x64 上交叉构建通过 | 静态检查确认包内主程序及 `ffmpeg`、`ffprobe`、`ffplay` 均为 ARM64。尚未在 ARM64 真机上验证安装和启动。 |
 | macOS ARM64 | 1.0.3 打包与原生启动通过 | 在 macOS 27.2.1 上生成 APP 和 DMG，直接从挂载的镜像在 Apple Silicon 上启动并检查主窗口。 |
 | macOS x64 | 1.0.3 打包与 Rosetta 启动通过 | 已生成 Intel 版 APP 和 DMG，在 Apple Silicon 上从挂载的镜像转译启动。尚未在 Intel Mac 真机上验证。 |
+| Linux x64 Homebrew Cask | [2.0.1 实机安装通过](VALIDATION.md#linux-x64-homebrew-cask-201) | Ubuntu 26.04.1、Homebrew 7.0.22。通过桌面入口启动，GTK 加载图标，发行包内三项 FFmpeg 工具的路径、版本和 SHA-256 均已核对。 |
 | Linux x64 / amd64 DEB      | 已验证                      | 安装包可安装并启动；系统安装路径不可写时运行数据会回退到用户数据目录。                                                                     |
 | Linux x64 / amd64 RPM      | 已通过本地转换/安装流程验证 | 安装后可启动；仍建议在原生 RPM 发行版上复核。                                                                                              |
 | Linux x64 / amd64 AppImage | 2.0.1 已打包并启动 | 在 Ubuntu 26.04 x64 上验证了 FFmpeg 哈希、GStreamer `appsink` 和 GTK 键盘无障碍修复。 |
