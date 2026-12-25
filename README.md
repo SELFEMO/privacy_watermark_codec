@@ -363,12 +363,14 @@ A positive project-header scan means an encrypted project watermark may be prese
 
 ## Current validation status
 
+The [Windows NSIS checks on 2026-12-25](VALIDATION.md#windows-nsis-2026-12-25) cover two local builds with the `.key` permission fix and updated npm dependencies. Both still report version 2.0.1. They bundle the project's own builds of `ffmpeg.exe` and `ffprobe.exe` from FFmpeg 8.1.4 and omit `ffplay.exe`. The published 2.0.1 installers are unchanged.
+
 See [macOS 1.0.3 build and launch results](VALIDATION.md#macos-103) for that version’s Mac checks. [VALIDATION.md](VALIDATION.md) records earlier media tests separately. Platform checks apply only to the versions and environments indicated.
 
 | Platform                   | Current status                                 | Notes                                                                                                                                                                       |
 | -------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Windows x64 | 2.0.1 NSIS built on Windows 11 x64 | The development build displayed the main window. Static checks confirmed that the packaged app, `ffmpeg`, `ffprobe`, and `ffplay` are x64. The 2.0.1 installer was not run. Installation, encoding, and decoding passed on earlier versions. |
-| Windows ARM64 | 2.0.1 NSIS cross-compiled on Windows 11 x64 | Static checks confirmed that the packaged app, `ffmpeg`, `ffprobe`, and `ffplay` are ARM64. Installation and launch on ARM64 hardware remain unverified. |
+| Windows x64 | NSIS installed and tested on Windows 11 x64 | With an empty `PATH` and WebView2 network restrictions, the installed app encoded and decoded a 12-frame video offline and identified frame 6 as missing from a copy. Only the current user had read and delete permissions on the new `.key` file. Direct deletion succeeded. |
+| Windows ARM64 | Cross-built on Windows 11 x64, static checks only | The packaged app, `ffmpeg.exe` and `ffprobe.exe` are ARM64. The tool hashes matched the ARM64 manifest. Installation, launch, media processing and `.key` permissions remain unverified on ARM64 hardware. |
 | macOS ARM64 | 1.0.3 built and launched natively | Built the APP and DMG on macOS 27.2.1. Launched the app from the mounted DMG on Apple silicon and checked the main window. |
 | macOS x64 | 1.0.3 built and launched under Rosetta | Built the Intel APP and DMG. Launched the app from the mounted DMG on Apple silicon. Native Intel hardware remains unverified. |
 | Linux x64 Homebrew Cask | [2.0.1 installed and launched](VALIDATION.md#linux-x64-homebrew-cask-201) | On Ubuntu 26.04.1 with Homebrew 7.0.22, the desktop entry launched the app and GTK loaded its icon. Paths, versions and SHA-256 hashes matched for all three tools in the release. |
@@ -376,6 +378,13 @@ See [macOS 1.0.3 build and launch results](VALIDATION.md#macos-103) for that ver
 | Linux x64 / amd64 RPM      | Verified through local conversion/install flow | Package launches after install; distribution-native RPM testing is still recommended.                                                                                       |
 | Linux x64 / amd64 AppImage | 2.0.1 built and launched | Verified FFmpeg hashes, GStreamer `appsink` and the GTK keyboard accessibility fix on Ubuntu 26.04 x64. |
 | Linux ARM64 | DEB and RPM cross-builds succeeded | Both packages were built on Ubuntu 26.04 x64. Installation and runtime on ARM64 hardware remain unverified. |
+
+### Earlier Windows 2.0.1 checks
+
+| Platform | Earlier build | Results for packages that included `ffplay` |
+| --- | --- | --- |
+| Windows x64 | 2.0.1 NSIS built on Windows 11 x64 | The development build displayed the main window. Static checks confirmed that the packaged app, `ffmpeg`, `ffprobe`, and `ffplay` are x64. The 2.0.1 installer was not run. Installation, encoding, and decoding passed on earlier versions. |
+| Windows ARM64 | 2.0.1 NSIS cross-compiled on Windows 11 x64 | Static checks confirmed that the packaged app, `ffmpeg`, `ffprobe`, and `ffplay` are ARM64. Installation and launch on ARM64 hardware remain unverified. |
 
 ## Security notes
 

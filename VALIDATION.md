@@ -1,6 +1,6 @@
 # 水印恢复与界面优化验证记录
 
-最新的 [Windows 1.0.3](#windows-103) 和 [macOS 1.0.3](#macos-103) 打包与启动验收记录在文末。下方的媒体样本、性能和历史平台结论仅适用于各节记录的版本与环境。
+[Windows NSIS 双架构构建与离线验证（2026-12-25）](#windows-nsis-2026-12-25) 和 [Linux x64 Homebrew Cask 2.0.1](#linux-x64-homebrew-cask-201) 记录在文末。历史打包与启动验收见 [Windows 1.0.3](#windows-103) 和 [macOS 1.0.3](#macos-103)。各节结论仅适用于对应的构建、样本和环境。
 
 ## 交付结果与环境
 
@@ -331,3 +331,65 @@ gtk-launch com.privacywatermark.codec
 | `ffplay` | `3e3bbfb590514302dedc64ebe8cbb887710345f71b80cca7cb6827c0e418c06d` |
 
 本轮未验证 Linux ARM64 真机、跨版本升级、Cask 卸载或实际媒体编解码。图标检查覆盖桌面入口和 GTK 加载，未单独目视检查 GNOME Dock 渲染。
+
+## Windows NSIS 2026-12-25
+
+**Windows x64 安装版通过离线实机验证。ARM64 在同一台 x64 主机上交叉构建，仅通过静态验证。** ARM64 真机的安装、启动、媒体处理和 `.key` 权限均未验证。
+
+本次构建基于 `main` 的 `38e4a38`（含 `8c4ea1f`），并包含当时尚未提交的 [Windows 密钥权限修复](crates/watermark-core/src/keyfile.rs) 和 [npm 依赖更新](package-lock.json)。应用版本号仍为 2.0.1。下表的大小和摘要仅标识这两份本地安装包，已发布的 2.0.1 安装包及历史验收结论保持不变。
+
+### 构建与产物
+
+在 Windows 11 x64（10.0.26300.10253）上使用 Node.js 22.18.0、npm 11.21.1、Cargo 1.96.1 和 MSVC 工具链，通过 `cmd.exe` 依次执行以下命令，退出码均为 `0`。
+
+```cmd
+npm ci
+npm run desktop:build:windows:all
+```
+
+更新锁文件后，`npm audit` 和本次 `npm ci` 均报告 0 个漏洞。两个目标均通过前端类型检查、Vite 7.3.8 生产构建和 Rust release 编译。包内主程序嵌入的 JavaScript 解压后均与本次 `dist` 中的 Vue 3.5.42 前端产物逐字节一致。
+
+| 本地 `release/` 中的 NSIS 安装包 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `privacy-watermark-codec-windows-x64.exe` | 30,508,529 | `15e414d5cbf04a1215a6e07afcfd71f1b1671526a4f4bba3cbe79c76d9a8a6d1` |
+| `privacy-watermark-codec-windows-arm64.exe` | 26,779,072 | `6dbec6c288ad25766f8a52784bacf2ba1fda01e780eee473d17526d46b681581` |
+
+### x64 与 ARM64 包内文件核验
+
+使用 7-Zip 分别解包。两个 NSIS 启动程序均为 x86（`0x014C`），下表按包内各可执行文件的 PE 头判定架构。两份主程序均包含新的 `(R,D)` 权限参数及原有的 `/inheritance:r` 和 `/grant:r`。
+
+| 目标 | 包内文件 | PE Machine | SHA-256 |
+| --- | --- | --- | --- |
+| x64 | `privacy-watermark-codec.exe` | `0x8664` | `b0080d641a88cfe1cb36726ea1c2007780965385516a6d9577f07044d28f2bb2` |
+| x64 | `ffmpeg.exe` | `0x8664` | `eda76b464f74bc0daff3aab98351656bae463527d2be23aa5e0acfaa9cc3a230` |
+| x64 | `ffprobe.exe` | `0x8664` | `f85f3ac0e55e986cbe884101a43f5b851544350cbb066a159c7405a8190cc2e5` |
+| ARM64 | `privacy-watermark-codec.exe` | `0xAA64` | `03c8143f609dfae56dc1b57bdd035651d81f916847e19c5578661d7627cdbd3c` |
+| ARM64 | `ffmpeg.exe` | `0xAA64` | `a5c0a3a0b5a80285e019459bc1a37b753b63170e75ed8ee20171a1c9d1ea3bab` |
+| ARM64 | `ffprobe.exe` | `0xAA64` | `b34161a039505355fa57a530c9406cd2213b563c6a78b8aad6bcc7b87fb3c84b` |
+
+两个安装包随附的媒体工具仅有项目自编译的 `ffmpeg.exe` 和 `ffprobe.exe`（FFmpeg 8.1.4，GPL-3.0-or-later），均不含 `ffplay.exe`。各包的 `vendor/ffmpeg/manifest.json` 仅列出对应目标。工具摘要与目标清单、分发记录和 Git LFS 原件一致，每包的 15 份许可文件均与仓库一致。
+
+[完整对应源码归档](src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz) 保存在安装包外，大小为 195,569,352 字节，SHA-256 为 `b79323b50bdaea7a09047585ceda34dd264ff9b63cc8a139c83acdfd2e367bae`，与两份清单一致。归档内 47 个文件核对通过，其中 8 份上游源码归档与[锁定摘要](scripts/ffmpeg/sources.lock.json)一致。本轮未核验线上 Release 附件。
+
+### x64 安装版离线实机验证
+
+在已安装 WebView2 的主机上，将上表中的 x64 NSIS 安装到独立目录。安装程序退出码为 `0`，主程序和 24 个资源文件均与解包结果逐字节一致。原安装版的程序、媒体工具、注册项和快捷方式均已核对并保留。
+
+离线条件仅用于应用运行阶段。清空应用进程的 `PATH` 后，`where.exe` 找不到 `ffmpeg.exe` 或 `ffprobe.exe`。WebView2 使用无服务监听的回环代理，并限制外部域名解析。主机网络保持开启，对应用及其子进程的 1,489 次连接采样未观察到非回环远端连接。采样无法排除两次采样之间的短暂连接。
+
+「诊断」页显示「运行时可用」和 `windows_x64`。`ffmpeg.exe` 和 `ffprobe.exe` 的实际路径均位于安装目录下的 `vendor/ffmpeg/windows_x64/`，版本均为 8.1.4。页面显示的预期摘要和本机文件摘要均与上表一致，许可证及源码包信息也与包内清单相符。观察到的 9 次媒体工具调用均来自该目录，工具进程的 `PATH` 均为空。
+
+使用内置工具生成一段 1920 × 1080、8 帧/秒、1.5 秒的 H.264 视频，含 AAC 音轨。通过安装版界面选择独立密钥模式编码。成品 12 帧全部通过逐帧回读，最低 RGB PSNR 出现在第 10 帧，实测约 40.000499 dB，界面保留两位小数显示 40.00 dB。帧时间戳、时长和 AAC 音轨均与输入一致，证据清单签名及输入、成品、密钥文件摘要均核对通过。
+
+从成品副本中删除原始第 6 帧，其余 11 帧的 RGB 摘要按顺序与成品对应帧一致，音轨未变。使用同一份新生成的 `.key` 在安装版中解码两份视频。
+
+| 样片 | 有效帧 / 实际帧 | 声明总帧 | 水印正文 | 完整性检测 |
+| --- | ---: | ---: | --- | --- |
+| 完整成品 | 12/12 | 12 | 与输入一致 | 未发现明显篡改，各类异常帧计数均为 0 |
+| 删帧副本 | 11/11 | 12 | 与输入一致 | 检测到修改，部分恢复。删除 1 帧，准确定位到原始第 6 帧 |
+
+### x64 新生成的密钥文件权限
+
+- 解码前后保存的访问控制列表（DACL）逐字节一致。继承已禁用，唯一的允许项对应当前登录用户的 SID。权限掩码为 `0x130089`，在原读取权限 `0x120089` 上仅增加删除权 `0x10000`。
+- 当前用户可读取密钥并完成解码。尝试以写入或追加方式打开密钥均被拒绝。其他账户的权限按 DACL 核对，未切换账户实测。
+- 应用仍在运行时，使用 `del` 直接删除这份 `.key` 成功，全程未修改权限或强制删除。应用正常退出后再次确认文件不存在。该结果仅覆盖本次新生成的独立密钥，未改动已有密钥。

@@ -362,12 +362,14 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 
 ## 当前验证状态
 
+[2026-12-25 验证的 Windows NSIS 安装包](VALIDATION.md#windows-nsis-2026-12-25) 包含 `.key` 权限修复和 npm 依赖更新。这两份本地构建的版本号仍为 2.0.1，随包提供项目自编译的 FFmpeg 8.1.4 工具 `ffmpeg.exe` 和 `ffprobe.exe`，不含 `ffplay.exe`。已发布的 2.0.1 安装包保持不变。
+
 历史 Mac 验收见 [macOS 1.0.3 打包与启动记录](VALIDATION.md#macos-103)。[VALIDATION.md](VALIDATION.md) 单独保留了历史媒体样本与性能数据。各平台结论仅适用于所列版本和环境。
 
 | 平台                       | 当前状态                    | 说明                                                                                                                                       |
 | -------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Windows x64 | 2.0.1 NSIS 在 Windows 11 x64 上构建通过 | 开发版主窗口显示正常。静态检查确认包内主程序及 `ffmpeg`、`ffprobe`、`ffplay` 均为 x64。本次未运行 2.0.1 安装包。早期版本曾通过安装、编码和解码验证。 |
-| Windows ARM64 | 2.0.1 NSIS 在 Windows 11 x64 上交叉构建通过 | 静态检查确认包内主程序及 `ffmpeg`、`ffprobe`、`ffplay` 均为 ARM64。尚未在 ARM64 真机上验证安装和启动。 |
+| Windows x64 | NSIS 在 Windows 11 x64 真机上安装并验证通过 | 清空应用进程的 `PATH` 并限制 WebView2 联网后，安装版完成了 12 帧视频的离线编码和解码，并准确识别出副本中删去的原始第 6 帧。新生成的 `.key` 仅向当前用户授予读取和删除权限，直接删除成功。 |
+| Windows ARM64 | 在 Windows 11 x64 上交叉构建，仅通过静态验证 | 包内主程序、`ffmpeg.exe` 和 `ffprobe.exe` 均为 ARM64，两个工具的哈希与 ARM64 清单一致。尚未在 ARM64 真机上验证安装、启动、媒体处理或 `.key` 权限。 |
 | macOS ARM64 | 1.0.3 打包与原生启动通过 | 在 macOS 27.2.1 上生成 APP 和 DMG，直接从挂载的镜像在 Apple Silicon 上启动并检查主窗口。 |
 | macOS x64 | 1.0.3 打包与 Rosetta 启动通过 | 已生成 Intel 版 APP 和 DMG，在 Apple Silicon 上从挂载的镜像转译启动。尚未在 Intel Mac 真机上验证。 |
 | Linux x64 Homebrew Cask | [2.0.1 实机安装通过](VALIDATION.md#linux-x64-homebrew-cask-201) | Ubuntu 26.04.1、Homebrew 7.0.22。通过桌面入口启动，GTK 加载图标，发行包内三项 FFmpeg 工具的路径、版本和 SHA-256 均已核对。 |
@@ -375,6 +377,13 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 | Linux x64 / amd64 RPM      | 已通过本地转换/安装流程验证 | 安装后可启动；仍建议在原生 RPM 发行版上复核。                                                                                              |
 | Linux x64 / amd64 AppImage | 2.0.1 已打包并启动 | 在 Ubuntu 26.04 x64 上验证了 FFmpeg 哈希、GStreamer `appsink` 和 GTK 键盘无障碍修复。 |
 | Linux ARM64 | DEB 和 RPM 交叉打包成功 | 在 Ubuntu 26.04 x64 上完成打包，尚未在 ARM64 真机上验证安装和运行。 |
+
+### Windows 2.0.1 历史验证
+
+| 平台 | 早期构建 | 含 `ffplay` 的安装包验证记录 |
+| --- | --- | --- |
+| Windows x64 | 2.0.1 NSIS 在 Windows 11 x64 上构建通过 | 开发版主窗口显示正常。静态检查确认包内主程序及 `ffmpeg`、`ffprobe`、`ffplay` 均为 x64。本次未运行 2.0.1 安装包。早期版本曾通过安装、编码和解码验证。 |
+| Windows ARM64 | 2.0.1 NSIS 在 Windows 11 x64 上交叉构建通过 | 静态检查确认包内主程序及 `ffmpeg`、`ffprobe`、`ffplay` 均为 ARM64。尚未在 ARM64 真机上验证安装和启动。 |
 
 ## 安全提醒、
 

@@ -175,7 +175,7 @@ fn restrict_key_file_acl(path: &Path) -> std::io::Result<()> {
             .arg(path)
             .arg("/inheritance:r")
             .arg("/grant:r")
-            .arg(format!("{user}:(R)"))
+            .arg(format!("{user}:(R,D)"))
             .creation_flags(CREATE_NO_WINDOW)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
