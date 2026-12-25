@@ -1,5 +1,5 @@
-import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
@@ -14,8 +14,6 @@ const config = JSON.parse(readFileSync(configPath, "utf8"));
 const releaseOutputDir = join(projectRoot, "release");
 const encodedFfmpegMagic = Buffer.from("PWC_FFMPEG_XOR_V1\n", "utf8");
 const encodedFfmpegXorKey = 0xA5;
-const appImageFfmpegBackupDir = join(projectRoot, "target", ".tauri", "pwc-appimage-ffmpeg-backup");
-const appImageFfmpegLegacyBackupSuffix = ".pwc-appimage-raw";
 const appImageFfmpegEncodedSuffix = ".pwcbin";
 const args = process.argv.slice(2);
 
@@ -81,9 +79,8 @@ function bundleNamesFromText(value) {
 const bundle = requestedBundle || defaultBundleForPlatform();
 const targetTriple = requestedTargetTriple || (process.platform === "linux" ? targetTripleFromArchAlias(process.arch) : null);
 const targetPlatform = targetPlatformFromTriple(targetTriple);
-const windowsBundleDir = targetPlatform?.startsWith("windows_") ? `target/.tauri/ffmpeg/${targetPlatform}` : null;
-const windowsBundleConfig = windowsBundleDir && `${windowsBundleDir}/resources.json`;
-const ffmpegManifestPath = join(projectRoot, windowsBundleDir || "src-tauri/vendor/ffmpeg", "manifest.json");
+if (!targetPlatform) throw new Error(`Unsupported release target: ${targetTriple}`);
+const manifestDir = `target/.tauri/ffmpeg/${targetPlatform}`;
 
 function sanitize(text) {
   // 构建日志中的体积、耗时和包文件名本身就是排错依据；这里不再删除数字，避免把 Vite/RPM/Tauri 输出清空成误导信息。
@@ -248,17 +245,6 @@ function appImagePrerequisiteFailureReason(bundleName) {
   return `Missing AppImage build prerequisite command(s): ${missing.join(", ")}. On Ubuntu/Debian, install them with: sudo apt install patchelf binutils file`;
 }
 
-function ffmpegBinaryEntriesForPlatform(platform) {
-  if (!platform || !existsSync(ffmpegManifestPath)) return [];
-  const manifest = JSON.parse(readFileSync(ffmpegManifestPath, "utf8"));
-  const platformEntry = manifest.platforms?.[platform];
-  if (!platformEntry) return [];
-
-  return [platformEntry.ffmpeg, platformEntry.ffprobe, platformEntry.ffplay]
-    .filter((entry) => entry?.file)
-    .map((entry) => entry.file);
-}
-
 function encodeFfmpegBinaryBytes(bytes) {
   const encoded = Buffer.alloc(encodedFfmpegMagic.length + bytes.length);
   encodedFfmpegMagic.copy(encoded, 0);
@@ -266,70 +252,6 @@ function encodeFfmpegBinaryBytes(bytes) {
     encoded[encodedFfmpegMagic.length + index] = bytes[index] ^ encodedFfmpegXorKey;
   }
   return encoded;
-}
-
-function restorePossiblyStaleAppImageFfmpegFile(filePath, backupPath) {
-  const legacyBackupPath = `${filePath}${appImageFfmpegLegacyBackupSuffix}`;
-  const encodedPath = `${filePath}${appImageFfmpegEncodedSuffix}`;
-  if (!existsSync(filePath) && existsSync(backupPath)) {
-    renameSync(backupPath, filePath);
-  }
-  if (!existsSync(filePath) && existsSync(legacyBackupPath)) {
-    renameSync(legacyBackupPath, filePath);
-  }
-  rmSync(legacyBackupPath, { force: true });
-  rmSync(encodedPath, { force: true });
-}
-
-function prepareAppImageFfmpegResources(platform) {
-  if (process.platform !== "linux" || !platform?.startsWith("linux")) return () => {};
-  if (process.env.PWC_APPIMAGE_RAW_FFMPEG === "1") return () => {};
-
-  const vendorDir = join(projectRoot, "src-tauri", "vendor", "ffmpeg", platform);
-  const backupDir = join(appImageFfmpegBackupDir, platform);
-  mkdirSync(backupDir, { recursive: true });
-  const transformed = [];
-  const restore = () => {
-    for (const item of [...transformed].reverse()) {
-      rmSync(item.encodedPath, { force: true });
-      if (!existsSync(item.rawPath) && existsSync(item.backupPath)) {
-        renameSync(item.backupPath, item.rawPath);
-      } else if (existsSync(item.backupPath)) {
-        rmSync(item.backupPath, { force: true });
-      }
-    }
-  };
-
-  try {
-    for (const fileName of ffmpegBinaryEntriesForPlatform(platform)) {
-      const rawPath = join(vendorDir, fileName);
-      const backupPath = join(backupDir, fileName);
-      restorePossiblyStaleAppImageFfmpegFile(rawPath, backupPath);
-      if (!existsSync(rawPath)) continue;
-
-      const encodedPath = `${rawPath}${appImageFfmpegEncodedSuffix}`;
-      rmSync(backupPath, { force: true });
-      const rawBytes = readFileSync(rawPath);
-      // AppImage 的 linuxdeploy 会扫描 AppDir 中所有 ELF 文件并尝试 patchelf；原始 FFmpeg 必须移到资源通配符目录外，否则备份文件也会被识别为 ELF。
-      // linuxdeploy scans every ELF in the AppDir and tries to patchelf it; raw FFmpeg must be moved outside the resource wildcard directory or even backups will be detected as ELF.
-      renameSync(rawPath, backupPath);
-      // 移动后立即登记，保证写入或 chmod 失败也能恢复原文件。
-      // Register immediately after moving so write or chmod failures also restore the original.
-      transformed.push({ rawPath, backupPath, encodedPath });
-      writeFileSync(encodedPath, encodeFfmpegBinaryBytes(rawBytes));
-      chmodSync(encodedPath, 0o644);
-    }
-  } catch (error) {
-    restore();
-    throw error;
-  }
-
-  if (transformed.length > 0) {
-    console.log("Encoded FFmpeg binaries for AppImage packaging so linuxdeploy will not patch them as ELF files:");
-    for (const item of transformed) console.log(`  ${item.encodedPath}`);
-  }
-
-  return restore;
 }
 
 function readAppImageFailureLog(error) {
@@ -492,88 +414,29 @@ function copyReleaseArtifacts(bundleNames = bundleNamesFromRequest(), snapshots 
   }
 }
 
-function targetFfmpegResourceDirectories(platform) {
-  switch (platform) {
-    case "windows_x64":
-      return ["windows_x64"];
-    case "windows_arm64":
-      return ["windows_arm64"];
-    case "macos_arm64":
-      return ["macos_arm64"];
-    case "macos_x64":
-      return ["macos_x64"];
-    case "macos_amd64":
-      return ["macos_amd64"];
-    case "linux_arm64":
-      return ["linux_arm64"];
-    case "linux_x64":
-      return ["linux_x64"];
-    case "linux_amd64":
-      return ["linux_amd64"];
-    default:
-      return [];
-  }
-}
-
-function platformRuntimeCandidates(platform) {
-  switch (platform) {
-    case "macos_x64":
-    case "macos_amd64":
-      return ["macos_x64", "macos_amd64"];
-    case "linux_x64":
-    case "linux_amd64":
-      return ["linux_x64", "linux_amd64"];
-    default:
-      return platform ? [platform] : [];
-  }
-}
-
-function resolveFfmpegPlatformForBundle(platform) {
-  if (!platform || !existsSync(ffmpegManifestPath)) return platform;
-  const manifest = JSON.parse(readFileSync(ffmpegManifestPath, "utf8"));
-  const platforms = manifest.platforms || {};
-  // 打包资源必须匹配清单中实际存在的 FFmpeg 目录；这样 x64 目标仍能复用 linux_amd64/macos_amd64 兼容目录。
-  // Bundled resources must match the FFmpeg directory actually present in the manifest, so x64 targets can still use linux_amd64/macos_amd64 compatibility folders.
-  return platformRuntimeCandidates(platform).find((candidate) => platforms[candidate]) || platform;
-}
-
-function targetBundleResources(platform) {
-  const common = [
-    "vendor/ffmpeg/manifest.json",
-    "vendor/ffmpeg/LICENSE.txt",
-    "vendor/ffmpeg/README.md",
-    "vendor/ffmpeg/VERSION.txt",
-  ];
-
-  return [
-    ...common,
-    ...targetFfmpegResourceDirectories(platform).map((directory) => `vendor/ffmpeg/${directory}/*`),
-  ];
-}
-
-function isFfmpegResource(entry) {
-  if (typeof entry === "string") {
-    return entry.replace(/\\/g, "/").includes("vendor/ffmpeg/");
-  }
-  return JSON.stringify(entry).includes("vendor/ffmpeg/");
-}
-
 async function verifyMacApp(app) {
   await run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
   await run("codesign", ["-dv", "--verbose=4", app]);
   const cpu = targetPlatform === "macos_arm64" ? "arm64" : "x86_64";
-  await run("lipo", [join(app, "Contents/MacOS", config.mainBinaryName), "-verify_arch", cpu]);
+  const binaries = new Set([join(app, "Contents/MacOS", config.mainBinaryName)]);
   const root = join(app, "Contents/Resources/vendor/ffmpeg");
   const { platforms } = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
-  const platform = platformRuntimeCandidates(targetPlatform).find(key => platforms[key]);
-  for (const { file, sha256 } of Object.values(platforms[platform])) {
-    if (!sha256) continue;
-    const path = join(root, platform, file);
+  for (const { file, sha256 } of Object.values(platforms[targetPlatform])) {
+    const path = join(root, targetPlatform, file);
+    binaries.add(path);
     await run("codesign", ["--verify", "--strict", "--verbose=2", path]);
     if (createHash("sha256").update(readFileSync(path)).digest("hex") !== sha256) {
       throw new Error(`FFmpeg resource digest mismatch: ${path}`);
     }
   }
+  for (const entry of readdirSync(join(app, "Contents"), { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    if (!binaries.has(path) && execFileSync("file", ["-b", path], { encoding: "utf8" }).startsWith("Mach-O")) {
+      binaries.add(path);
+    }
+  }
+  for (const path of binaries) await run("lipo", [path, "-verify_arch", cpu]);
 }
 
 async function packageMacApp(work, includeDmg) {
@@ -593,14 +456,15 @@ async function packageMacApp(work, includeDmg) {
   mkdirSync(dirname(output), { recursive: true });
   mkdirSync(source);
   await run("/usr/bin/ditto", [app, join(source, name)]);
+  // diskutil 按源目录估算容量，背景图和卷图标都需计入。
+  // Include both the background and volume icon when diskutil sizes the image.
+  symlinkSync("/Applications", join(source, "Applications"));
+  mkdirSync(join(source, ".background"));
+  cpSync(join(dirname(configPath), dmg.background), join(source, ".background/background.png"));
+  cpSync(join(dirname(configPath), config.bundle.icon.find(icon => icon.endsWith(".icns"))), join(source, ".background/volume.icns"));
   await run("diskutil", ["image", "create", "from", "--format", "RAW", "--volumeName", productName, source, writable]);
   await run("diskutil", ["image", "attach", "--nobrowse", "--mountPoint", mount, writable]);
   try {
-    symlinkSync("/Applications", join(mount, "Applications"));
-    mkdirSync(join(mount, ".background"));
-    cpSync(join(dirname(configPath), dmg.background), join(mount, ".background/background.png"));
-    cpSync(join(dirname(configPath), config.bundle.icon.find(icon => icon.endsWith(".icns"))), join(mount, ".VolumeIcon.icns"));
-    await run("SetFile", ["-a", "C", mount]);
     const { windowSize, appPosition, applicationFolderPosition } = dmg;
     await run("osascript", ["-e", `tell application "Finder"
       tell disk "${productName}"
@@ -624,6 +488,10 @@ async function packageMacApp(work, includeDmg) {
         delay 2
       end tell
     end tell`]);
+    // 访达保存布局后再启用卷图标。卷内改名不需要另写一份图标。
+    // Apply the volume icon after Finder saves the layout, without copying its data again.
+    renameSync(join(mount, ".background/volume.icns"), join(mount, ".VolumeIcon.icns"));
+    await run("SetFile", ["-a", "C", mount]);
   } finally {
     await run("diskutil", ["eject", mount]);
   }
@@ -635,38 +503,6 @@ async function packageMacApp(work, includeDmg) {
     await run("diskutil", ["eject", mount]);
   }
   cpSync(compressed, output);
-}
-
-function patchTauriResourcesForTarget(platform) {
-  if (!platform) {
-    return () => {};
-  }
-
-  const original = readFileSync(configPath, "utf8");
-  const config = JSON.parse(original);
-  const currentResources = Array.isArray(config.bundle?.resources) ? config.bundle.resources : [];
-  const nonFfmpegResources = currentResources.filter((entry) => !isFfmpegResource(entry));
-  const resources = [...nonFfmpegResources, ...targetBundleResources(platform)];
-
-  if (windowsBundleConfig) {
-    const resourceMap = Object.fromEntries(resources.map((resource) => [
-      resource === "vendor/ffmpeg/manifest.json" ? ffmpegManifestPath : resource,
-      resource.replace(/\/\*$/, "/"),
-    ]));
-    writeFileSync(join(projectRoot, windowsBundleConfig), JSON.stringify({ bundle: { resources: resourceMap } }));
-    return;
-  }
-
-  config.bundle = { ...(config.bundle || {}), resources };
-  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}
-`);
-
-  console.log(`Bundling FFmpeg resources for target platform only: ${platform}`);
-  for (const resource of resources.filter((entry) => isFfmpegResource(entry))) {
-    console.log(`  ${resource}`);
-  }
-
-  return () => writeFileSync(configPath, original);
 }
 
 const nodePath = process.execPath;
@@ -688,34 +524,33 @@ if (process.env.GITHUB_REF_TYPE === "tag" && process.env.GITHUB_REF_NAME?.starts
     process.env.GITHUB_REF_NAME !== `release-v${config.version}`) {
   throw new Error(`Expected a release-v${config.version} tag, got ${process.env.GITHUB_REF_NAME}`);
 }
-if (targetPlatform) {
-  // 发布构建按目标平台校验 FFmpeg，避免交叉构建时误用当前宿主架构。
-  // Release builds validate FFmpeg for the target platform so cross-builds do not accidentally use the host architecture.
-  manifestArgs.push("--target-platform", targetPlatform);
-}
-
-// 打包入口同样补 rustup PATH，避免 Cursor 过期环境再次在 cargo metadata 处失败。
-// Release entry restores rustup PATH too so a stale Cursor environment cannot fail again at cargo metadata.
-applyRustToolchainToProcessEnv();
-// 只清理分发与临时配置，Cargo 会按目标和输入重建，保留其缓存可复用测试时已编译的依赖。
-// Only distribution outputs and temporary configuration are cleaned; Cargo rebuilds by target and input, preserving dependencies already compiled during tests.
-if (!args.includes("--keep-release")) cleanProject("release");
-await run(nodePath, [preflightScript]);
+manifestArgs.push("--target-platform", targetPlatform);
 const macWork = process.platform === "darwin" && targetPlatform.startsWith("macos_")
   ? mkdtempSync(join(tmpdir(), "pwc-bundle-")) : null;
-let restoreTauriResources;
 try {
-  if (macWork) {
-    const resources = join(macWork, "ffmpeg");
-    mkdirSync(resources);
-    manifestArgs.push("--macos-bundle-dir", resources);
-  } else if (windowsBundleDir) {
-    mkdirSync(join(projectRoot, windowsBundleDir), { recursive: true });
-    manifestArgs.push("--bundle-manifest-dir", windowsBundleDir);
-  }
+  if (macWork) manifestArgs.push("--macos-bundle-dir", join(macWork, "ffmpeg"));
+  else manifestArgs.push("--bundle-manifest-dir", manifestDir);
   await run(nodePath, manifestArgs);
-  const bundlePlatform = macWork ? targetPlatform : resolveFfmpegPlatformForBundle(targetPlatform);
-  if (!macWork) restoreTauriResources = patchTauriResourcesForTarget(bundlePlatform);
+
+  applyRustToolchainToProcessEnv();
+  await run(nodePath, [preflightScript]);
+  if (!args.includes("--keep-release")) cleanProject("release");
+
+  const ffmpegDir = macWork ? join(macWork, "ffmpeg") : join(projectRoot, manifestDir);
+  const manifestPath = join(ffmpegDir, "manifest.json");
+  const { platforms, distributionFiles } = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const [[bundlePlatform, entry]] = Object.entries(platforms);
+  const tools = Object.values(entry);
+  const resources = {};
+  if (macWork) {
+    resources[ffmpegDir] = "vendor/ffmpeg/";
+  } else {
+    resources[manifestPath] = "vendor/ffmpeg/manifest.json";
+    for (const file of distributionFiles) {
+      const source = file === "distribution/build-info.txt" ? `self-built/${bundlePlatform}/build-info.txt` : file;
+      resources[`vendor/ffmpeg/${source}`] = `vendor/ffmpeg/${file}`;
+    }
+  }
   const orderedBundleNames = buildOrderBundleNames();
   const successfulBundles = [];
   const bundleSnapshots = new Map();
@@ -737,32 +572,48 @@ try {
     }
 
     let appImageToolsMirror = null;
-    let restoreAppImageFfmpegResources = () => {};
+    const encodedFiles = [];
     try {
       const bundleEnv = environmentForBundle(bundleName);
       const buildArgs = tauriBuildArgs(macWork ? "app" : bundleName);
-      if (process.platform === "linux" && bundleName === "appimage") {
+      const bundleConfig = { resources: { ...resources } };
+      const appImage = process.platform === "linux" && bundleName === "appimage";
+      const encoded = appImage && process.env.PWC_APPIMAGE_RAW_FFMPEG !== "1";
+      if (appImage) {
         const arch = process.arch === "arm64" ? "arm64" : "amd64";
         const gtk = spawnSync("dpkg-query", ["-W", "-f=${Version}", `libgtk-3-0t64:${arch}`], { encoding: "utf8" });
         if (targetPlatform === `linux_${process.arch}` && gtk.stdout === "3.24.52-0ubuntu1") {
           const library = join(projectRoot, "target", ".tauri", "gtk-3.24.52-e6372d29", process.arch, "libgtk-3.so.0");
           if (!existsSync(library)) await run("bash", ["scripts/prepare-appimage-gtk.sh", library]);
           const files = { "/usr/lib/libgtk-3.so.0": library };
-          buildArgs.push("--config", JSON.stringify({ bundle: { linux: { appimage: { files } } } }));
+          bundleConfig.linux = { appimage: { files } };
         }
         // 先把 Tauri 需要的 GitHub release helper 缓存到本地镜像，是为了绕过 release-assets CDN 在慢网络下触发的 Tauri 全局下载超时。
         // Caching Tauri's GitHub release helpers in a local mirror first avoids the global Tauri download timeout triggered by slow release-assets CDN responses.
         appImageToolsMirror = await startAppImageToolsMirror({ projectRoot, targetPlatform });
         if (appImageToolsMirror?.env) Object.assign(bundleEnv, appImageToolsMirror.env);
-        restoreAppImageFfmpegResources = prepareAppImageFfmpegResources(bundlePlatform);
       }
       const outputs = bundleNamesFromText(bundleName);
       for (const output of outputs) bundleSnapshots.set(output, bundleSnapshot(output));
       if (macWork) {
-        const resources = { [join(macWork, "ffmpeg")]: "vendor/ffmpeg/" };
-        buildArgs.push("--config", JSON.stringify({ bundle: { resources } }));
-      } else if (windowsBundleConfig) {
-        buildArgs.push("--config", windowsBundleConfig);
+        buildArgs.push("--config", JSON.stringify({ bundle: bundleConfig }));
+      } else {
+        for (const { file } of tools) {
+          const source = `vendor/ffmpeg/self-built/${bundlePlatform}/${file}`;
+          const destination = `vendor/ffmpeg/${bundlePlatform}/${file}`;
+          if (encoded) {
+            const encodedPath = join(ffmpegDir, file + appImageFfmpegEncodedSuffix);
+            const bytes = readFileSync(join(dirname(configPath), source));
+            writeFileSync(encodedPath, encodeFfmpegBinaryBytes(bytes));
+            encodedFiles.push(encodedPath);
+            bundleConfig.resources[encodedPath] = destination + appImageFfmpegEncodedSuffix;
+          } else {
+            bundleConfig.resources[source] = destination;
+          }
+        }
+        const resourceConfig = `${manifestDir}/resources.json`;
+        writeFileSync(join(projectRoot, resourceConfig), JSON.stringify({ bundle: bundleConfig }));
+        buildArgs.push("--config", resourceConfig);
       }
       await run(tauriBin, buildArgs, true, bundleEnv, {
         logPath: appImageBundleLogPath(bundleName),
@@ -782,7 +633,7 @@ try {
       printAppImageFailureHelp(error);
       console.warn(`For an Ubuntu installer that avoids AppImage helper downloads, run npm run tauri:build:linux:deb${linuxScriptTargetSuffix()}.`);
     } finally {
-      restoreAppImageFfmpegResources();
+      for (const path of encodedFiles) rmSync(path, { force: true });
       if (appImageToolsMirror) await appImageToolsMirror.close();
     }
   }
@@ -805,8 +656,5 @@ try {
     throw error;
   }
 } finally {
-  // 只在打包期间临时收窄 bundle.resources，仓库仍保留全平台 FFmpeg 资源，避免构建后留下配置改动。
-  // bundle.resources is narrowed only during packaging; the repository still keeps all-platform FFmpeg resources without leaving config changes after builds.
-  restoreTauriResources?.();
   if (macWork && !existsSync(join(macWork, config.productName))) rmSync(macWork, { recursive: true });
 }

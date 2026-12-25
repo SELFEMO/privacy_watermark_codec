@@ -30,12 +30,13 @@ pub struct FfmpegRuntimeInfo {
     pub platform: String,
     pub version: String,
     pub source: String,
+    pub distribution: Option<FfmpegDistribution>,
     pub build_license: String,
     pub build_configure: String,
     pub utc_compile_date: Option<String>,
     pub ffmpeg: Option<FfmpegBinaryInfo>,
     pub ffprobe: Option<FfmpegBinaryInfo>,
-    pub extra_binaries: Vec<FfmpegBinaryInfo>,
+    pub source_bundle: Option<SourceBundle>,
     pub license_text: String,
 }
 
@@ -44,11 +45,40 @@ pub struct FfmpegRuntimeInfo {
 pub struct FfmpegBinaryInfo {
     pub name: String,
     pub path: String,
+    pub original_sha256: Option<String>,
     pub expected_sha256: String,
     pub actual_sha256: String,
     pub hash_ok: bool,
     pub version_line: String,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FfmpegDistribution {
+    provider: String,
+    provider_url: String,
+    binary_source_verified: bool,
+    license: String,
+    upstream_source_url: String,
+    corresponding_source_url: Option<String>,
+    pending: Vec<String>,
+    #[serde(skip_serializing)]
+    version: String,
+    #[serde(skip_serializing)]
+    tools: HashMap<String, DistributionTool>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SourceBundle {
+    file: String,
+    sha256: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct DistributionTool {
+    sha256: String,
+    configure: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -59,6 +89,7 @@ struct FfmpegManifest {
     build_license: Option<String>,
     build_configure: Option<String>,
     utc_compile_date: Option<String>,
+    source_bundle: Option<SourceBundle>,
     platforms: HashMap<String, PlatformManifest>,
 }
 
@@ -66,13 +97,14 @@ struct FfmpegManifest {
 struct PlatformManifest {
     ffmpeg: BinaryManifest,
     ffprobe: BinaryManifest,
-    ffplay: Option<BinaryManifest>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct BinaryManifest {
     file: String,
     sha256: String,
+    original_sha256: Option<String>,
 }
 
 #[cfg(any(test, all(target_os = "linux", not(dev))))]
@@ -119,33 +151,43 @@ fn get_ffmpeg_info_blocking(app: AppHandle) -> Result<FfmpegRuntimeInfo, String>
 
     let ffmpeg = binary_info(&root, platform, "ffmpeg", &platform_entry.ffmpeg)?;
     let ffprobe = binary_info(&root, platform, "ffprobe", &platform_entry.ffprobe)?;
-    let mut extra_binaries = Vec::new();
-    if let Some(ffplay) = &platform_entry.ffplay {
-        extra_binaries.push(binary_info(&root, platform, "ffplay", ffplay)?);
-    }
 
-    let license_text = if ffmpeg.error.is_none() && ffmpeg.hash_ok {
-        command_text(Path::new(&ffmpeg.path), "-L").ok()
-    } else {
-        None
-    };
-    let license_text = license_text
-        .filter(|text| !text.is_empty())
-        .or_else(|| read_resource_text(&root.join("LICENSE.txt")).ok())
-        .unwrap_or_else(|| {
-            "未找到 FFmpeg 许可证文本。请保留发行包附带的 LICENSE/COPYING 文件。".into()
+    let record_path = root.join("distribution").join(format!("{platform}.json"));
+    let record: FfmpegDistribution = serde_json::from_str(&read_resource_text(&record_path)?)
+        .map_err(|error| format!("FFmpeg distribution metadata: {error}"))?;
+    let matches = [&ffmpeg, &ffprobe]
+        .into_iter()
+        .all(|binary| {
+            let original = binary.original_sha256.as_ref().unwrap_or(&binary.actual_sha256);
+            binary.hash_ok && record.tools.get(&binary.name).is_some_and(|tool| &tool.sha256 == original)
         });
+    let distribution = matches.then_some(record);
+    let license_text = if distribution.is_some() {
+        format!(
+            "{}\n{}",
+            read_resource_text(&root.join("LICENSE.txt"))?,
+            read_resource_text(&root.join("licenses/GPL-3.0.txt"))?
+        )
+    } else if ffmpeg.error.is_none() && ffmpeg.hash_ok {
+        command_text(Path::new(&ffmpeg.path), "-L")?
+    } else {
+        String::new()
+    };
 
     Ok(FfmpegRuntimeInfo {
         platform: platform.to_owned(),
-        version: manifest.version.unwrap_or_else(|| "unknown".into()),
+        version: distribution.as_ref().map(|d| d.version.clone())
+            .or(manifest.version).unwrap_or_else(|| "unknown".into()),
         source: manifest.source.unwrap_or_else(|| "unknown".into()),
-        build_license: manifest.build_license.unwrap_or_else(|| "unknown".into()),
-        build_configure: manifest.build_configure.unwrap_or_else(|| "unknown".into()),
+        build_license: distribution.as_ref().map(|d| d.license.clone())
+            .or(manifest.build_license).unwrap_or_else(|| "unknown".into()),
+        build_configure: distribution.as_ref().and_then(|d| d.tools["ffmpeg"].configure.clone())
+            .or(manifest.build_configure).unwrap_or_else(|| "unknown".into()),
+        distribution,
         utc_compile_date: manifest.utc_compile_date,
         ffmpeg: Some(ffmpeg),
         ffprobe: Some(ffprobe),
-        extra_binaries,
+        source_bundle: manifest.source_bundle.filter(|_| matches),
         license_text,
     })
 }
@@ -170,24 +212,12 @@ fn verified_binary_path(
     ensure_binary_executable(&path)?;
     let actual = sha256_file(&path)?;
 
-    match validate_expected_hash(name, &manifest.sha256) {
-        Ok(()) => {
-            let expected = manifest.sha256.to_lowercase();
-            // 运行视频处理前强制校验哈希，是为了避免安装目录中的 FFmpeg 被替换后继续接触用户隐私媒体。
-            // Hash verification is mandatory before video processing so a replaced FFmpeg cannot silently access private media.
-            if actual != expected {
-                return Err(format!(
-                    "{name} 哈希校验失败：期望 {expected}，实际 {actual}。请重新运行 npm run ffmpeg:manifest 后再打包。"
-                ));
-            }
-        }
-        Err(error) => {
-            if cfg!(dev) {
-                tracing::warn!(binary = name, %actual, %error, "FFmpeg manifest 未写入期望哈希，开发态临时使用实际哈希");
-            } else {
-                return Err(error);
-            }
-        }
+    validate_expected_hash(name, &manifest.sha256)?;
+    let expected = manifest.sha256.to_lowercase();
+    if actual != expected {
+        return Err(format!(
+            "{name} 哈希校验失败：期望 {expected}，实际 {actual}。请重新安装应用。"
+        ));
     }
 
     Ok(path)
@@ -204,35 +234,21 @@ fn binary_info(
     let actual_result = sha256_file(&path);
     let actual = actual_result.clone().unwrap_or_default();
     let expected_result = validate_expected_hash(name, &manifest.sha256);
-    let expected = if cfg!(dev) && expected_result.is_err() {
-        actual.clone()
-    } else {
-        manifest.sha256.to_lowercase()
-    };
+    let expected = manifest.sha256.to_lowercase();
     let hash_ok = actual_result.is_ok() && !actual.is_empty() && actual == expected;
-    let version_line = if executable_result.is_ok() && hash_ok {
-        command_text(&path, "-version")
-            .unwrap_or_default()
-            .lines()
-            .next()
-            .unwrap_or("")
-            .to_owned()
-    } else {
-        String::new()
-    };
-    let error = if executable_result.is_err() {
-        executable_result.err()
-    } else if actual_result.is_err() {
-        actual_result.err()
-    } else if cfg!(dev) {
-        None
-    } else {
-        expected_result.err()
-    };
+    let mut error = executable_result.err().or(actual_result.err()).or(expected_result.err());
+    let mut version_line = String::new();
+    if error.is_none() && hash_ok {
+        match command_text(&path, "-version") {
+            Ok(text) => version_line = text.lines().next().unwrap_or_default().to_owned(),
+            Err(message) => error = Some(message),
+        }
+    }
 
     Ok(FfmpegBinaryInfo {
         name: name.to_owned(),
         path: path.display().to_string(),
+        original_sha256: manifest.original_sha256.clone(),
         expected_sha256: expected,
         actual_sha256: actual,
         hash_ok,
@@ -245,7 +261,7 @@ fn validate_expected_hash(name: &str, value: &str) -> Result<(), String> {
     let trimmed = value.trim();
     if trimmed.is_empty() || trimmed.contains("填写") || trimmed.contains("REPLACE") {
         return Err(format!(
-            "{name} 的 SHA-256 未生成。请把 FFmpeg 二进制放入 src-tauri/vendor/ffmpeg 后执行 npm run ffmpeg:manifest。"
+            "{name} 的 SHA-256 未生成。请重新安装应用。"
         ));
     }
     if trimmed.len() != 64 || !trimmed.chars().all(|ch| ch.is_ascii_hexdigit()) {
@@ -266,6 +282,12 @@ fn resolve_binary_path(
             "FFmpeg 清单中 {platform}/{name} 的文件名应为 {file}"
         ));
     }
+    #[cfg(dev)]
+    let root = if root.join("self-built").join(platform).is_dir() {
+        root.join("self-built")
+    } else {
+        root.to_owned()
+    };
     let path = root.join(platform).join(file);
     if path.is_file() {
         return Ok(path);
@@ -426,6 +448,9 @@ fn command_text(path: &Path, arg: &str) -> Result<String, String> {
         .output()
         .map_err(|error| format!("无法执行 {}：{error}", path.display()))?;
 
+    if !output.status.success() {
+        return Err(format!("{} {arg} 执行失败：{}", path.display(), output.status));
+    }
     let mut text = String::new();
     text.push_str(&String::from_utf8_lossy(&output.stdout));
     text.push_str(&String::from_utf8_lossy(&output.stderr));
@@ -439,7 +464,7 @@ fn ensure_binary_executable(path: &Path) -> Result<(), String> {
     let metadata = fs::metadata(path)
         .map_err(|error| format!("无法读取 FFmpeg 文件权限 {}：{error}", path.display()))?;
     let mode = metadata.permissions().mode();
-    if mode & 0o755 == 0o755 {
+    if mode & 0o555 == 0o555 {
         return Ok(());
     }
 
@@ -492,41 +517,11 @@ fn primary_platform_key() -> Result<&'static str, String> {
     }
 }
 
-fn platform_key_candidates() -> Result<Vec<&'static str>, String> {
-    let primary = primary_platform_key()?;
-    let candidates = match primary {
-        // x64 是项目标准目录名，amd64 仅作为兼容别名保留，避免旧仓库或 Linux 发行版命名习惯导致找不到 FFmpeg。
-        // x64 is the project-standard directory name; amd64 remains a compatibility alias so older repositories or Linux distribution naming do not break FFmpeg lookup.
-        "macos_x64" => vec!["macos_x64", "macos_amd64"],
-        "macos_amd64" => vec!["macos_x64", "macos_amd64"],
-        "linux_x64" => vec!["linux_x64", "linux_amd64"],
-        "linux_amd64" => vec!["linux_x64", "linux_amd64"],
-        other => vec![other],
-    };
-    Ok(candidates)
-}
-
-fn resolve_platform_entry<'a>(
-    manifest: &'a FfmpegManifest,
-) -> Result<(&'static str, &'a PlatformManifest), String> {
-    let candidates = platform_key_candidates()?;
-
-    for platform in &candidates {
-        if let Some(entry) = manifest.platforms.get(*platform) {
-            if !entry.ffmpeg.sha256.trim().is_empty() && !entry.ffprobe.sha256.trim().is_empty() {
-                return Ok((*platform, entry));
-            }
-        }
-    }
-
-    for platform in &candidates {
-        if let Some(entry) = manifest.platforms.get(*platform) {
-            return Ok((*platform, entry));
-        }
-    }
-
-    Err(format!(
-        "当前平台未在 FFmpeg 清单中配置：{}",
-        candidates.join(" / ")
-    ))
+fn resolve_platform_entry(
+    manifest: &FfmpegManifest,
+) -> Result<(&'static str, &PlatformManifest), String> {
+    let platform = primary_platform_key()?;
+    let entry = manifest.platforms.get(platform)
+        .ok_or_else(|| format!("当前平台未在 FFmpeg 清单中配置：{platform}"))?;
+    Ok((platform, entry))
 }

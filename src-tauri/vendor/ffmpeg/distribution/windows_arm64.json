@@ -1,0 +1,44 @@
+{
+  "platform": "windows_arm64",
+  "version": "8.1.4",
+  "provider": "Privacy Watermark Codec",
+  "providerUrl": "https://github.com/SELFEMO/privacy_watermark_codec",
+  "binarySourceVerified": true,
+  "license": "GPL-3.0-or-later",
+  "upstreamSourceUrl": "https://github.com/FFmpeg/FFmpeg/tree/b591b1fc0f69af869a2462963b96ef8aeeb456b6",
+  "buildRecipeUrl": "https://github.com/SELFEMO/privacy_watermark_codec/tree/main/scripts/ffmpeg",
+  "correspondingSourceUrl": null,
+  "sourceLockSha256": "a1958c5481754c147fda5354916e4c4a2eb2adb2fecde78dd5622b0c1426b319",
+  "recipeSha256": "a18316f01b4561f7b260601cbbb84b45a5cab0b9b948770eff36847736fe60f4",
+  "buildInfoSha256": "00fdf4236603e3c51f3cb458a8367133fe3c6ebf62a17bf4c136f041719a3e1a",
+  "dependencyInventory": "dependencies.json",
+  "licenseFiles": [
+    "GPL-3.0.txt",
+    "GPL-2.0.txt",
+    "LGPL-2.1.txt",
+    "LGPL-3.0.txt",
+    "FFmpeg.txt",
+    "x264.txt",
+    "x264-authors.txt",
+    "dav1d.txt",
+    "zlib.txt",
+    "MinGW-runtime.txt",
+    "MinGW.txt",
+    "llvm-mingw.txt",
+    "compiler-rt.txt",
+    "LLVM.txt",
+    "libunwind.txt"
+  ],
+  "pending": [],
+  "tools": {
+    "ffmpeg": {
+      "file": "ffmpeg.exe",
+      "sha256": "a5c0a3a0b5a80285e019459bc1a37b753b63170e75ed8ee20171a1c9d1ea3bab",
+      "configure": "--enable-cross-compile --host-cc=/usr/bin/cc --target-os=mingw32 --arch=aarch64 --cc=aarch64-w64-mingw32-clang --cxx=aarch64-w64-mingw32-clang++ --ld=aarch64-w64-mingw32-clang --ar=llvm-ar --nm=llvm-nm --ranlib=llvm-ranlib --strip=llvm-strip --pkg-config=pkg-config --pkg-config-flags=--static --extra-cflags=' -I../../prefix/include' --extra-ldflags='-static -L../../prefix/lib' --enable-static --disable-shared --disable-autodetect --disable-network --disable-ffplay --disable-sdl2 --disable-doc --disable-debug --enable-gpl --enable-version3 --enable-libx264 --enable-libdav1d --enable-zlib --cross-prefix=aarch64-w64-mingw32- --disable-pthreads"
+    },
+    "ffprobe": {
+      "file": "ffprobe.exe",
+      "sha256": "b34161a039505355fa57a530c9406cd2213b563c6a78b8aad6bcc7b87fb3c84b"
+    }
+  }
+}

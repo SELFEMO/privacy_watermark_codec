@@ -1,0 +1,9 @@
+Target: macos_arm64 (aarch64-apple-darwin)
+Apple clang version 21.0.0 (clang-2100.5.3.3)
+Target: arm64-apple-darwin27.3.0
+Thread model: posix
+macOS SDK: 27.3
+meson 1.9.1, ninja 1.13.0.git.kitware.jobserver-pipe-1, pkg-config 3.0.11
+dav1d 1.5.5, x264 0.165.x
+#define ZLIB_VERSION "1.4"
+#define FFMPEG_CONFIGURATION "--enable-cross-compile --host-cc=/usr/bin/cc --target-os=darwin --arch=aarch64 --cc=clang --cxx=clang++ --ld=clang --ar=ar --nm=nm --ranlib=ranlib --strip=strip --pkg-config=pkg-config --pkg-config-flags=--static --extra-cflags='-arch arm64 -mmacosx-version-min=11.0 -I../../prefix/include' --extra-ldflags='-arch arm64 -mmacosx-version-min=11.0 -Wl,-dead_strip_dylibs -L../../prefix/lib' --enable-static --disable-shared --disable-autodetect --disable-network --disable-ffplay --disable-sdl2 --disable-doc --disable-debug --enable-gpl --enable-version3 --enable-libx264 --enable-libdav1d --enable-zlib"

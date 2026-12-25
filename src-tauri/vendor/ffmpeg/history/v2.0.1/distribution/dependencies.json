@@ -1,0 +1,594 @@
+{
+  "scope": "Keys match external --enable-* features in the tool configuration, with additional entries for -lgomp, compiler and library markers, and provider-reported components. A tool without its own configure entry shares the exact ffmpeg configuration. A configuration flag can select headers, a build tool or a runtime API. Neither a flag nor --pkg-config-flags=--static proves static inclusion.",
+  "evidence": "embeddedMarkers were read from all three local executables on each platform. providerVersions reproduces supplier version labels using the keys below, with tool-specific additions under tools. The two OpenCORE AMR features use one provider entry. Provider inventories can include unused or indirect components. Documentation and build recipes alone cannot establish exact linkage.",
+  "sources": "sourceUrl identifies a project or repository. candidateRecipeRef is a Git or SVN revision from the candidate Windows/Linux recipe, applicable only when that feature or component is present. The historical archives are unavailable. Upstream reference versions and recipe pins are distinct from complete corresponding source.",
+  "licenses": "license and licenseUrl describe the cited upstream reference, including the candidate recipe where applicable. A version number on a license text does not determine whether a later version is allowed. Check the actual sources, file exceptions and selected license options. The platform-specific notices link to the versions reported for macOS. Null indicates missing evidence or a system interface.",
+  "pending": "Complete the per-tool link and dependency inventory, including auto-detected libraries, indirect dependencies, runtime components and modifications. Obtain the matching source, patches, build scripts, notices, attribution and license texts for each shipped component.",
+  "candidateRecipeUrl": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/7a83528ea3431e9eca982a712bc3a7cd0789d5d0",
+  "libraries": {
+    "amf": {
+      "sourceUrl": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF",
+      "license": "MIT with AMD standards notice",
+      "licenseUrl": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF/blob/eadd00804d5f7e5cd8c85d540073198312870776/LICENSE.txt",
+      "candidateRecipeRef": "eadd00804d5f7e5cd8c85d540073198312870776"
+    },
+    "avisynth": {
+      "sourceUrl": "https://github.com/AviSynth/AviSynthPlus",
+      "license": "GPL v2",
+      "licenseUrl": "https://github.com/AviSynth/AviSynthPlus/blob/f72f22620f2fbd4423aa4cbb51d5e400bf2ee08f/distrib/gpl.txt",
+      "candidateRecipeRef": "f72f22620f2fbd4423aa4cbb51d5e400bf2ee08f"
+    },
+    "bzip2": {
+      "sourceUrl": "https://sourceware.org/bzip2/",
+      "license": "bzip2 license (1.0.8)",
+      "licenseUrl": "https://sourceware.org/git/?p=bzip2.git;a=blob_plain;f=LICENSE;hb=bzip2-1.0.8"
+    },
+    "chromaprint": {
+      "sourceUrl": "https://github.com/acoustid/chromaprint",
+      "license": "MIT and LGPL v2.1. Check the FFT backend separately.",
+      "licenseUrl": "https://github.com/acoustid/chromaprint/blob/6b13ce3a81ae931e7477c4856a86bece99157cd8/LICENSE.md",
+      "candidateRecipeRef": "6b13ce3a81ae931e7477c4856a86bece99157cd8"
+    },
+    "cuda-llvm": {
+      "sourceUrl": "https://llvm.org/",
+      "license": "Apache-2.0 WITH LLVM-exception (toolchain)",
+      "licenseUrl": "https://www.llvm.org/docs/DeveloperPolicy.html#license"
+    },
+    "expat": {
+      "sourceUrl": "https://github.com/libexpat/libexpat",
+      "license": "MIT",
+      "licenseUrl": "https://raw.githubusercontent.com/libexpat/libexpat/R_2_8_1/expat/COPYING"
+    },
+    "faac": {
+      "sourceUrl": "https://sourceforge.net/projects/faac/",
+      "license": "GNU Library GPL v2 in COPYING. Review the AAC reference code terms separately.",
+      "licenseUrl": "https://raw.githubusercontent.com/knik0/faac/1_30/COPYING"
+    },
+    "faad2": {
+      "sourceUrl": "https://sourceforge.net/projects/faac/",
+      "license": "GPL v2. See upstream COPYING for commercial licensing.",
+      "licenseUrl": "https://raw.githubusercontent.com/knik0/faad2/2_8_8/COPYING"
+    },
+    "ffnvcodec": {
+      "sourceUrl": "https://github.com/FFmpeg/nv-codec-headers",
+      "license": "MIT (nvEncodeAPI.h only)",
+      "licenseUrl": "https://github.com/FFmpeg/nv-codec-headers/blob/1b5a81ada8874efb2af0534ffe74049c557e212d/include/ffnvcodec/nvEncodeAPI.h",
+      "candidateRecipeRef": "1b5a81ada8874efb2af0534ffe74049c557e212d"
+    },
+    "fontconfig": {
+      "sourceUrl": "https://gitlab.freedesktop.org/fontconfig/fontconfig",
+      "license": "Fontconfig license and file-specific notices",
+      "licenseUrl": "https://gitlab.freedesktop.org/fontconfig/fontconfig/-/raw/2c6cf188fb66092edc96b2f84528c5de7514f82a/COPYING",
+      "candidateRecipeRef": "2c6cf188fb66092edc96b2f84528c5de7514f82a"
+    },
+    "frei0r": {
+      "sourceUrl": "https://github.com/dyne/frei0r",
+      "license": "GPL v2",
+      "licenseUrl": "https://github.com/dyne/frei0r/blob/dfc89ab1f40fc32d5609218ebc3dd0b3cc545dd8/COPYING",
+      "candidateRecipeRef": "dfc89ab1f40fc32d5609218ebc3dd0b3cc545dd8"
+    },
+    "gcc": {
+      "sourceUrl": "https://gcc.gnu.org/gcc-15/",
+      "license": "GCC Runtime Library Exception 3.1 (eligible runtime code only)",
+      "licenseUrl": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-15.2.0/COPYING.RUNTIME"
+    },
+    "gmp": {
+      "sourceUrl": "https://github.com/BtbN/gmplib",
+      "license": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+      "licenseUrl": "https://raw.githubusercontent.com/BtbN/gmplib/9994908f090c694f8a152d660dc6852e0c48557a/README",
+      "candidateRecipeRef": "9994908f090c694f8a152d660dc6852e0c48557a"
+    },
+    "iconv": {
+      "sourceUrl": "https://git.savannah.gnu.org/git/libiconv",
+      "license": "LGPL-2.1-or-later (GNU libiconv 1.19 library and header)",
+      "licenseUrl": "https://ftp.gnu.org/gnu/libiconv/libiconv-1.19.tar.gz",
+      "candidateRecipeRef": "9d19c66d0a1768cffcf497b2db70bf4018b578d7",
+      "note": "Evermeet reports GNU libiconv 1.19 for macOS x64. See lib/iconv.c, include/iconv.h.in and COPYING.LIB. The separate libcharset/lib/localcharset.c specifies LGPL v2 or later. On macOS arm64 all three tools dynamically import /usr/lib/libiconv.2.dylib from the system. The GNU 1.19 reference applies only to the Intel provider inventory."
+    },
+    "libaom": {
+      "sourceUrl": "https://aomedia.googlesource.com/aom",
+      "license": "BSD-2-Clause",
+      "licenseUrl": "https://aomedia.googlesource.com/aom/+/129a2ed2cbb3a4ecbad067b52d78df1cef93fc74/LICENSE",
+      "candidateRecipeRef": "129a2ed2cbb3a4ecbad067b52d78df1cef93fc74"
+    },
+    "libaribb24": {
+      "sourceUrl": "https://github.com/nkoriyama/aribb24",
+      "license": "LGPL v3",
+      "licenseUrl": "https://github.com/nkoriyama/aribb24/blob/5e9be272f96e00f15a2f3c5f8ba7e124862aec38/COPYING",
+      "candidateRecipeRef": "5e9be272f96e00f15a2f3c5f8ba7e124862aec38"
+    },
+    "libaribcaption": {
+      "sourceUrl": "https://github.com/xqq/libaribcaption",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/xqq/libaribcaption/blob/f9d8c50fe5e51c98d101f69d74591295cb568036/LICENSE",
+      "candidateRecipeRef": "f9d8c50fe5e51c98d101f69d74591295cb568036"
+    },
+    "libass": {
+      "sourceUrl": "https://github.com/libass/libass",
+      "license": "ISC",
+      "licenseUrl": "https://github.com/libass/libass/blob/c425f6d7ec9ca7e5dfa3f8bbed29a6ddbf39a596/COPYING",
+      "candidateRecipeRef": "c425f6d7ec9ca7e5dfa3f8bbed29a6ddbf39a596"
+    },
+    "libbluray": {
+      "sourceUrl": "https://code.videolan.org/videolan/libbluray",
+      "license": "LGPL v2.1",
+      "licenseUrl": "https://code.videolan.org/videolan/libbluray/-/raw/4dfb9b0123b006ce5d66592dc8058f61e5c0cdc8/COPYING",
+      "candidateRecipeRef": "4dfb9b0123b006ce5d66592dc8058f61e5c0cdc8"
+    },
+    "libdav1d": {
+      "sourceUrl": "https://code.videolan.org/videolan/dav1d",
+      "license": "BSD-2-Clause",
+      "licenseUrl": "https://code.videolan.org/videolan/dav1d/-/raw/1718ff9aded99f0a89f5c7940d6afb8948301e33/COPYING",
+      "candidateRecipeRef": "1718ff9aded99f0a89f5c7940d6afb8948301e33"
+    },
+    "libdavs2": {
+      "sourceUrl": "https://github.com/pkuvcl/davs2",
+      "license": "GPL v2",
+      "licenseUrl": "https://github.com/pkuvcl/davs2/blob/b41cf117452e2d73d827f02d3e30aa20f1c721ac/COPYING",
+      "candidateRecipeRef": "b41cf117452e2d73d827f02d3e30aa20f1c721ac"
+    },
+    "libdrm": {
+      "sourceUrl": "https://gitlab.freedesktop.org/mesa/drm",
+      "license": "MIT (xf86drm.h only)",
+      "licenseUrl": "https://gitlab.freedesktop.org/mesa/drm/-/raw/b8b7c57c00954b22ac182543602bd8f654ea1c30/xf86drm.h",
+      "candidateRecipeRef": "b8b7c57c00954b22ac182543602bd8f654ea1c30"
+    },
+    "libdvdnav": {
+      "sourceUrl": "https://code.videolan.org/videolan/libdvdnav",
+      "license": "GPL v2",
+      "licenseUrl": "https://code.videolan.org/videolan/libdvdnav/-/raw/cf112772bf626f76a913efca5b883a381e4c123a/COPYING",
+      "candidateRecipeRef": "cf112772bf626f76a913efca5b883a381e4c123a"
+    },
+    "libdvdread": {
+      "sourceUrl": "https://code.videolan.org/videolan/libdvdread",
+      "license": "GPL v2",
+      "licenseUrl": "https://code.videolan.org/videolan/libdvdread/-/raw/e4d9a039d300069e61918b5ec58322c1b5ba8663/COPYING",
+      "candidateRecipeRef": "e4d9a039d300069e61918b5ec58322c1b5ba8663"
+    },
+    "libflac": {
+      "sourceUrl": "https://xiph.org/flac/",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://raw.githubusercontent.com/xiph/flac/1.5.0/COPYING.Xiph"
+    },
+    "libfreetype": {
+      "sourceUrl": "https://gitlab.freedesktop.org/freetype/freetype",
+      "license": "FTL or GPL v2",
+      "licenseUrl": "https://freetype.org/license.html",
+      "candidateRecipeRef": "7e0e56f84fd53cf38378d33c8fc8f92d12ab9ac6",
+      "note": "Both macOS builds include the FreeType credit and FTL text. The provider's license selection is unconfirmed."
+    },
+    "libfribidi": {
+      "sourceUrl": "https://github.com/fribidi/fribidi",
+      "license": "LGPL v2.1",
+      "licenseUrl": "https://github.com/fribidi/fribidi/blob/5c85a174650ab8ef106ce85f13bcf2950d3fc65f/COPYING",
+      "candidateRecipeRef": "5c85a174650ab8ef106ce85f13bcf2950d3fc65f"
+    },
+    "libgme": {
+      "sourceUrl": "https://github.com/libgme/game-music-emu",
+      "license": "LGPL v2.1",
+      "licenseUrl": "https://github.com/libgme/game-music-emu/blob/dd3182a8bdae3ff761438632aace418fbcaed439/license.txt",
+      "candidateRecipeRef": "dd3182a8bdae3ff761438632aace418fbcaed439"
+    },
+    "libgomp": {
+      "sourceUrl": "https://gcc.gnu.org/projects/gomp/",
+      "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "licenseUrl": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-15.2.0/libgomp/libgomp.h",
+      "note": "-lgomp occurs in Windows x64 and both Linux configurations."
+    },
+    "libgsm": {
+      "sourceUrl": "http://www.quut.com/gsm/",
+      "license": "GSM license",
+      "licenseUrl": "https://www.quut.com/gsm/COPYRIGHT"
+    },
+    "libharfbuzz": {
+      "sourceUrl": "https://github.com/harfbuzz/harfbuzz",
+      "license": "Old MIT and file-specific licenses",
+      "licenseUrl": "https://github.com/harfbuzz/harfbuzz/blob/22ea52f42fa4fc168be91ef4e56aee3affda6e28/COPYING",
+      "candidateRecipeRef": "22ea52f42fa4fc168be91ef4e56aee3affda6e28"
+    },
+    "libjxl": {
+      "sourceUrl": "https://github.com/libjxl/libjxl",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://github.com/libjxl/libjxl/blob/af2970e27fc61fd0b3ca7af3c7de32236a9e4fdf/LICENSE",
+      "candidateRecipeRef": "af2970e27fc61fd0b3ca7af3c7de32236a9e4fdf"
+    },
+    "libklvanc": {
+      "sourceUrl": "https://github.com/stoth68000/libklvanc/tree/vid.obe.1.6.0",
+      "license": "LGPL v2.1",
+      "licenseUrl": "https://github.com/stoth68000/libklvanc#license"
+    },
+    "libkvazaar": {
+      "sourceUrl": "https://github.com/ultravideo/kvazaar",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://github.com/ultravideo/kvazaar/blob/d6815293f34a094e26ba6c50b8644660ddc13e09/LICENSE",
+      "candidateRecipeRef": "d6815293f34a094e26ba6c50b8644660ddc13e09"
+    },
+    "liblcevc-dec": {
+      "sourceUrl": "https://github.com/v-novaltd/LCEVCdec",
+      "license": "BSD-3-Clause-Clear",
+      "licenseUrl": "https://github.com/v-novaltd/LCEVCdec/blob/b033a6d1f68a80ac1d972f34cf1740000b544571/LICENSE.md",
+      "candidateRecipeRef": "b033a6d1f68a80ac1d972f34cf1740000b544571"
+    },
+    "libmodplug": {
+      "sourceUrl": "http://modplug-xmms.sourceforge.net",
+      "license": "Public domain declaration",
+      "licenseUrl": "https://archive.ubuntu.com/ubuntu/pool/universe/libm/libmodplug/libmodplug_0.8.8.5.orig.tar.gz",
+      "note": "Evermeet reports 0.8.8.5. See libmodplug-0.8.8.5/COPYING."
+    },
+    "libmp3lame": {
+      "sourceUrl": "https://svn.code.sf.net/p/lame/svn/trunk/lame",
+      "license": "GNU Library GPL v2",
+      "licenseUrl": "https://svn.code.sf.net/p/lame/svn/!svn/bc/6531/trunk/lame/COPYING",
+      "candidateRecipeRef": "6531"
+    },
+    "libmysofa": {
+      "sourceUrl": "https://github.com/hoene/libmysofa",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://raw.githubusercontent.com/hoene/libmysofa/9c419b6/LICENSE"
+    },
+    "liboapv": {
+      "sourceUrl": "https://github.com/AcademySoftwareFoundation/openapv",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://github.com/AcademySoftwareFoundation/openapv/blob/dd4f9d5dc0fc522abd2c8dcab8bdfe9a832d6baf/LICENSE",
+      "candidateRecipeRef": "dd4f9d5dc0fc522abd2c8dcab8bdfe9a832d6baf"
+    },
+    "libogg": {
+      "sourceUrl": "https://www.xiph.org/downloads/",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://raw.githubusercontent.com/xiph/ogg/v1.3.6/COPYING"
+    },
+    "libopencore-amrnb": {
+      "sourceUrl": "https://git.code.sf.net/p/opencore-amr/code",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.2/LICENSE.md",
+      "candidateRecipeRef": "7dba8c32238418ce0b316a852b2224df586ca896"
+    },
+    "libopencore-amrwb": {
+      "sourceUrl": "https://git.code.sf.net/p/opencore-amr/code",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.2/LICENSE.md",
+      "candidateRecipeRef": "7dba8c32238418ce0b316a852b2224df586ca896"
+    },
+    "libopenh264": {
+      "sourceUrl": "https://github.com/cisco/openh264",
+      "license": "BSD-2-Clause",
+      "licenseUrl": "https://github.com/cisco/openh264/blob/e3f5b10438e2bacc155cf54578222bd4236c9f06/LICENSE",
+      "candidateRecipeRef": "e3f5b10438e2bacc155cf54578222bd4236c9f06"
+    },
+    "libopenjpeg": {
+      "sourceUrl": "https://github.com/uclouvain/openjpeg",
+      "license": "BSD-2-Clause",
+      "licenseUrl": "https://github.com/uclouvain/openjpeg/blob/21b70b0d62807e270994f94302e323da4f0d776b/LICENSE",
+      "candidateRecipeRef": "21b70b0d62807e270994f94302e323da4f0d776b",
+      "note": "Evermeet lists revision 96e216d4. Its license text remains unverified."
+    },
+    "libopenmpt": {
+      "sourceUrl": "https://github.com/OpenMPT/openmpt",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://github.com/OpenMPT/openmpt/blob/0877aa7537e831e546770db5317f7748544c7d7e/LICENSE",
+      "candidateRecipeRef": "0877aa7537e831e546770db5317f7748544c7d7e"
+    },
+    "libopus": {
+      "sourceUrl": "https://github.com/xiph/opus",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://github.com/xiph/opus/blob/f8f99516092f4311a9b0784f190ff982df8eb2e6/COPYING",
+      "candidateRecipeRef": "f8f99516092f4311a9b0784f190ff982df8eb2e6"
+    },
+    "libplacebo": {
+      "sourceUrl": "https://code.videolan.org/videolan/libplacebo",
+      "license": "LGPL v2.1",
+      "licenseUrl": "https://code.videolan.org/videolan/libplacebo/-/raw/464d6eab8900c87a539943d0cd8575fffe566f72/LICENSE",
+      "candidateRecipeRef": "464d6eab8900c87a539943d0cd8575fffe566f72"
+    },
+    "libpng": {
+      "sourceUrl": "https://github.com/pnggroup/libpng",
+      "license": "libpng license",
+      "licenseUrl": "https://raw.githubusercontent.com/pnggroup/libpng/92c853c34e41570504baa48b8a8169e53b188324/LICENSE.md",
+      "candidateRecipeRef": "92c853c34e41570504baa48b8a8169e53b188324",
+      "note": "1.8.0.git alone does not identify the linked source revision."
+    },
+    "libpulse": {
+      "sourceUrl": "https://gitlab.freedesktop.org/pulseaudio/pulseaudio",
+      "license": "LGPL (client library)",
+      "licenseUrl": "https://gitlab.freedesktop.org/pulseaudio/pulseaudio/-/raw/b096704c0d42c5e784deb781a07b23cfb5286a82/LICENSE",
+      "candidateRecipeRef": "b096704c0d42c5e784deb781a07b23cfb5286a82"
+    },
+    "librav1e": {
+      "sourceUrl": "https://github.com/xiph/rav1e",
+      "license": "BSD-2-Clause",
+      "licenseUrl": "https://github.com/xiph/rav1e/blob/564ae3b0007ae2b06893fd7166bf88c5a84c5b63/LICENSE",
+      "candidateRecipeRef": "564ae3b0007ae2b06893fd7166bf88c5a84c5b63"
+    },
+    "librist": {
+      "sourceUrl": "https://code.videolan.org/rist/librist",
+      "license": "BSD-2-Clause",
+      "licenseUrl": "https://code.videolan.org/rist/librist/-/raw/88467c0e4e3c9498e9a86d0df6da115848482c96/COPYING",
+      "candidateRecipeRef": "88467c0e4e3c9498e9a86d0df6da115848482c96"
+    },
+    "librtmp": {
+      "sourceUrl": "https://rtmpdump.mplayerhq.hu/",
+      "license": "LGPL (library)",
+      "licenseUrl": "https://rtmpdump.mplayerhq.hu/",
+      "note": "Enabled only in the macOS x64 ffplay configuration. Evermeet does not report an RTMP library version."
+    },
+    "librubberband": {
+      "sourceUrl": "https://github.com/breakfastquay/rubberband",
+      "license": "GPL v2",
+      "licenseUrl": "https://github.com/breakfastquay/rubberband/blob/e4296ac80b1170018a110bc326fd0d45a0eb27d6/COPYING",
+      "candidateRecipeRef": "e4296ac80b1170018a110bc326fd0d45a0eb27d6"
+    },
+    "libshaderc": {
+      "sourceUrl": "https://github.com/google/shaderc",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/google/shaderc/blob/b16fb67935326f7ea1ead8bd2b131608b4148230/LICENSE",
+      "candidateRecipeRef": "b16fb67935326f7ea1ead8bd2b131608b4148230"
+    },
+    "libshine": {
+      "sourceUrl": "https://github.com/toots/shine",
+      "license": "GNU Library GPL v2",
+      "licenseUrl": "https://raw.githubusercontent.com/toots/shine/3.1.1/COPYING"
+    },
+    "libsnappy": {
+      "sourceUrl": "https://github.com/google/snappy",
+      "license": "BSD-3-Clause with additional notices",
+      "licenseUrl": "https://github.com/google/snappy/blob/27ab5f7f518430a021239bc26a5b2fd64affbc7b/COPYING",
+      "candidateRecipeRef": "27ab5f7f518430a021239bc26a5b2fd64affbc7b"
+    },
+    "libsoxr": {
+      "sourceUrl": "https://git.code.sf.net/p/soxr/code",
+      "license": "LGPL-2.1-or-later",
+      "licenseUrl": "https://raw.githubusercontent.com/chirlu/soxr/0.1.3/LICENCE",
+      "candidateRecipeRef": "945b592b70470e29f917f4de89b4281fbbd540c0"
+    },
+    "libspeex": {
+      "sourceUrl": "https://www.speex.org",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://raw.githubusercontent.com/xiph/speex/Speex-1.2.1/COPYING"
+    },
+    "libsrt": {
+      "sourceUrl": "https://github.com/Haivision/srt",
+      "license": "MPL-2.0",
+      "licenseUrl": "https://github.com/Haivision/srt/blob/2e2ab20ee0f2eb43cf0fe974695aafec9767654f/LICENSE",
+      "candidateRecipeRef": "2e2ab20ee0f2eb43cf0fe974695aafec9767654f",
+      "macos_arm64LicenseUrl": "https://raw.githubusercontent.com/Haivision/srt/v1.5.4/LICENSE"
+    },
+    "libssh": {
+      "sourceUrl": "https://gitlab.com/libssh/libssh-mirror",
+      "license": "LGPL v2.1",
+      "licenseUrl": "https://gitlab.com/libssh/libssh-mirror/-/raw/d94a96bf23a982e6047cf5c128804b014e1f92eb/COPYING",
+      "candidateRecipeRef": "d94a96bf23a982e6047cf5c128804b014e1f92eb"
+    },
+    "libsvtav1": {
+      "sourceUrl": "https://gitlab.com/AOMediaCodec/SVT-AV1",
+      "license": "BSD-3-Clause-Clear",
+      "licenseUrl": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/f4872c656727e9da5aac12b733a203e1f468cbad/LICENSE.md",
+      "candidateRecipeRef": "f4872c656727e9da5aac12b733a203e1f468cbad"
+    },
+    "libtheora": {
+      "sourceUrl": "https://github.com/xiph/theora",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://github.com/xiph/theora/blob/28fd5ec77f0ad0e07a371cef1047828116f6bd8a/COPYING",
+      "candidateRecipeRef": "28fd5ec77f0ad0e07a371cef1047828116f6bd8a"
+    },
+    "libtwolame": {
+      "sourceUrl": "https://github.com/njh/twolame",
+      "license": "LGPL v2.1",
+      "licenseUrl": "https://github.com/njh/twolame/blob/6fced852d4d5cfad58cf9dbe3ea619b08e87d398/COPYING",
+      "candidateRecipeRef": "6fced852d4d5cfad58cf9dbe3ea619b08e87d398"
+    },
+    "libuavs3d": {
+      "sourceUrl": "https://github.com/uavs3/uavs3d",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://raw.githubusercontent.com/uavs3/uavs3d/0e20d2c291853f196c68922a264bcd8471d75b68/COPYING",
+      "candidateRecipeRef": "0e20d2c291853f196c68922a264bcd8471d75b68"
+    },
+    "libvidstab": {
+      "sourceUrl": "https://github.com/georgmartius/vid.stab",
+      "license": "GPL-2.0-or-later",
+      "licenseUrl": "https://github.com/georgmartius/vid.stab/blob/92bc0b0f369f2a88aaacf25eac3a10f8415308fc/LICENSE",
+      "candidateRecipeRef": "92bc0b0f369f2a88aaacf25eac3a10f8415308fc"
+    },
+    "libvmaf": {
+      "sourceUrl": "https://github.com/Netflix/vmaf",
+      "license": "BSD-2-Clause-Patent",
+      "licenseUrl": "https://github.com/Netflix/vmaf/blob/32780bd9b635532f3dd63a7eb202b8cc54574fc6/LICENSE",
+      "candidateRecipeRef": "32780bd9b635532f3dd63a7eb202b8cc54574fc6",
+      "note": "The identified revisions carry BSD-2-Clause-Patent. See each macOS notice for the provider-specific version.",
+      "macos_x64LicenseUrl": "https://raw.githubusercontent.com/Netflix/vmaf/8461ae08/LICENSE",
+      "macos_arm64LicenseUrl": "https://raw.githubusercontent.com/Netflix/vmaf/v3.1.0/LICENSE"
+    },
+    "libvo-amrwbenc": {
+      "sourceUrl": "https://sourceforge.net/projects/opencore-amr/",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.2/LICENSE.md"
+    },
+    "libvorbis": {
+      "sourceUrl": "https://github.com/xiph/vorbis",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://github.com/xiph/vorbis/blob/1c5f57a2c42ddac91e5c5bb70eb4c56099d442a9/COPYING",
+      "candidateRecipeRef": "1c5f57a2c42ddac91e5c5bb70eb4c56099d442a9"
+    },
+    "libvpl": {
+      "sourceUrl": "https://github.com/intel/libvpl",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/intel/libvpl/blob/778a66d6c6537f08eabb91955dbbf1bce3812894/LICENSE",
+      "candidateRecipeRef": "778a66d6c6537f08eabb91955dbbf1bce3812894"
+    },
+    "libvpx": {
+      "sourceUrl": "https://chromium.googlesource.com/webm/libvpx",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://chromium.googlesource.com/webm/libvpx/+/1963b530e4b09d1edf1339d3ad26a3aa5a5a7ac6/LICENSE",
+      "candidateRecipeRef": "1963b530e4b09d1edf1339d3ad26a3aa5a5a7ac6"
+    },
+    "libvvenc": {
+      "sourceUrl": "https://github.com/fraunhoferhhi/vvenc",
+      "license": "BSD-3-Clause-Clear",
+      "licenseUrl": "https://github.com/fraunhoferhhi/vvenc/blob/182ad990a15c5300702202f184b332b7d146a841/LICENSE.txt",
+      "candidateRecipeRef": "182ad990a15c5300702202f184b332b7d146a841"
+    },
+    "libwebp": {
+      "sourceUrl": "https://chromium.googlesource.com/webm/libwebp",
+      "license": "BSD-3-Clause",
+      "licenseUrl": "https://chromium.googlesource.com/webm/libwebp/+/6178b1db7e5564da10c1ad41ea3a52706fd9dcd1/COPYING",
+      "candidateRecipeRef": "6178b1db7e5564da10c1ad41ea3a52706fd9dcd1"
+    },
+    "libx264": {
+      "sourceUrl": "https://code.videolan.org/videolan/x264",
+      "license": "GPL v2",
+      "licenseUrl": "https://code.videolan.org/videolan/x264/-/raw/0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee/COPYING",
+      "candidateRecipeRef": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+    },
+    "libx265": {
+      "sourceUrl": "https://bitbucket.org/multicoreware/x265_git",
+      "license": "GPL v2",
+      "licenseUrl": "https://bitbucket.org/multicoreware/x265_git/raw/7b3d1f515318f73056abd9e99944e9f79db090bd/COPYING",
+      "candidateRecipeRef": "7b3d1f515318f73056abd9e99944e9f79db090bd",
+      "note": "7b3d1f51 is the prefix of the candidate recipe revision."
+    },
+    "libxavs": {
+      "sourceUrl": "http://xavs.sourceforge.net/",
+      "license": "GPL v2",
+      "licenseUrl": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.2/LICENSE.md"
+    },
+    "libxavs2": {
+      "sourceUrl": "https://github.com/pkuvcl/xavs2",
+      "license": "GPL v2",
+      "licenseUrl": "https://github.com/pkuvcl/xavs2/blob/eae1e8b9d12468059bdd7dee893508e470fa83d8/COPYING",
+      "candidateRecipeRef": "eae1e8b9d12468059bdd7dee893508e470fa83d8"
+    },
+    "libxcb": {
+      "sourceUrl": "https://gitlab.freedesktop.org/xorg/lib/libxcb",
+      "license": "MIT",
+      "licenseUrl": "https://gitlab.freedesktop.org/xorg/lib/libxcb/-/raw/4d6e1c8fffaf811cf4d0e68ff3bc6f50e62c32c7/COPYING",
+      "candidateRecipeRef": "4d6e1c8fffaf811cf4d0e68ff3bc6f50e62c32c7"
+    },
+    "libxml2": {
+      "sourceUrl": "https://github.com/GNOME/libxml2",
+      "license": "MIT with file-specific notices",
+      "licenseUrl": "https://github.com/GNOME/libxml2/blob/c71154dad39f65ead334bd9aec4092392b1c63a7/Copyright",
+      "candidateRecipeRef": "c71154dad39f65ead334bd9aec4092392b1c63a7"
+    },
+    "libxvid": {
+      "sourceUrl": "https://svn.xvid.org/trunk/xvidcore",
+      "license": "GPL v2",
+      "licenseUrl": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.2/LICENSE.md",
+      "candidateRecipeRef": "2202"
+    },
+    "libzimg": {
+      "sourceUrl": "https://github.com/sekrit-twc/zimg",
+      "license": "WTFPL",
+      "licenseUrl": "https://github.com/sekrit-twc/zimg/blob/fa52dee9ebd2d5bedb5a4068f72a4311ae88a419/COPYING",
+      "candidateRecipeRef": "fa52dee9ebd2d5bedb5a4068f72a4311ae88a419"
+    },
+    "libzmq": {
+      "sourceUrl": "https://github.com/zeromq/libzmq",
+      "license": "MPL-2.0",
+      "licenseUrl": "https://github.com/zeromq/libzmq/blob/b946c18f676760387276cd095bbdd8c0e18c09bf/LICENSE",
+      "candidateRecipeRef": "b946c18f676760387276cd095bbdd8c0e18c09bf",
+      "macos_x64LicenseUrl": "https://raw.githubusercontent.com/zeromq/libzmq/v4.3.5/LICENSE"
+    },
+    "libzvbi": {
+      "sourceUrl": "https://github.com/zapping-vbi/zvbi",
+      "license": "LGPL v2+ and LGPL v2.1+ for library sources, other terms by file",
+      "licenseUrl": "https://raw.githubusercontent.com/zapping-vbi/zvbi/41477c97c8edf7a01f1594b2a95b94f0117eed21/COPYING.md",
+      "candidateRecipeRef": "41477c97c8edf7a01f1594b2a95b94f0117eed21"
+    },
+    "lv2": {
+      "sourceUrl": "https://github.com/lv2/lilv",
+      "license": "ISC",
+      "licenseUrl": "https://github.com/lv2/lilv/blob/5318c9e495c5404d7f0a623aeba2a8f617a26a9d/COPYING",
+      "candidateRecipeRef": "5318c9e495c5404d7f0a623aeba2a8f617a26a9d",
+      "note": "The recipe enables LV2 through Lilv.",
+      "headerLicenseUrl": "https://raw.githubusercontent.com/lv2/lv2/3c57dae600a5ad8d05acd53ee3490f7d91cb7be6/COPYING"
+    },
+    "lzma": {
+      "sourceUrl": "https://github.com/tukaani-project/xz",
+      "license": "0BSD",
+      "licenseUrl": "https://github.com/tukaani-project/xz/blob/ebb0e6789cefe3be71756881aa8f2009fda9938c/COPYING",
+      "candidateRecipeRef": "ebb0e6789cefe3be71756881aa8f2009fda9938c"
+    },
+    "openal": {
+      "sourceUrl": "https://github.com/kcat/openal-soft",
+      "license": "GNU Library GPL v2",
+      "licenseUrl": "https://github.com/kcat/openal-soft/blob/83ea7236c6f23fc98e2b62eb9c5b3abfd4b2be86/COPYING",
+      "candidateRecipeRef": "83ea7236c6f23fc98e2b62eb9c5b3abfd4b2be86"
+    },
+    "opencl": {
+      "sourceUrl": "https://github.com/KhronosGroup/OpenCL-Headers",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/KhronosGroup/OpenCL-Headers/blob/6fe718c31a45fe25151362a72ef041c3a1047cbd/LICENSE",
+      "candidateRecipeRef": "6fe718c31a45fe25151362a72ef041c3a1047cbd",
+      "note": "The recipe also fetches the OpenCL ICD loader.",
+      "loaderLicenseUrl": "https://raw.githubusercontent.com/KhronosGroup/OpenCL-ICD-Loader/b7bd2803acc779c03d96588e9ca9e9568a18698a/LICENSE"
+    },
+    "openssl": {
+      "sourceUrl": "https://github.com/openssl/openssl",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/openssl/openssl/blob/openssl-3.6.3/LICENSE.txt",
+      "candidateRecipeRef": "openssl-3.6.3",
+      "note": "OpenSSL 3.6.3 appears in all Windows and Linux tools, including builds configured for Schannel. The macOS arm64 provider reports 3.6.1.",
+      "macos_arm64LicenseUrl": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.6.1/LICENSE.txt"
+    },
+    "orc": {
+      "sourceUrl": "https://gstreamer.freedesktop.org/src/orc/",
+      "license": "BSD-2-Clause and file-specific notices",
+      "licenseUrl": "https://gitlab.freedesktop.org/gstreamer/orc/-/raw/0.4.42/COPYING"
+    },
+    "pthreads": {
+      "sourceUrl": "https://git.code.sf.net/p/mingw-w64/mingw-w64",
+      "license": "MIT",
+      "licenseUrl": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/734e01d475c1caec5019d8b8eecd528524ff962a/mingw-w64-libraries/winpthreads/COPYING",
+      "candidateRecipeRef": "734e01d475c1caec5019d8b8eecd528524ff962a",
+      "note": "Candidate Windows build uses MinGW-w64 winpthreads."
+    },
+    "schannel": {
+      "sourceUrl": "https://learn.microsoft.com/en-us/windows/win32/secauthn/secure-channel",
+      "license": null,
+      "licenseUrl": null,
+      "note": "Windows system interface."
+    },
+    "sdl2": {
+      "sourceUrl": "https://github.com/libsdl-org/SDL",
+      "license": "Zlib",
+      "licenseUrl": "https://github.com/libsdl-org/SDL/blob/1df9ae4338c43ad9dce4b27a77f807aa8d2b073b/LICENSE.txt",
+      "candidateRecipeRef": "1df9ae4338c43ad9dce4b27a77f807aa8d2b073b"
+    },
+    "uuid": {
+      "sourceUrl": "http://www.ossp.org/pkg/lib/uuid/",
+      "license": "OSSP uuid permissive license (copyright and permission notices required)",
+      "licenseUrl": "https://deb.debian.org/debian/pool/main/o/ossp-uuid/ossp-uuid_1.6.2.orig.tar.gz",
+      "note": "Evermeet reports 1.6.2. See the COPYRIGHT AND LICENSE section of uuid-1.6.2/README."
+    },
+    "vaapi": {
+      "sourceUrl": "https://github.com/intel/libva",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/intel/libva/blob/ad64eb9b616d1b66afaf4cb9f0ea0b8e0ec1169c/COPYING",
+      "candidateRecipeRef": "ad64eb9b616d1b66afaf4cb9f0ea0b8e0ec1169c"
+    },
+    "vo-aacenc": {
+      "sourceUrl": "https://sourceforge.net/projects/opencore-amr/",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.2/LICENSE.md"
+    },
+    "vulkan": {
+      "sourceUrl": "https://github.com/BtbN/Vulkan-Shim-Loader",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/BtbN/Vulkan-Shim-Loader/blob/65b3936528cd92eb4ea3de485d03f858a3850484/LICENSE",
+      "candidateRecipeRef": "65b3936528cd92eb4ea3de485d03f858a3850484",
+      "note": "The recipe uses a loader shim and separate Khronos headers.",
+      "headerLicenseUrl": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/v1.4.352/LICENSE.md"
+    },
+    "xlib": {
+      "sourceUrl": "https://gitlab.freedesktop.org/xorg/lib/libx11",
+      "license": "X11 and file-specific notices",
+      "licenseUrl": "https://gitlab.freedesktop.org/xorg/lib/libx11/-/raw/b10abf6b99d5acf846c26f305f1a14a86360a96c/COPYING",
+      "candidateRecipeRef": "b10abf6b99d5acf846c26f305f1a14a86360a96c"
+    },
+    "zlib": {
+      "sourceUrl": "https://github.com/madler/zlib",
+      "license": "Zlib",
+      "licenseUrl": "https://github.com/madler/zlib/blob/f9dd6009be3ed32415edf1e89d1bc38380ecb95d/LICENSE",
+      "candidateRecipeRef": "f9dd6009be3ed32415edf1e89d1bc38380ecb95d"
+    }
+  }
+}

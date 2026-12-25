@@ -1,0 +1,44 @@
+{
+  "platform": "windows_x64",
+  "version": "8.1.4",
+  "provider": "Privacy Watermark Codec",
+  "providerUrl": "https://github.com/SELFEMO/privacy_watermark_codec",
+  "binarySourceVerified": true,
+  "license": "GPL-3.0-or-later",
+  "upstreamSourceUrl": "https://github.com/FFmpeg/FFmpeg/tree/b591b1fc0f69af869a2462963b96ef8aeeb456b6",
+  "buildRecipeUrl": "https://github.com/SELFEMO/privacy_watermark_codec/tree/main/scripts/ffmpeg",
+  "correspondingSourceUrl": null,
+  "sourceLockSha256": "a1958c5481754c147fda5354916e4c4a2eb2adb2fecde78dd5622b0c1426b319",
+  "recipeSha256": "a18316f01b4561f7b260601cbbb84b45a5cab0b9b948770eff36847736fe60f4",
+  "buildInfoSha256": "2c53dd2b5dab1491320bc1edb7b42e0f1f53bf65b99ab41163dbfbd10db5edee",
+  "dependencyInventory": "dependencies.json",
+  "licenseFiles": [
+    "GPL-3.0.txt",
+    "GPL-2.0.txt",
+    "LGPL-2.1.txt",
+    "LGPL-3.0.txt",
+    "FFmpeg.txt",
+    "x264.txt",
+    "x264-authors.txt",
+    "dav1d.txt",
+    "zlib.txt",
+    "MinGW-runtime.txt",
+    "MinGW.txt",
+    "llvm-mingw.txt",
+    "compiler-rt.txt",
+    "LLVM.txt",
+    "libunwind.txt"
+  ],
+  "pending": [],
+  "tools": {
+    "ffmpeg": {
+      "file": "ffmpeg.exe",
+      "sha256": "eda76b464f74bc0daff3aab98351656bae463527d2be23aa5e0acfaa9cc3a230",
+      "configure": "--enable-cross-compile --host-cc=/usr/bin/cc --target-os=mingw32 --arch=x86_64 --cc=x86_64-w64-mingw32-clang --cxx=x86_64-w64-mingw32-clang++ --ld=x86_64-w64-mingw32-clang --ar=llvm-ar --nm=llvm-nm --ranlib=llvm-ranlib --strip=llvm-strip --pkg-config=pkg-config --pkg-config-flags=--static --extra-cflags=' -I../../prefix/include' --extra-ldflags='-static -L../../prefix/lib' --enable-static --disable-shared --disable-autodetect --disable-network --disable-ffplay --disable-sdl2 --disable-doc --disable-debug --enable-gpl --enable-version3 --enable-libx264 --enable-libdav1d --enable-zlib --cross-prefix=x86_64-w64-mingw32- --disable-pthreads"
+    },
+    "ffprobe": {
+      "file": "ffprobe.exe",
+      "sha256": "f85f3ac0e55e986cbe884101a43f5b851544350cbb066a159c7405a8190cc2e5"
+    }
+  }
+}

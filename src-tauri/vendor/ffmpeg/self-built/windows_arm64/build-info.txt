@@ -1,0 +1,8 @@
+Target: windows_arm64 (aarch64-w64-mingw32)
+clang version 20.1.7 (https://github.com/llvm/llvm-project.git 6146a88f60492b520a36f8f8f3231e15f3cc6082)
+Target: aarch64-w64-windows-gnu
+Thread model: posix
+meson 1.9.1, ninja 1.13.0.git.kitware.jobserver-pipe-1, pkg-config 3.0.11
+dav1d 1.5.5, x264 0.165.x
+#define ZLIB_VERSION "1.4"
+#define FFMPEG_CONFIGURATION "--enable-cross-compile --host-cc=/usr/bin/cc --target-os=mingw32 --arch=aarch64 --cc=aarch64-w64-mingw32-clang --cxx=aarch64-w64-mingw32-clang++ --ld=aarch64-w64-mingw32-clang --ar=llvm-ar --nm=llvm-nm --ranlib=llvm-ranlib --strip=llvm-strip --pkg-config=pkg-config --pkg-config-flags=--static --extra-cflags=' -I../../prefix/include' --extra-ldflags='-static -L../../prefix/lib' --enable-static --disable-shared --disable-autodetect --disable-network --disable-ffplay --disable-sdl2 --disable-doc --disable-debug --enable-gpl --enable-version3 --enable-libx264 --enable-libdav1d --enable-zlib --cross-prefix=aarch64-w64-mingw32- --disable-pthreads"

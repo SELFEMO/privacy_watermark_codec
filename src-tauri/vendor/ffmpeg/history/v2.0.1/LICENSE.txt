@@ -1,0 +1,36 @@
+FFmpeg, FFprobe and FFplay
+Copyright (c) the FFmpeg developers and respective contributors
+https://ffmpeg.org/
+
+The FFmpeg builds recorded here enable GPL components and version 3.
+These tools are free software. You may redistribute and modify them under
+the GNU General Public License as published by the Free Software Foundation,
+version 3 or any later version (GPL-3.0-or-later).
+
+They are distributed in the hope that they will be useful, without any
+warranty, including the implied warranties of merchantability or fitness
+for a particular purpose. See licenses/GPL-3.0.txt for the complete terms.
+
+For the installed target, distribution/<platform>.json identifies the
+tools, original hashes, build settings and applicable license files.
+Third-party components retain their own copyrights and terms. See
+distribution/dependencies.json and the accompanying licenses/ directory.
+
+Source and build materials
+https://github.com/SELFEMO/privacy_watermark_codec/blob/main/src-tauri/vendor/ffmpeg/README.md
+
+Use the correspondingSourceUrl in the matching distribution record for
+the complete source of that build. A null value means the source location
+has not been verified. The upstreamSourceUrl identifies the FFmpeg
+baseline only. See README.md for the per-target evidence and open items.
+
+FFmpeg、FFprobe 和 FFplay 的许可及源码
+
+本目录记录的 FFmpeg 工具启用了 GPL 组件和版本 3，适用 GNU GPL 第 3 版
+或后续版本。完整条款见 licenses/GPL-3.0.txt。各第三方组件保留各自的
+版权和许可，详见 distribution/dependencies.json 和 licenses/ 目录。
+
+按目标平台查看 distribution/<平台>.json 中的文件摘要、编译配置及许可
+清单。correspondingSourceUrl 为该构建完整对应源码的获取地址。值为空
+表示地址尚未核实。upstreamSourceUrl 仅标识 FFmpeg 上游源码基线。
+各目标的来源和待补材料见同目录 README.md。

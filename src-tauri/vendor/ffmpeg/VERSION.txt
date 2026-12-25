@@ -1,1 +1,17 @@
-Declared FFmpeg build information is not provided. Inspect manifest.json and ffmpeg -version output for detected runtime details.
+FFmpeg and FFprobe 8.1.4 / 自编译媒体工具版本
+
+FFmpeg 8.1.4   b591b1fc0f69af869a2462963b96ef8aeeb456b6
+x264           b35605ace3ddf7c1a5d67a2eb553f034aef41d55
+dav1d 1.5.5    6c7bee685677fd997a431302be4fea8ea4017606
+zlib 1.4       99623ef7097352da7993ba614161fd6a311e046e
+
+Targets / 目标
+  macos_arm64, macos_x64, windows_arm64, windows_x64, linux_arm64, linux_x64
+
+Source / 源码包
+  ffmpeg-corresponding-source-8.1.4.tar.xz
+  scripts/ffmpeg/sources.lock.json
+
+The target record lists the original tool hashes. The runtime manifest
+identifies the files distributed in this installer, including any signatures.
+目标记录保存原始工具摘要。运行清单保存实际随包文件的摘要，包含打包时添加的签名。

@@ -208,6 +208,7 @@ export interface TaskProgressEvent {
 export interface FfmpegBinaryInfo {
   name: string;
   path: string;
+  originalSha256?: string | null;
   expectedSha256: string;
   actualSha256: string;
   hashOk: boolean;
@@ -219,12 +220,21 @@ export interface FfmpegRuntimeInfo {
   platform: string;
   version: string;
   source: string;
+  distribution?: {
+    provider: string;
+    providerUrl: string;
+    binarySourceVerified: boolean;
+    license: string;
+    upstreamSourceUrl: string;
+    correspondingSourceUrl: string | null;
+    pending: string[];
+  } | null;
   buildLicense: string;
   buildConfigure: string;
   utcCompileDate: string | null;
   ffmpeg: FfmpegBinaryInfo | null;
   ffprobe: FfmpegBinaryInfo | null;
-  extraBinaries: FfmpegBinaryInfo[];
+  sourceBundle: { file: string; sha256: string } | null;
   licenseText: string;
 }
 

@@ -1,0 +1,91 @@
+name: Build bundled FFmpeg
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare the build host
+        run: |
+          brew install nasm pkgconf
+          python3 -m venv temp/ffmpeg/tools/venv
+          temp/ffmpeg/tools/venv/bin/python -m pip install meson==1.9.1 ninja==1.13.0
+          bash scripts/ffmpeg/cross.sh fetch
+          npm run ffmpeg:fetch
+      - name: Compile the six native tool pairs
+        run: |
+          for platform in macos_arm64 macos_x64 linux_arm64 linux_x64 windows_arm64 windows_x64; do
+            bash scripts/ffmpeg/build.sh "$platform"
+            npm run ffmpeg:install -- "$platform"
+          done
+          npm run ffmpeg:archive
+      - name: Verify the release inputs and preserve executable permissions
+        run: |
+          for platform in macos_arm64 macos_x64 linux_arm64 linux_x64 windows_arm64 windows_x64; do
+            node scripts/generate-ffmpeg-manifest.mjs --strict --target-platform "$platform" --bundle-manifest-dir "target/ffmpeg/$platform"
+          done
+          tar -cf media-tools.tar src-tauri/vendor/ffmpeg/{self-built,distribution,source}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media-tools
+          path: media-tools.tar
+          compression-level: 0
+          if-no-files-found: error
+
+  native:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, platform: macos_arm64 }
+          - { os: macos-15-intel, platform: macos_x64 }
+          - { os: windows-latest, platform: windows_x64 }
+          - { os: windows-11-arm, platform: windows_arm64 }
+          - { os: ubuntu-24.04, platform: linux_x64 }
+          - { os: ubuntu-24.04-arm, platform: linux_arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: media-tools
+      - name: Exercise packaged tool names, PNG, RGB lossless video and stream copy
+        shell: node {0}
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          const { execFileSync: run } = require("node:child_process");
+          const { readFileSync, readdirSync } = require("node:fs");
+          const { resolve } = require("node:path");
+          const assert = require("node:assert/strict");
+          const root = "src-tauri/vendor/ffmpeg/self-built/" + process.env.PLATFORM;
+          run("tar", ["-xf", "media-tools.tar", root]);
+          const suffix = process.platform === "win32" ? ".exe" : "";
+          const tool = name => resolve(root, name + suffix);
+          assert.deepEqual(readdirSync(root).sort(), ["build-info.txt", "ffmpeg"+suffix, "ffprobe"+suffix]);
+          const ff = args => run(tool("ffmpeg"), ["-v", "error", ...args]);
+          ff(["-f","lavfi","-i","testsrc=size=64x48:rate=4:duration=0.75",
+              "-f","lavfi","-i","sine=sample_rate=48000:duration=0.75",
+              "-c:v","libx264rgb","-crf","0","-pix_fmt","rgb24","-bf","0","-c:a","aac","in.mp4"]);
+          ff(["-i","in.mp4","-map","0:V:0","-vf","settb=1/1000000,showinfo=checksum=0",
+              "-pix_fmt","rgb24","frame_%09d.png"]);
+          ff(["-framerate","4","-i","frame_%09d.png","-i","in.mp4","-map","0:v","-map","1:a?",
+              "-c:v","libx264rgb","-crf","0","-pix_fmt","rgb24","-bf","0","-c:a","copy","out.mp4"]);
+          for (const id of ["in","out"])
+            ff(["-i",id+".mp4","-map","0:v","-pix_fmt","rgb24","-f","rawvideo",id+".rgb",
+                "-map","0:a","-c:a","copy","-f","adts",id+".aac"]);
+          for (const ext of ["rgb","aac"])
+            assert.deepEqual(readFileSync("in."+ext),readFileSync("out."+ext));
+          const info=JSON.parse(run(tool("ffprobe"),["-v","error","-show_entries","stream=codec_name,nb_frames","-of","json","out.mp4"]));
+          assert.equal(info.streams[0].nb_frames,"3");
+          assert.equal(info.streams[1].codec_name,"aac");

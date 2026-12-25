@@ -28,9 +28,13 @@ This project was implemented with AI-assisted programming. Before public release
 
 ## Installation
 
+Video processing works offline with the bundled `ffmpeg` and `ffprobe`. You don't need to install FFmpeg or codec plugins, change `PATH`, or download media tools at first launch. Windows still requires WebView2 and the installer may download it if missing. Linux desktop packages require system libraries such as GTK 3 and WebKitGTK 4.1.
+
 ### macOS disk image
 
-Download the DMG for your Mac from [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases). Choose `arm64` for Apple silicon or `x64` for Intel. Open the disk image and follow the arrow to drag **Privacy Watermark Codec** into Applications. Eject the image when the copy finishes.
+Check **About This Mac** and download the matching DMG from [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases). Choose the native `arm64` build for Apple silicon or `x64` for an Intel Mac. If you use the Intel build on Apple silicon, switch to `arm64` before upgrading to macOS 28. [Apple is limiting Rosetta support](https://support.apple.com/en-us/102527) to certain older games starting with that release.
+
+Open the disk image and follow the arrow to drag **Privacy Watermark Codec** into Applications. Eject the image when the copy finishes.
 
 ### Homebrew on macOS and Linux
 
@@ -135,51 +139,19 @@ A GitHub source ZIP may not include Git LFS binary objects. Use a full clone or 
 
 ## FFmpeg assets
 
-Video features require `ffmpeg` and `ffprobe`. The project reads bundled files from:
+New release builds for Windows, macOS and Linux on x64 and ARM64 include only the project's own builds of `ffmpeg` and `ffprobe` (GPL-3.0-or-later). The repository retains the original tools, including `ffplay`. The published 2.0.1 packages and their [validation records](#current-validation-status) are unchanged.
 
-```text
-src-tauri/vendor/ffmpeg/
-```
+For a new release, find the complete corresponding source archive in the **Assets** section of the [GitHub Release](https://github.com/SELFEMO/privacy_watermark_codec/releases) for that app version. Open **Diagnostics → FFmpeg license and source** to copy the archive name and SHA-256. The app runs without this archive. See the [license and source index](src-tauri/vendor/ffmpeg/README.md) and [build instructions](scripts/ffmpeg/README.md).
 
-Minimum expected layout:
+Under `src-tauri/vendor/ffmpeg/`, the release build uses the following files.
 
-```text
-src-tauri/vendor/ffmpeg/windows_x64/ffmpeg.exe
-src-tauri/vendor/ffmpeg/windows_x64/ffprobe.exe
-src-tauri/vendor/ffmpeg/windows_arm64/ffmpeg.exe
-src-tauri/vendor/ffmpeg/windows_arm64/ffprobe.exe
+| Path | Contents |
+| --- | --- |
+| `self-built/<platform>/` | `ffmpeg`, `ffprobe` (both with `.exe` on Windows) and `build-info.txt` |
+| `distribution/<platform>.json` | Build settings and original file hashes |
+| `source/ffmpeg-corresponding-source-8.1.4.tar.xz` | Complete corresponding source, required for release packaging |
 
-src-tauri/vendor/ffmpeg/macos_x64/ffmpeg
-src-tauri/vendor/ffmpeg/macos_x64/ffprobe
-src-tauri/vendor/ffmpeg/macos_amd64/ffmpeg
-src-tauri/vendor/ffmpeg/macos_amd64/ffprobe
-src-tauri/vendor/ffmpeg/macos_arm64/ffmpeg
-src-tauri/vendor/ffmpeg/macos_arm64/ffprobe
-
-src-tauri/vendor/ffmpeg/linux_x64/ffmpeg
-src-tauri/vendor/ffmpeg/linux_x64/ffprobe
-src-tauri/vendor/ffmpeg/linux_amd64/ffmpeg
-src-tauri/vendor/ffmpeg/linux_amd64/ffprobe
-src-tauri/vendor/ffmpeg/linux_arm64/ffmpeg
-src-tauri/vendor/ffmpeg/linux_arm64/ffprobe
-```
-
-> `ffplay` can be present but is not required for watermark encoding or decoding.
-
-After adding or replacing FFmpeg files, refresh the manifest:
-
-```Shell
-npm run ffmpeg:manifest
-```
-
-On macOS and Linux, ensure runtime files are executable:
-
-```Shell
-chmod +x src-tauri/vendor/ffmpeg/linux_x64/ffmpeg src-tauri/vendor/ffmpeg/linux_x64/ffprobe
-chmod +x src-tauri/vendor/ffmpeg/linux_arm64/ffmpeg src-tauri/vendor/ffmpeg/linux_arm64/ffprobe
-chmod +x src-tauri/vendor/ffmpeg/macos_x64/ffmpeg src-tauri/vendor/ffmpeg/macos_x64/ffprobe
-chmod +x src-tauri/vendor/ffmpeg/macos_arm64/ffmpeg src-tauri/vendor/ffmpeg/macos_arm64/ffprobe
-```
+Use `windows_x64`, `windows_arm64`, `macos_x64`, `macos_arm64`, `linux_x64` or `linux_arm64` for `<platform>`. Development reads the same source tree and can use the originals in `<platform>/` when the self-built directory is absent. Run `npm run ffmpeg:manifest` to refresh the development manifest.
 
 ## Build cache cleanup
 
@@ -240,6 +212,10 @@ The desktop launcher prefers `127.0.0.1:1420`. If that port is occupied or belon
 
 ## Packaging commands
 
+Run `npm run ffmpeg:manifest:strict` to check the local binaries, distribution records, source lock, build recipe and complete corresponding source archive. Packaging commands enforce this check for each target. Development does not require the source archive.
+
+Each target gets a separate FFmpeg manifest. Packaging preserves `src-tauri/vendor/ffmpeg/manifest.json` and local edits to it. The development commands `npm run desktop:dev` and `npm run ffmpeg:manifest` refresh that file for the host platform.
+
 Build the default bundle for the current platform:
 
 ```Shell
@@ -268,8 +244,6 @@ Choose one command per build. The script clears `release/` by default, so save a
 
 Windows release builds generate a separate FFmpeg manifest for each target in `target/.tauri/ffmpeg/windows_x64/manifest.json` or `target/.tauri/ffmpeg/windows_arm64/manifest.json`. Each installer includes its target's manifest at `vendor/ffmpeg/manifest.json`, with the matching build information and SHA-256 hashes.
 
-These builds leave `src-tauri/vendor/ffmpeg/manifest.json` and any local edits intact. `npm run desktop:dev` and `npm run ffmpeg:manifest` still refresh that file for the host platform.
-
 The `tauri:build:windows:all` commands produce both NSIS and MSI for a single architecture. If you build MSI packages, make sure the [VBScript optional feature](https://v2.tauri.app/start/prerequisites/#vbscript-for-msi-installers) is enabled in Windows.
 
 ### macOS
@@ -290,7 +264,7 @@ npm run tauri:build:macos:arm64:dmg
 #### Release for both architectures and update Homebrew
 
 1. Set `HOMEBREW_TAP_TOKEN` in the app repository’s Actions secrets. Use a fine-grained token with Contents read and write access only to [SELFEMO/homebrew-tap](https://github.com/SELFEMO/homebrew-tap) and permission to push to its default branch.
-2. Keep the npm, Rust app and `watermark-core` versions aligned with `src-tauri/tauri.conf.json`. Prepare both macOS Rust targets and their FFmpeg binaries, then run `npm run desktop:build:macos:all`. The build preserves valid upstream signatures, signs unsigned copies and generates the FFmpeg runtime manifest. Tauri signs the entire app. The build verifies it before creating the DMG, then mounts the image read-only to check signatures and runtime hashes.
+2. Keep the npm, Rust app and `watermark-core` versions aligned with `src-tauri/tauri.conf.json`. Prepare both macOS Rust targets and their FFmpeg binaries, then run `npm run desktop:build:macos:all`. The build preserves valid existing signatures, signs unsigned copies and generates the FFmpeg runtime manifest. Tauri signs the entire app. The build verifies it before creating the DMG, then mounts the image read-only to check signatures and runtime hashes.
 3. Run `npm run desktop:build:linux:all` on Linux for both DEBs and RPMs. Save each platform’s outputs separately because builds clear `release/`. Inspect both disk images in Finder. The Windows workflow produces an Actions artifact that you can attach to the release.
 4. Create a `release-vX.Y.Z` draft. Upload both `privacy-watermark-codec-macos-{arm64,x64}.dmg` files, both `privacy-watermark-codec-linux-{arm64,x64}.deb` files and any other installers under their original names. Wait for GitHub to finish uploading and supply each SHA-256 digest before publishing. No separate checksum file is required. Digests check file integrity and cannot establish publisher identity. For a preview, use `pre-release-vX.Y.Z` and select Prerelease.
 5. On publication, the [Homebrew workflow](.github/workflows/homebrew.yml) checks the tagged source version and all four digests, then pushes only `Casks/privacy-watermark-codec.rb` to the tap’s `main` branch. If assets are missing, the previous Cask stays in place. After uploading, go to Actions → Update Homebrew Cask → Run workflow, select `main` and enter the published `release_tag` (for example, `release-v1.0.3`). An existing version can receive its first checksums. Downgrades and changes to pinned digests are rejected. Publish installer fixes as a new patch version.
@@ -352,7 +326,7 @@ This fallback prevents installed Linux packages from exiting before the WebView 
 
 ## App usage
 
-The three main tabs are **Encode**, **Decode**, and **Unknown image scan**. For FFmpeg information, open **Diagnostics** next to the language switcher in the header.
+The three main tabs are **Encode**, **Decode**, and **Unknown image scan**. Open **Diagnostics** next to the language switcher to view the FFmpeg provider, license, source availability and file hashes. When packaging adds a signature, the runtime manifest records the signed file’s hash, which can differ from the original.
 
 In all three tabs, selecting files or dropping them onto the media area adds them to the current list. The app skips duplicate paths. Clear the list first to replace its contents.
 

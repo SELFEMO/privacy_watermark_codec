@@ -3,20 +3,17 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
-  realpathSync,
   statSync,
   writeFileSync,
   cpSync,
-  rmSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { verifySourceBundle } from "./ffmpeg/sources.mjs";
 import { binaryMatchesPlatform } from "./binary-platform.mjs";
 
-const strict = process.argv.includes("--strict");
 const targetPlatformIndex = process.argv.indexOf("--target-platform");
 const explicitTargetPlatform = targetPlatformIndex >= 0 ? process.argv[targetPlatformIndex + 1] : null;
 const targetTripleIndex = process.argv.indexOf("--target");
@@ -28,26 +25,9 @@ const bundleIndex = process.argv.indexOf("--macos-bundle-dir");
 const macBundleDir = bundleIndex >= 0 ? process.argv[bundleIndex + 1] : null;
 const manifestDirIndex = process.argv.indexOf("--bundle-manifest-dir");
 const bundleManifestDir = manifestDirIndex >= 0 ? resolve(projectRoot, process.argv[manifestDirIndex + 1]) : macBundleDir;
+const strict = process.argv.includes("--strict") || Boolean(bundleManifestDir);
 const manifestPath = join(bundleManifestDir || ffmpegRoot, "manifest.json");
-const versionPath = join(ffmpegRoot, "VERSION.txt");
-
-const platformDefinitions = {
-  windows_x64: ["ffmpeg.exe", "ffprobe.exe", "ffplay.exe"],
-  windows_arm64: ["ffmpeg.exe", "ffprobe.exe", "ffplay.exe"],
-  macos_x64: ["ffmpeg", "ffprobe", "ffplay"],
-  macos_amd64: ["ffmpeg", "ffprobe", "ffplay"],
-  macos_arm64: ["ffmpeg", "ffprobe", "ffplay"],
-  linux_x64: ["ffmpeg", "ffprobe", "ffplay"],
-  linux_amd64: ["ffmpeg", "ffprobe", "ffplay"],
-  linux_arm64: ["ffmpeg", "ffprobe", "ffplay"],
-};
-
-const platformAliases = {
-  macos_x64: ["macos_x64", "macos_amd64"],
-  macos_amd64: ["macos_x64", "macos_amd64"],
-  linux_x64: ["linux_x64", "linux_amd64"],
-  linux_amd64: ["linux_x64", "linux_amd64"],
-};
+const metadataFiles = ["LICENSE.txt", "README.md", "VERSION.txt"];
 
 function sha256File(path) {
   const hash = createHash("sha256");
@@ -95,76 +75,6 @@ function requiredPlatformKey() {
   return explicitTargetPlatform || platformKeyFromTargetTriple(explicitTargetTriple) || currentPlatformKey();
 }
 
-function isCurrentHostPlatform(platform) {
-  return platform === currentPlatformKey();
-}
-
-function candidatePlatformKeys(platform) {
-  return platformAliases[platform] || [platform];
-}
-
-function platformHasRequiredRuntime(platform) {
-  const files = platformDefinitions[platform];
-  if (!files) return false;
-  const directory = join(ffmpegRoot, platform);
-  return files.slice(0, 2).every((file) => {
-    const path = join(directory, file);
-    if (!existsSync(path) || !statSync(path).isFile()) return false;
-    ensureExecutable(path);
-    return true;
-  });
-}
-
-function executableFromPath(name) {
-  const result = process.platform === "win32"
-    ? spawnSync("where.exe", [name], { encoding: "utf8" })
-    : spawnSync("sh", ["-lc", `command -v ${name}`], { encoding: "utf8" });
-  if (result.error || result.status !== 0) return null;
-  const first = String(result.stdout || "").split(/\r?\n/).map((line) => line.trim()).find(Boolean);
-  if (!first || !existsSync(first)) return null;
-  return realpathSync(first);
-}
-
-function bootstrapCurrentPlatformRuntimeFromPath(platform) {
-  if (!isCurrentHostPlatform(platform) || platformHasRequiredRuntime(platform)) return;
-  const files = platformDefinitions[platform];
-  if (!files) return;
-  const ffmpeg = executableFromPath(files[0]);
-  const ffprobe = executableFromPath(files[1]);
-  if (!ffmpeg || !ffprobe) return;
-
-  const directory = join(ffmpegRoot, platform);
-  mkdirSync(directory, { recursive: true });
-  for (const file of files) {
-    const source = executableFromPath(file);
-    if (!source) continue;
-    const destination = join(directory, file);
-    // 开发/打包前自动复用 PATH 中的当前平台 FFmpeg，是为了避免 Git LFS 未拉到大文件时整个 macOS 构建被阻断。
-    // Reusing the current-platform FFmpeg from PATH before development/build avoids blocking macOS builds when Git LFS binaries were not pulled.
-    cpSync(source, destination);
-    ensureExecutable(destination);
-  }
-  console.log(`Copied current-platform FFmpeg runtime from PATH to ${directory}`);
-}
-
-function resolveRuntimePlatform(platform) {
-  // x64 是项目面向用户的标准目录名，amd64 仅作为 Debian/Ubuntu 包架构或历史目录别名保留，避免旧资源目录失效。
-  // x64 is the user-facing project directory name; amd64 is kept only as a Debian/Ubuntu package-architecture or legacy-directory alias so older runtime folders keep working.
-  return candidatePlatformKeys(platform).find(platformHasRequiredRuntime) || platform;
-}
-
-function parseVersionDeclaration() {
-  if (!existsSync(versionPath)) return { declaredVersion: null, utcCompileDate: null };
-  const text = readFileSync(versionPath, "utf8");
-  const version = text.match(/Version:\s*([^\r\n]+)/i)?.[1]?.trim()
-    || text.match(/版本[:：]\s*([^\r\n]+)/)?.[1]?.trim()
-    || null;
-  const utcDate = text.match(/UTC compile date:\s*([^\r\n]+)/i)?.[1]?.trim()
-    || text.match(/UTC 编译日期[:：]\s*([^\r\n]+)/)?.[1]?.trim()
-    || null;
-  return { declaredVersion: version, utcCompileDate: utcDate };
-}
-
 function parseVersionInfo(text) {
   const firstLine = text.split(/\r?\n/).find(Boolean) || "not-detected";
   const configLine = text
@@ -189,106 +99,99 @@ function inferLicense(versionText, licenseText) {
   return "unknown-check-ffmpeg-license-output";
 }
 
-function ensureMetadataFiles() {
-  mkdirSync(ffmpegRoot, { recursive: true });
-  const licensePath = join(ffmpegRoot, "LICENSE.txt");
-  const readmePath = join(ffmpegRoot, "README.md");
-  if (!existsSync(licensePath)) {
-    // Tauri 打包资源会严格校验清单中的文件存在性；自动生成占位许可证说明可以防止缺少大文件包附属文档时中断构建。
-    // Tauri validates listed resources strictly, so this placeholder license note prevents builds from failing when auxiliary FFmpeg documents are missing.
-    writeFileSync(
-      licensePath,
-      "FFmpeg runtime license notice. Keep the upstream FFmpeg license text, source URL, and build notes with released packages. Run ffmpeg -L to inspect the effective license of the bundled binary.\n",
-      "utf8",
-    );
+function validateDistribution(record) {
+  if (record.platform !== buildPlatform || !record.version || record.provider !== "Privacy Watermark Codec" ||
+      record.providerUrl !== "https://github.com/SELFEMO/privacy_watermark_codec" ||
+      !record.upstreamSourceUrl || !record.buildRecipeUrl || record.license !== "GPL-3.0-or-later" ||
+      Object.keys(record.tools).length !== 2 ||
+      record.dependencyInventory !== "dependencies.json" || !Array.isArray(record.licenseFiles) ||
+      !record.licenseFiles.includes("GPL-3.0.txt")) {
+    throw new Error(`Invalid FFmpeg platform, version or license metadata in ${distributionFile}`);
   }
-  if (!existsSync(versionPath)) {
-    // VERSION.txt 是可选声明文件；没有人工声明时写入占位内容，让资源列表稳定存在而不伪造具体构建版本。
-    // VERSION.txt is an optional declaration file; when no manual declaration exists, a placeholder keeps the resource list stable without inventing a concrete build version.
-    writeFileSync(versionPath, "Declared FFmpeg build information is not provided. Inspect manifest.json and ffmpeg -version output for detected runtime details.\n", "utf8");
-  }
-  if (!existsSync(readmePath)) {
-    writeFileSync(readmePath, "Place platform FFmpeg binaries in this directory and regenerate manifest.json before running or packaging the app.\n", "utf8");
-  }
-}
 
-function mirrorCurrentPlatformResources() {
-  const currentPlatform = currentPlatformKey();
-  const runtimePlatform = resolveRuntimePlatform(currentPlatform);
-  for (const profile of ["debug", "release"]) {
-    const destination = resolve(projectRoot, "target", profile, "vendor", "ffmpeg");
-    try {
-      rmSync(destination, { recursive: true, force: true });
-      mkdirSync(destination, { recursive: true });
-      for (const file of ["manifest.json", "LICENSE.txt", "README.md", "VERSION.txt"]) {
-        const sourceFile = join(ffmpegRoot, file);
-        if (existsSync(sourceFile)) cpSync(sourceFile, join(destination, file));
-      }
-      const sourcePlatform = join(ffmpegRoot, runtimePlatform);
-      const mirroredPlatform = join(destination, runtimePlatform);
-      if (existsSync(sourcePlatform)) {
-        cpSync(sourcePlatform, mirroredPlatform, { recursive: true });
-        for (const file of platformDefinitions[runtimePlatform] || []) {
-          ensureExecutable(join(mirroredPlatform, file));
-        }
-      }
-      console.log(`Mirrored current-platform FFmpeg resources to ${destination}`);
-    } catch (error) {
-      console.warn(`Could not mirror FFmpeg resources to target/${profile}: ${error.message}`);
-    }
+  const inventoryPath = `distribution/${record.dependencyInventory}`;
+  const { libraries } = JSON.parse(readFileSync(join(ffmpegRoot, inventoryPath), "utf8"));
+  if (sha256File(join(runtimeDir, "build-info.txt")) !== record.buildInfoSha256) {
+    throw new Error(`FFmpeg build-info.txt SHA-256 mismatch for ${buildPlatform}`);
   }
-}
-
-function buildPlatformEntry(platform, files) {
-  const directory = join(macBundleDir || ffmpegRoot, platform);
   const entry = {};
   for (const file of files) {
+    const path = join(runtimeDir, file);
+    const bytes = readFileSync(path);
+    if (bytes.subarray(0, 42).toString("utf8").startsWith("version https://git-lfs.github.com/spec/v1")) {
+      throw new Error(`Git LFS pointer instead of ${path}; run git lfs pull to fetch the binary.`);
+    }
+    if (!binaryMatchesPlatform(bytes, buildPlatform)) throw new Error(`Invalid executable format or architecture for ${buildPlatform}: ${path}`);
     const name = file.replace(/\.exe$/i, "");
-    const path = join(directory, file);
-    const exists = existsSync(path) && statSync(path).isFile();
-    if (exists) ensureExecutable(path);
-    entry[name] = {
-      file,
-      sha256: exists ? sha256File(path) : "",
-    };
+    const tool = record.tools[name];
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    if (tool?.file !== file || tool.sha256 !== sha256) {
+      throw new Error(`FFmpeg original file or SHA-256 mismatch: ${path} vs ${distributionFile}`);
+    }
+    const configure = tool.configure ?? record.tools.ffmpeg.configure;
+    const flags = new Set(configure.split(/\s+/));
+    const required = ["--enable-gpl", "--enable-version3", "--enable-libx264", "--enable-libdav1d",
+      "--enable-zlib", "--disable-autodetect", "--disable-network", "--disable-ffplay",
+      "--enable-static", "--disable-shared"];
+    if (!bytes.includes(record.version) || !bytes.includes(configure) || flags.has("--enable-nonfree") ||
+        !required.every(flag => flags.has(flag))) {
+      throw new Error(`FFmpeg version, configure or license mismatch: ${path} vs ${distributionFile}`);
+    }
+    for (const [, library] of configure.matchAll(/--enable-(lib[\w-]+|zlib)\b/g)) {
+      if (!libraries[library]?.sourceUrl) throw new Error(`Missing ${library} in ${inventoryPath}`);
+    }
+    entry[name] = { file, sha256 };
+  }
+
+  for (const file of record.licenseFiles) {
+    if (!/^[\w.-]+\.txt$/.test(file)) throw new Error(`Invalid license filename in ${distributionFile}: ${file}`);
+    metadataFiles.push(`licenses/${file}`);
+  }
+  for (const file of metadataFiles) {
+    const contents = readFileSync(join(ffmpegRoot, file), "utf8").trim();
+    if (!contents || contents.startsWith("FFmpeg runtime license notice. Keep the upstream") ||
+        (file === "licenses/GPL-3.0.txt" && !/GNU GENERAL PUBLIC LICENSE\s+Version 3/.test(contents))) {
+      throw new Error(`Missing or placeholder FFmpeg distribution material: ${file}`);
+    }
+  }
+  metadataFiles.push(distributionFile, inventoryPath, "distribution/build-info.txt");
+
+  if (!Array.isArray(record.pending) || record.pending.length || record.binarySourceVerified !== true) {
+    throw new Error(`Incomplete FFmpeg distribution for ${buildPlatform}: binarySourceVerified=${record.binarySourceVerified}, pending=${JSON.stringify(record.pending)} (${distributionFile})`);
   }
   return entry;
 }
 
-if (!existsSync(ffmpegRoot)) {
-  mkdirSync(ffmpegRoot, { recursive: true });
+const buildPlatform = requiredPlatformKey().replace(/_amd64$/, "_x64");
+if (!/^(windows|macos|linux)_(x64|arm64)$/.test(buildPlatform)) {
+  throw new Error(`Unsupported FFmpeg platform: ${buildPlatform}`);
 }
-ensureMetadataFiles();
-
-const buildPlatform = requiredPlatformKey();
-function validateRuntime(platform) {
-  for (const file of platformDefinitions[platform] || []) {
-    const path = join(ffmpegRoot, platform, file);
-    if (!existsSync(path)) continue;
-    const bytes = readFileSync(path);
-    if (bytes.subarray(0, 42).toString('utf8').startsWith('version https://git-lfs.github.com/spec/v1')) {
-      throw new Error(`Git LFS pointer instead of ${path}; run git lfs pull to fetch the binary.`);
-    }
-    if (!binaryMatchesPlatform(bytes, buildPlatform)) throw new Error(`Invalid executable format or architecture for ${buildPlatform}: ${path}`);
+const files = buildPlatform.startsWith("windows_") ? ["ffmpeg.exe", "ffprobe.exe"] : ["ffmpeg", "ffprobe"];
+const distributionFile = `distribution/${buildPlatform}.json`;
+const selfBuiltDir = join(ffmpegRoot, "self-built", buildPlatform);
+const selfBuilt = strict || existsSync(selfBuiltDir);
+const runtimeDir = selfBuilt ? selfBuiltDir : join(ffmpegRoot, buildPlatform);
+const distribution = selfBuilt ? JSON.parse(readFileSync(join(ffmpegRoot, distributionFile), "utf8")) : null;
+const entry = selfBuilt ? validateDistribution(distribution) : {};
+const sourceBundle = strict ? await verifySourceBundle() : null;
+if (!selfBuilt) {
+  for (const file of files) {
+    const path = join(runtimeDir, file);
+    entry[file.replace(/\.exe$/, "")] = { file, sha256: sha256File(path) };
   }
 }
-// 自动补齐前先检查已有文件，避免 Git LFS 指针被 PATH 副本静默覆盖。
-// Inspect existing files before bootstrap so a PATH copy cannot silently overwrite an LFS pointer.
-if (strict) validateRuntime(resolveRuntimePlatform(buildPlatform));
-bootstrapCurrentPlatformRuntimeFromPath(buildPlatform);
-if (strict) validateRuntime(resolveRuntimePlatform(buildPlatform));
 
-const runtimePlatform = resolveRuntimePlatform(buildPlatform);
+if (bundleManifestDir) mkdirSync(bundleManifestDir, { recursive: true });
 if (macBundleDir) {
-  for (const file of ["LICENSE.txt", "README.md", "VERSION.txt"]) {
-    cpSync(join(ffmpegRoot, file), join(macBundleDir, file));
+  for (const file of metadataFiles) {
+    const source = file === "distribution/build-info.txt" ? join(runtimeDir, "build-info.txt") : join(ffmpegRoot, file);
+    cpSync(source, join(macBundleDir, file));
   }
-  const directory = join(macBundleDir, runtimePlatform);
+  const directory = join(macBundleDir, buildPlatform);
   mkdirSync(directory);
-  for (const file of platformDefinitions[runtimePlatform]) {
-    const source = join(ffmpegRoot, runtimePlatform, file);
-    if (!existsSync(source)) continue;
-    const copy = join(directory, file);
+  for (const tool of Object.values(entry)) {
+    const source = join(runtimeDir, tool.file);
+    const copy = join(directory, tool.file);
     cpSync(source, copy);
     ensureExecutable(copy);
     // Keep upstream signatures. Only sign unsigned copies, before hashing the distributed bytes.
@@ -296,35 +199,26 @@ if (macBundleDir) {
       execFileSync("codesign", ["--sign", "-", copy], { stdio: "inherit" });
     }
     execFileSync("codesign", ["--verify", "--strict", copy], { stdio: "inherit" });
+    const signedSha256 = sha256File(copy);
+    if (signedSha256 !== tool.sha256) {
+      tool.originalSha256 = tool.sha256;
+      tool.sha256 = signedSha256;
+    }
   }
 }
 
-const platforms = {};
-let populatedPlatformCount = 0;
-for (const [platform, files] of Object.entries(platformDefinitions)) {
-  if (bundleManifestDir && platform !== runtimePlatform) continue;
-  const directory = join(ffmpegRoot, platform);
-  if (!existsSync(directory)) {
-    mkdirSync(directory, { recursive: true });
-  }
-  const visibleFiles = readdirSync(directory).filter((name) => !name.startsWith("."));
-  if (visibleFiles.length > 0) populatedPlatformCount += 1;
-  platforms[platform] = buildPlatformEntry(platform, files);
-}
-
-const crossBuild = !candidatePlatformKeys(buildPlatform).includes(currentPlatformKey());
-const binary = platforms[runtimePlatform]?.ffmpeg;
+const crossBuild = buildPlatform !== currentPlatformKey();
 let versionText = "";
 let licenseText = "";
-if (binary?.sha256) {
-  const sample = join(macBundleDir || ffmpegRoot, runtimePlatform, binary.file);
+if (!selfBuilt) {
+  const sample = join(runtimeDir, entry.ffmpeg.file);
   if (crossBuild) {
     const bytes = readFileSync(sample);
     const readField = (prefix) => {
       const offset = bytes.indexOf(`\0${prefix}`);
       const start = offset + 1 + prefix.length;
       const end = bytes.indexOf(0, start);
-      if (offset < 0 || end <= start) throw new Error(`Missing ${runtimePlatform} FFmpeg metadata: ${prefix}`);
+      if (offset < 0 || end <= start) throw new Error(`Missing ${buildPlatform} FFmpeg metadata: ${prefix}`);
       return bytes.toString("utf8", start, end).trim();
     };
     versionText = `ffmpeg version ${readField("%s version ")}\nconfiguration: ${readField("%sconfiguration: ")}`;
@@ -335,50 +229,27 @@ if (binary?.sha256) {
   }
 }
 const parsed = parseVersionInfo(versionText);
-const declared = parseVersionDeclaration();
 
 const manifest = {
-  version: declared.declaredVersion || parsed.version,
-  source:
-    "FFmpeg tools are bundled in the resource directory for this platform. See the binary list for their actual paths and SHA-256 verification results. Keep upstream download URL, source URL, license files, and build notes together with this project.",
-  buildLicense: inferLicense(versionText, licenseText),
-  buildConfigure: parsed.configure,
-  platforms,
+  version: distribution?.version ?? parsed.version,
+  source: distribution?.providerUrl ?? "Local development runtime",
+  buildLicense: distribution?.license ?? inferLicense(versionText, licenseText),
+  buildConfigure: distribution?.tools.ffmpeg.configure ?? parsed.configure,
+  platforms: { [buildPlatform]: entry },
 };
-
-if (declared.utcCompileDate) {
-  manifest.utcCompileDate = declared.utcCompileDate;
+if (strict) {
+  manifest.distributionFiles = metadataFiles;
+  manifest.sourceBundle = sourceBundle;
+} else if (selfBuilt) {
+  // 开发时只展示登记的归档信息，不要求下载大型源码包。
+  // Development displays the recorded digest without requiring the archive itself.
+  const indexPath = join(ffmpegRoot, "source/bundle.json");
+  if (existsSync(indexPath)) {
+    const { file, sha256 } = JSON.parse(readFileSync(indexPath, "utf8"));
+    manifest.sourceBundle = { file, sha256 };
+  }
 }
 
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 console.log(`Wrote ${manifestPath}`);
-if (!bundleManifestDir && !crossBuild) mirrorCurrentPlatformResources();
-
-for (const [platform, entry] of Object.entries(platforms)) {
-  const found = Object.entries(entry)
-    .filter(([, binary]) => binary.sha256)
-    .map(([name]) => name)
-    .join(", ");
-  if (found) {
-    console.log(`  ${platform}: ${found}`);
-  }
-}
-
-const current = manifest.platforms[runtimePlatform];
-const hasCurrentRuntime = Boolean(current?.ffmpeg?.sha256 && current?.ffprobe?.sha256);
-
-// 严格模式按目标平台而不是宿主平台校验，这样 Apple Silicon 上构建 Intel Mac 包时不会错误要求 arm64 运行时。
-// Strict mode validates the target platform instead of the host platform so Intel Mac packages built on Apple Silicon do not wrongly require the arm64 runtime.
-if (strict && !hasCurrentRuntime) {
-  const candidates = candidatePlatformKeys(buildPlatform).map((platform) => join(ffmpegRoot, platform)).join(" or ");
-  console.error(
-    `Missing bundled FFmpeg runtime for ${buildPlatform}. Copy ffmpeg and ffprobe into ${candidates}, then run npm run ffmpeg:manifest.`
-  );
-  process.exit(1);
-}
-
-if (populatedPlatformCount === 0 || !hasCurrentRuntime) {
-  console.warn(
-    `No complete FFmpeg runtime found for ${buildPlatform}. Video features will report a clear error until binaries are copied and manifest is regenerated.`
-  );
-}
+console.log(`  ${buildPlatform}: ${Object.keys(entry).join(", ")}`);

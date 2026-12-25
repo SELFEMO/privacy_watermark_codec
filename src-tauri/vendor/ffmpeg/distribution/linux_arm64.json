@@ -1,0 +1,40 @@
+{
+  "platform": "linux_arm64",
+  "version": "8.1.4",
+  "provider": "Privacy Watermark Codec",
+  "providerUrl": "https://github.com/SELFEMO/privacy_watermark_codec",
+  "binarySourceVerified": true,
+  "license": "GPL-3.0-or-later",
+  "upstreamSourceUrl": "https://github.com/FFmpeg/FFmpeg/tree/b591b1fc0f69af869a2462963b96ef8aeeb456b6",
+  "buildRecipeUrl": "https://github.com/SELFEMO/privacy_watermark_codec/tree/main/scripts/ffmpeg",
+  "correspondingSourceUrl": null,
+  "sourceLockSha256": "a1958c5481754c147fda5354916e4c4a2eb2adb2fecde78dd5622b0c1426b319",
+  "recipeSha256": "a18316f01b4561f7b260601cbbb84b45a5cab0b9b948770eff36847736fe60f4",
+  "buildInfoSha256": "28990edbb7807d4bef581f647c30a5a984b94c932e9824ce6c058714ad8fcfb4",
+  "dependencyInventory": "dependencies.json",
+  "licenseFiles": [
+    "GPL-3.0.txt",
+    "GPL-2.0.txt",
+    "LGPL-2.1.txt",
+    "LGPL-3.0.txt",
+    "FFmpeg.txt",
+    "x264.txt",
+    "x264-authors.txt",
+    "dav1d.txt",
+    "zlib.txt",
+    "musl.txt",
+    "Zig.txt"
+  ],
+  "pending": [],
+  "tools": {
+    "ffmpeg": {
+      "file": "ffmpeg",
+      "sha256": "bab098e8bb4dac6d5292cdc69fffcaedd7047e91a6ab524d4ad376d0c2073343",
+      "configure": "--enable-cross-compile --host-cc=/usr/bin/cc --target-os=linux --arch=aarch64 --cc=aarch64-linux-musl-cc --cxx=aarch64-linux-musl-c++ --ld=aarch64-linux-musl-cc --ar=llvm-ar --nm=llvm-nm --ranlib=llvm-ranlib --strip=llvm-strip --pkg-config=pkg-config --pkg-config-flags=--static --extra-cflags=' -I../../prefix/include' --extra-ldflags='-static -L../../prefix/lib' --enable-static --disable-shared --disable-autodetect --disable-network --disable-ffplay --disable-sdl2 --disable-doc --disable-debug --enable-gpl --enable-version3 --enable-libx264 --enable-libdav1d --enable-zlib"
+    },
+    "ffprobe": {
+      "file": "ffprobe",
+      "sha256": "5874bcd7d2b9414b389284898fe647773491d3c993925cd6bfaccc68358ee451"
+    }
+  }
+}

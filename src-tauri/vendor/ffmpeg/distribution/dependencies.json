@@ -1,0 +1,99 @@
+{
+  "scope": "Source inputs for the two command-line tools. The target recipes use static multimedia libraries. Runtime sources and notices are supplied for the indicated targets, including the Windows toolchain. Linux iconv comes from musl. The OS provides system frameworks and system DLLs.",
+  "lock": "scripts/ffmpeg/sources.lock.json",
+  "libraries": {
+    "ffmpeg": {
+      "source": "ffmpeg",
+      "sourceUrl": "https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz",
+      "license": "GPL-3.0-or-later",
+      "notices": [
+        "GPL-3.0.txt",
+        "GPL-2.0.txt",
+        "LGPL-2.1.txt",
+        "LGPL-3.0.txt",
+        "FFmpeg.txt"
+      ]
+    },
+    "libx264": {
+      "source": "x264",
+      "sourceUrl": "https://code.videolan.org/videolan/x264/-/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55/x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz",
+      "license": "GPL-2.0-or-later",
+      "notices": [
+        "x264.txt",
+        "x264-authors.txt"
+      ]
+    },
+    "libdav1d": {
+      "source": "dav1d",
+      "sourceUrl": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz",
+      "license": "BSD-2-Clause",
+      "notices": [
+        "dav1d.txt"
+      ]
+    },
+    "zlib": {
+      "source": "zlib",
+      "sourceUrl": "https://zlib.net/fossils/zlib-1.4.tar.gz",
+      "license": "Zlib",
+      "notices": [
+        "zlib.txt"
+      ]
+    },
+    "musl": {
+      "os": "linux",
+      "source": "zig",
+      "sourceUrl": "https://ziglang.org/download/0.14.1/zig-0.14.1.tar.xz",
+      "license": "MIT and individual notices in the musl source tree",
+      "notices": [
+        "musl.txt"
+      ]
+    },
+    "zig-compiler-rt": {
+      "os": "linux",
+      "source": "zig",
+      "sourceUrl": "https://ziglang.org/download/0.14.1/zig-0.14.1.tar.xz",
+      "license": "MIT and notices in the Zig distribution",
+      "notices": [
+        "Zig.txt"
+      ]
+    },
+    "mingw-w64": {
+      "os": "windows",
+      "source": "mingw-w64",
+      "sourceUrl": "https://codeload.github.com/mingw-w64/mingw-w64/tar.gz/e06d7853b292f6f81f200169092dd41ff92bca7e",
+      "license": "MinGW-w64 runtime terms and copyright notices",
+      "notices": [
+        "MinGW-runtime.txt",
+        "MinGW.txt"
+      ]
+    },
+    "llvm-mingw": {
+      "os": "windows",
+      "source": "llvm-mingw",
+      "sourceUrl": "https://codeload.github.com/mstorsjo/llvm-mingw/tar.gz/28748c4b2dbc7396f095bafd92321958c5a2db1c",
+      "license": "ISC",
+      "notices": [
+        "llvm-mingw.txt"
+      ]
+    },
+    "compiler-rt": {
+      "os": "windows",
+      "source": "llvm-project",
+      "sourceUrl": "https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.7/llvm-project-20.1.7.src.tar.xz",
+      "license": "Apache-2.0 WITH LLVM-exception and component notices",
+      "notices": [
+        "compiler-rt.txt",
+        "LLVM.txt"
+      ]
+    },
+    "libunwind": {
+      "os": "windows",
+      "source": "llvm-project",
+      "sourceUrl": "https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.7/llvm-project-20.1.7.src.tar.xz",
+      "license": "Apache-2.0 WITH LLVM-exception and component notices",
+      "notices": [
+        "libunwind.txt"
+      ]
+    }
+  }
+}

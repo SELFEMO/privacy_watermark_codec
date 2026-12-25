@@ -47,21 +47,21 @@ npm install
 
 ## FFmpeg 与开发运行
 
-在 Git 工作副本中下载需要的 Linux 媒体工具。下例同时恢复两种架构。只构建一种架构时，在 LFS 过滤条件和 `file` 命令中保留对应目录即可。
+在 Git 工作副本中下载需要的 Linux 媒体工具。下例同时恢复两种架构。只构建一种架构时，可在两条命令中去掉另一架构的目录，保留打包所需的源码包。
 
 ```bash
 git lfs install --local
-git lfs pull --include="src-tauri/vendor/ffmpeg/linux_x64/*,src-tauri/vendor/ffmpeg/linux_arm64/*" --exclude=""
-file src-tauri/vendor/ffmpeg/linux_{x64,arm64}/{ffmpeg,ffprobe}
+git lfs pull --include="src-tauri/vendor/ffmpeg/self-built/linux_x64/*,src-tauri/vendor/ffmpeg/self-built/linux_arm64/*,src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz" --exclude=""
+file src-tauri/vendor/ffmpeg/self-built/linux_{x64,arm64}/{ffmpeg,ffprobe}
 ```
 
-输出应为 x86-64 或 AArch64 的 ELF 可执行文件。若 `file` 显示文本，请先处理 Git LFS 指针。应用需要 `ffmpeg` 和 `ffprobe`，并在存在 `ffplay` 时将它一同打包，请同时检查其架构。主动替换为可信的媒体工具后，执行 `npm run ffmpeg:manifest`。发布脚本会检查目标架构并生成 SHA-256。交叉编译时直接从目标文件读取构建信息，无需执行目标程序。
+输出应为 x86-64 或 AArch64 的 ELF 可执行文件。若 `file` 显示文本，请先处理 Git LFS 指针。正式包只包含项目自行编译的 `ffmpeg` 和 `ffprobe` 两个媒体工具。打包脚本在本地核对目标架构、哈希值、构建参数和[完整对应源码](scripts/ffmpeg/README.md)，无需执行目标程序。
 
 ```bash
 npm run desktop:dev
 ```
 
-打开**诊断**页核对工具路径和哈希值。开发版读取工作副本中的 `src-tauri/vendor/ffmpeg/<platform>/`。启动器会临时创建桌面入口和图标，在正常退出时清理。验证安装包前先退出开发版，避免单实例机制重新打开开发窗口。
+打开**诊断**页核对工具路径和哈希值。开发版直接读取工作副本中的 `src-tauri/vendor/ffmpeg/self-built/<platform>/`，缺少此目录时可使用 `src-tauri/vendor/ffmpeg/<platform>/` 下的原件。启动器会临时创建桌面入口和图标，在正常退出时清理。验证安装包前先退出开发版，避免单实例机制重新打开开发窗口。
 
 ## ARM64 交叉编译
 
@@ -168,7 +168,7 @@ ARM64 主机可执行 `npm run tauri:build:linux:appimage:arm64 -- --keep-releas
 )
 ```
 
-将版本号与 `package.json` 对照，RPM 还会包含打包修订号。检查每个 ELF 文件的架构是否与包头一致，并确认包内有 `/usr/bin/privacy-watermark-codec`、`com.privacywatermark.codec.desktop`、hicolor 图标、AppStream 元数据、`vendor/ffmpeg/manifest.json`，且仅含目标架构的 Linux 媒体工具目录。
+将版本号与 `package.json` 对照，RPM 还会包含打包修订号。检查每个 ELF 文件的架构是否与包头一致，并确认包内有 `/usr/bin/privacy-watermark-codec`、`com.privacywatermark.codec.desktop`、hicolor 图标、AppStream 元数据、`vendor/ffmpeg/manifest.json`，且仅含目标架构的 Linux 媒体工具目录。该目录应只有 `ffmpeg` 和 `ffprobe`，出现 `ffplay` 表示打包有误。
 
 ## 安装与卸载
 
@@ -205,15 +205,15 @@ sudo dnf remove "$(rpm -qp --qf '%{NAME}' ./release/privacy-watermark-codec-linu
 
 ## 运行时验收
 
-打开**诊断**页，分别核对 `ffmpeg`、`ffprobe` 和随包提供的 `ffplay` 的版本、实际路径、期望及实际 SHA-256。总状态只覆盖前两个工具，`ffplay` 需单独检查。
+打开**诊断**页，分别核对 `ffmpeg` 和 `ffprobe` 的版本、实际路径、期望及实际 SHA-256。验证已发布版本时，还可使用「FFmpeg 许可与源码」中的文件名和 SHA-256 核对同一 GitHub Release 的源码附件。
 
 | 运行方式 | 预期位置 |
 | --- | --- |
-| 开发版 | 工作副本中的 `src-tauri/vendor/ffmpeg/<platform>/` |
+| 开发版 | 工作副本中的 `src-tauri/vendor/ffmpeg/self-built/<platform>/` |
 | DEB 或 RPM | `/usr/lib/Privacy Watermark Codec/vendor/ffmpeg/<platform>/` |
 | AppImage | 可写数据目录中的 `PrivacyWatermarkCodecData/ffmpeg-cache/<platform>/` |
 
-`<platform>` 为 `linux_x64` 或 `linux_arm64`。打包 AppImage 时，脚本将工具临时编码为 `.pwcbin`，防止 linuxdeploy 改写可执行文件，打包结束后恢复原件。以只读方式挂载时，应用默认把工具还原到 `~/.local/share/privacy-watermark-codec/PrivacyWatermarkCodecData/ffmpeg-cache/` 下。缓存文件的 SHA-256 匹配后可直接复用。即使源码目录和系统 FFmpeg 同时存在，正式版也应使用包内资源。
+`<platform>` 为 `linux_x64` 或 `linux_arm64`。打包 AppImage 时，脚本在构建目录生成 `.pwcbin` 编码副本，避免 linuxdeploy 改写 ELF 原件。以只读方式挂载时，应用默认把工具还原到 `~/.local/share/privacy-watermark-codec/PrivacyWatermarkCodecData/ffmpeg-cache/` 下。缓存文件的 SHA-256 匹配后可直接复用。即使源码目录和系统 FFmpeg 同时存在，正式版也应使用包内资源。
 
 ## 常见问题
 

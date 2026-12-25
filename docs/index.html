@@ -501,6 +501,8 @@
             <div id="assets"></div>
           </div>
           <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/releases"><span data-i18n="browse">Browse all releases</span><svg class="ic external" aria-hidden="true"><use href="#i-external"/></svg></a>
+          <a class="guide" href="https://github.com/SELFEMO/privacy_watermark_codec/blob/main/src-tauri/vendor/ffmpeg/README.md"><span data-i18n="ffmpegNotice">FFmpeg tools · GPL-3.0-or-later license and source availability</span><svg class="ic external" aria-hidden="true"><use href="#i-external"/></svg></a>
+          <a class="guide" id="ffmpegSource" hidden><span data-i18n="ffmpegSource">Download corresponding FFmpeg source for this release</span><svg class="ic external" aria-hidden="true"><use href="#i-external"/></svg></a>
         </div>
         <div class="brew">
           <div class="row">
@@ -650,12 +652,16 @@
         "chip": "Processor",
         "all": "All processors",
         "pick": "Select your desktop system and processor to narrow the list.",
-        "selectMac": "On your Mac, check About This Mac for Apple silicon or Intel.",
+        "selectMac": "Check About This Mac. Choose native arm64 for Apple silicon or x64 for Intel Macs. Starting with macOS 28, Rosetta won’t run the x64 version on Apple silicon.",
+        "appleSilicon": "Apple silicon (arm64)",
+        "intelMac": "Intel Mac (x64)",
         "recommended": "Recommended",
         "noMatch": "No installer matches this selection. Try another system or processor.",
         "empty": "This release has no desktop installers attached.",
         "unavailable": "Could not load the latest release from GitHub.",
         "browse": "Browse all releases",
+        "ffmpegNotice": "FFmpeg tools · GPL-3.0-or-later license and source availability",
+        "ffmpegSource": "Download corresponding FFmpeg source for this release",
         "download": "Download",
         "unknown": "Architecture unspecified",
         "dmgHelp": "Open the DMG and drag the app into Applications.",
@@ -778,12 +784,16 @@
         "chip": "处理器",
         "all": "全部架构",
         "pick": "选择桌面系统及处理器，查看匹配的安装包。",
-        "selectMac": "请在 Mac 的「关于本机」中查看是 Apple 芯片还是 Intel 处理器。",
+        "selectMac": "请查看「关于本机」。Apple 芯片请选择原生 arm64 版，Intel Mac 请选择 x64 版。从 macOS 28 起，Apple 芯片 Mac 无法再通过 Rosetta 运行本应用的 x64 版。",
+        "appleSilicon": "Apple 芯片（arm64）",
+        "intelMac": "Intel Mac（x64）",
         "recommended": "推荐",
         "noMatch": "没有匹配的安装包，请切换系统或处理器。",
         "empty": "该发行版暂未附带桌面安装包。",
         "unavailable": "暂时无法从 GitHub 读取最新发行版。",
         "browse": "查看全部发行版",
+        "ffmpegNotice": "内置 FFmpeg 工具的 GPL-3.0-or-later 许可与源码获取情况",
+        "ffmpegSource": "下载此版本的 FFmpeg 完整对应源码",
         "download": "下载",
         "unknown": "架构未标明",
         "dmgHelp": "打开 DMG，将应用拖到「应用程序」。",
@@ -908,7 +918,7 @@
         try {
           const cpu = await hints.getHighEntropyValues(['architecture', 'bitness'])
           if (cpu.bitness === '64' && cpu.architecture === 'arm') arch = 'arm64'
-          if (cpu.bitness === '64' && cpu.architecture === 'x86') arch = 'x64'
+          if (cpu.bitness === '64' && cpu.architecture === 'x86') arch = os === 'macos' ? 'all' : 'x64'
         } catch { /* Processor details are optional. */ }
       }
       device = { os, arch }
@@ -930,7 +940,7 @@
     function archName(os, arch) {
       if (arch === 'all') return t('all')
       if (!arch) return t('unknown')
-      if (os === 'macos') return arch === 'arm64' ? 'Apple Silicon (ARM64)' : 'Intel (x64)'
+      if (os === 'macos') return t(arch === 'arm64' ? 'appleSilicon' : 'intelMac')
       return arch === 'arm64' ? 'ARM64' : 'x64'
     }
 
@@ -970,7 +980,7 @@
         const hints = formats[selectedOS]
           .filter(format => matches.some(file => file.format === format))
           .map(format => t(format + 'Help'))
-        if (selectedOS === 'macos' && selectedArch === 'all') hints.unshift(t('selectMac'))
+        if (selectedOS === 'macos') hints.unshift(t('selectMac'))
         status.textContent = hints.join(language === 'zh' ? '' : ' ')
       }
       let recommended = false
@@ -1004,10 +1014,19 @@
         if (!response.ok) throw new Error(String(response.status))
         const data = await response.json()
         if (!/^release-v\d+\.\d+\.\d+$/.test(data.tag_name) || data.prerelease || data.draft) throw new Error('No published release')
+        const source = data.assets.find(asset =>
+          asset.state === 'uploaded' && /^ffmpeg-corresponding-source-[\w.-]+\.tar\.xz$/.test(asset.name) &&
+          asset.browser_download_url === repo + '/releases/download/' + data.tag_name + '/' + asset.name)
         release = {
           tag_name: data.tag_name,
           html_url: data.html_url,
           installers: data.assets.map(installer).filter(Boolean)
+        }
+        if (source) {
+          const link = $('#ffmpegSource')
+          link.href = source.browser_download_url
+          link.title = source.name
+          link.hidden = false
         }
       } catch {
         release = false

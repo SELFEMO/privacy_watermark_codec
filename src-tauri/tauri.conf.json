@@ -84,13 +84,7 @@
         "compression": "zlib"
       }
     },
-    "resources": [
-      "vendor/ffmpeg/manifest.json",
-      "vendor/ffmpeg/LICENSE.txt",
-      "vendor/ffmpeg/README.md",
-      "vendor/ffmpeg/VERSION.txt",
-      "vendor/ffmpeg/windows_x64/*"
-    ],
+    "resources": [],
     "useLocalToolsDir": true,
     "linux": {
       "deb": {

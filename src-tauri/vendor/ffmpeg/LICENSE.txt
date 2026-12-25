@@ -1,1 +1,37 @@
-FFmpeg runtime license notice. Keep the upstream FFmpeg license text, source URL, and build notes with released packages. Run ffmpeg -L to inspect the effective license of the bundled binary.
+FFmpeg and FFprobe · Third-party software notices
+
+The command-line tools in this build use FFmpeg 8.1.4, Copyright (c) the
+FFmpeg developers and contributors. The tools enable GPL components and
+version 3, including the x264 library (Copyright (C) 2003-2025 x264 project).
+They are distributed under the GNU General Public License version 3 or, at
+your option, any later version (GPL-3.0-or-later). They come without any
+warranty, including the implied warranties of merchantability or fitness
+for a particular purpose. Read licenses/GPL-3.0.txt for the full terms.
+
+The multimedia libraries, cross runtimes and other components retain
+their respective copyrights and licenses. See licenses/ and
+distribution/dependencies.json for notices, the target's build-info.txt
+for the recorded compiler configuration and distribution/<platform>.json
+for original binary hashes. These notices concern the media tools.
+
+Corresponding source for the self-built tools
+https://github.com/SELFEMO/privacy_watermark_codec/releases
+
+Open the release you obtained this app from. Download the separate asset
+ffmpeg-corresponding-source-8.1.4.tar.xz in the same Assets list as the
+installer. Check its digest in Diagnostics. It contains the original
+archives, build recipes, source lock and instructions for the six targets.
+The app works offline without that archive. This source set does not
+describe the third-party builds in the original v2.0.1 release.
+
+FFmpeg 与 FFprobe 第三方许可和源码
+
+随包工具基于 FFmpeg 8.1.4，包含 x264，启用了 GPL 组件和版本 3。
+上述工具按 GNU GPL 第 3 版或后续版本提供，无任何担保。完整条款见
+licenses/GPL-3.0.txt，其他组件的许可和版权说明见 licenses/ 与
+distribution/dependencies.json。工具的原件摘要和编译信息见 distribution/。
+
+在上述地址选择本应用对应的发行版本，从安装包旁的附件列表下载
+ffmpeg-corresponding-source-8.1.4.tar.xz，并核对诊断页的 SHA-256。
+该包包含原始源码、构建脚本、版本锁和六个目标的重建说明。应用离线运行
+无需下载源码包。本说明不适用于原 v2.0.1 发行版使用的第三方工具。

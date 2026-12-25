@@ -1,0 +1,59 @@
+{
+  "platform": "windows_arm64",
+  "version": "n8.1.2-3-gdba917bab5-20260629",
+  "provider": "BtbN / FFmpeg-Builds",
+  "providerUrl": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/actions/runs/28375780784",
+  "binarySourceVerified": false,
+  "binarySourceEvidence": "The version, build date and release filenames match the historical Latest.md in the FFmpeg-Builds wiki at e935f3ecaddbab829e63d54d85a0678bc04d36e1. The archive returned HTTP 404. Its contents and checksum remain unverified.",
+  "license": "GPL-3.0-or-later",
+  "upstreamSourceUrl": "https://github.com/FFmpeg/FFmpeg/tree/dba917bab5cfd5d519271cddbc1e6d5142512413",
+  "correspondingSourceUrl": null,
+  "buildRecipeUrl": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/7a83528ea3431e9eca982a712bc3a7cd0789d5d0",
+  "licenseFiles": [
+    "GPL-3.0.txt",
+    "GPL-2.0.txt",
+    "LGPL-2.0.txt",
+    "LGPL-2.1.txt",
+    "LGPL-3.0.txt",
+    "Apache-2.0.txt",
+    "MPL-2.0.txt",
+    "libvorbis-1.3.7.txt"
+  ],
+  "dependencyInventory": "dependencies.json",
+  "pending": [
+    "binarySource",
+    "archiveSha256",
+    "correspondingSource",
+    "buildRecipeVerification",
+    "dependencyVersions",
+    "dependencyNotices"
+  ],
+  "tools": {
+    "ffmpeg": {
+      "file": "ffmpeg.exe",
+      "sha256": "230e4782a4f85ac756cc259c357fb5c3057e08522e8708d32316745fad60e685",
+      "configure": "--prefix=/ffbuild/prefix --pkg-config-flags=--static --pkg-config=pkg-config --cross-prefix=aarch64-w64-mingw32- --arch=aarch64 --cpu=armv8-a --target-os=mingw32 --enable-gpl --enable-version3 --disable-debug --disable-w32threads --enable-pthreads --enable-iconv --enable-zlib --enable-libxml2 --enable-fontconfig --enable-libharfbuzz --enable-libfreetype --enable-libfribidi --enable-vulkan --enable-libshaderc --disable-libxcb --disable-xlib --disable-libpulse --enable-gmp --enable-lzma --disable-liblcevc-dec --enable-libvorbis --enable-opencl --enable-libvmaf --enable-amf --disable-libaom --enable-libaribb24 --enable-avisynth --enable-chromaprint --enable-libdav1d --disable-libdavs2 --enable-libdvdread --enable-libdvdnav --disable-libfdk-aac --disable-ffnvcodec --disable-cuda-llvm --enable-frei0r --enable-libgme --enable-libkvazaar --enable-libaribcaption --enable-libass --enable-libbluray --enable-libjxl --enable-libmp3lame --enable-libopus --enable-libplacebo --enable-librist --enable-libssh --enable-libtheora --disable-libvpx --enable-libwebp --enable-libzmq --enable-lv2 --disable-libvpl --enable-openal --enable-liboapv --enable-libopencore-amrnb --enable-libopencore-amrwb --enable-libopenh264 --enable-libopenjpeg --disable-libopenmpt --enable-librav1e --enable-librubberband --enable-schannel --enable-sdl2 --enable-libsnappy --enable-libsoxr --enable-libsrt --enable-libsvtav1 --enable-libtwolame --disable-libuavs3d --disable-libdrm --enable-vaapi --enable-libvidstab --enable-libvvenc --disable-whisper --enable-libx264 --enable-libx265 --disable-libxavs2 --enable-libxvid --enable-libzimg --enable-libzvbi --extra-cflags=-DLIBTWOLAME_STATIC --extra-cxxflags= --extra-libs= --extra-ldflags=-pthread --extra-ldexeflags= --cc=aarch64-w64-mingw32-clang --cxx=aarch64-w64-mingw32-clang++ --ar=aarch64-w64-mingw32-llvm-ar --ranlib=aarch64-w64-mingw32-llvm-ranlib --nm=aarch64-w64-mingw32-nm --extra-version=20260629",
+      "archiveUrl": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-06-29-14-25/ffmpeg-n8.1.2-3-gdba917bab5-winarm64-gpl-8.1.zip",
+      "archiveSha256": null
+    },
+    "ffprobe": {
+      "file": "ffprobe.exe",
+      "sha256": "add92fb52a9cf0c44ab494699ede87a15dfe47d7883511a9eb7560afd0cdd249",
+      "archiveUrl": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-06-29-14-25/ffmpeg-n8.1.2-3-gdba917bab5-winarm64-gpl-8.1.zip",
+      "archiveSha256": null
+    },
+    "ffplay": {
+      "file": "ffplay.exe",
+      "sha256": "e1f4b34041f3111a2feee43064ad233e855de5c28d36f746ef94a2404e319c03",
+      "archiveUrl": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-06-29-14-25/ffmpeg-n8.1.2-3-gdba917bab5-winarm64-gpl-8.1.zip",
+      "archiveSha256": null
+    }
+  },
+  "embeddedMarkers": {
+    "libmp3lame": "LAME3.101b3",
+    "libpng": "libpng version 1.8.0.git",
+    "libvorbis": "Xiph.Org libVorbis 1.3.7",
+    "libx265": "7b3d1f51",
+    "openssl": "OpenSSL 3.6.3 9 Jun 2026"
+  }
+}

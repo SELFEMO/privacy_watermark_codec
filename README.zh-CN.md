@@ -28,9 +28,13 @@
 
 ## 安装
 
+视频处理使用内置的 `ffmpeg` 和 `ffprobe`，可离线运行。无需另装 FFmpeg 或编解码插件、配置 `PATH`，首次启动也无需下载媒体工具。Windows 仍需要 WebView2，若系统缺少该组件，安装程序可能联网下载。Linux 桌面安装包仍依赖 GTK 3、WebKitGTK 4.1 等系统库。
+
 ### macOS 磁盘镜像
 
-在 [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases) 下载与芯片对应的 DMG。Apple Silicon 选择 `arm64`，Intel 选择 `x64`。打开镜像，按中英文箭头提示将 **Privacy Watermark Codec** 拖到「应用程序」，复制完成后弹出镜像。
+先查看「关于本机」，再到 [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases) 下载对应的 DMG。Apple 芯片请选择原生 `arm64` 版，Intel Mac 请选择 `x64` 版。若在 Apple 芯片 Mac 上使用 Intel 版，请在升级到 macOS 28 前换用 `arm64` 版。根据 [Apple 的说明](https://support.apple.com/zh-cn/102527)，从该版本起，Rosetta 将仅支持部分旧款游戏。
+
+打开镜像，按中英文箭头提示将 **Privacy Watermark Codec** 拖到「应用程序」，复制完成后弹出镜像。
 
 ### 通过 Homebrew 管理 macOS 和 Linux 安装
 
@@ -135,51 +139,19 @@ GitHub 页面里的源码 ZIP 不一定包含 Git LFS 二进制对象。需要�
 
 ## FFmpeg 文件
 
-视频功能需要 `ffmpeg` 和 `ffprobe`。项目默认从以下目录读取内置文件：
+Windows、macOS 和 Linux 的 x64、ARM64 新构建只随包提供项目自行编译的 `ffmpeg` 和 `ffprobe`，许可为 GPL-3.0-or-later。仓库保留包括 `ffplay` 在内的原件。已发布的 2.0.1 安装包和[历史验证记录](#当前验证状态)保持不变。
 
-```text
-src-tauri/vendor/ffmpeg/
-```
+新版本发布时，完整对应源码包随同一版本的 [GitHub Release](https://github.com/SELFEMO/privacy_watermark_codec/releases) 一起提供。在「诊断 → FFmpeg 许可与源码」中可复制源码包名和 SHA-256，供下载后核对。运行应用无需源码包。详见[许可与源码索引](src-tauri/vendor/ffmpeg/README.md)和[构建说明](scripts/ffmpeg/README.md)。
 
-最低目录结构：
+正式打包使用 `src-tauri/vendor/ffmpeg/` 下的以下文件。
 
-```text
-src-tauri/vendor/ffmpeg/windows_x64/ffmpeg.exe
-src-tauri/vendor/ffmpeg/windows_x64/ffprobe.exe
-src-tauri/vendor/ffmpeg/windows_arm64/ffmpeg.exe
-src-tauri/vendor/ffmpeg/windows_arm64/ffprobe.exe
+| 路径 | 内容 |
+| --- | --- |
+| `self-built/<platform>/` | `ffmpeg`、`ffprobe`（Windows 下均带 `.exe` 后缀）和 `build-info.txt` |
+| `distribution/<platform>.json` | 构建参数和原件哈希值 |
+| `source/ffmpeg-corresponding-source-8.1.4.tar.xz` | 正式打包必需的完整对应源码包 |
 
-src-tauri/vendor/ffmpeg/macos_x64/ffmpeg
-src-tauri/vendor/ffmpeg/macos_x64/ffprobe
-src-tauri/vendor/ffmpeg/macos_amd64/ffmpeg
-src-tauri/vendor/ffmpeg/macos_amd64/ffprobe
-src-tauri/vendor/ffmpeg/macos_arm64/ffmpeg
-src-tauri/vendor/ffmpeg/macos_arm64/ffprobe
-
-src-tauri/vendor/ffmpeg/linux_x64/ffmpeg
-src-tauri/vendor/ffmpeg/linux_x64/ffprobe
-src-tauri/vendor/ffmpeg/linux_amd64/ffmpeg
-src-tauri/vendor/ffmpeg/linux_amd64/ffprobe
-src-tauri/vendor/ffmpeg/linux_arm64/ffmpeg
-src-tauri/vendor/ffmpeg/linux_arm64/ffprobe
-```
-
-> `ffplay` 可选，缺少它不影响水印编码和解码。
-
-添加或替换 FFmpeg 文件后，刷新清单：
-
-```Shell
-npm run ffmpeg:manifest
-```
-
-macOS 和 Linux 还要确保运行文件有执行权限：
-
-```Shell
-chmod +x src-tauri/vendor/ffmpeg/linux_x64/ffmpeg src-tauri/vendor/ffmpeg/linux_x64/ffprobe
-chmod +x src-tauri/vendor/ffmpeg/linux_arm64/ffmpeg src-tauri/vendor/ffmpeg/linux_arm64/ffprobe
-chmod +x src-tauri/vendor/ffmpeg/macos_x64/ffmpeg src-tauri/vendor/ffmpeg/macos_x64/ffprobe
-chmod +x src-tauri/vendor/ffmpeg/macos_arm64/ffmpeg src-tauri/vendor/ffmpeg/macos_arm64/ffprobe
-```
+`<platform>` 可取 `windows_x64`、`windows_arm64`、`macos_x64`、`macos_arm64`、`linux_x64` 或 `linux_arm64`。开发版直接读取上述源码目录，缺少对应自编译目录时可使用 `<platform>/` 下的原件。运行 `npm run ffmpeg:manifest` 可刷新开发清单。
 
 ## 构建缓存清理
 
@@ -240,6 +212,10 @@ npm run desktop:dev
 
 ## 打包命令
 
+运行 `npm run ffmpeg:manifest:strict` 可核对本地二进制、分发记录、源码锁定文件、构建脚本和完整对应源码包。正式打包命令会逐个目标执行此项检查。开发模式无需源码包。
+
+打包时按目标架构单独生成 FFmpeg 清单，保留 `src-tauri/vendor/ffmpeg/manifest.json` 及其本地修改。开发命令 `npm run desktop:dev` 和 `npm run ffmpeg:manifest` 会按当前主机架构刷新这份源码清单。
+
 构建当前平台默认包：
 
 ```Shell
@@ -268,8 +244,6 @@ npm run desktop:build
 
 Windows 发布构建按目标架构分别生成 FFmpeg 清单，路径为 `target/.tauri/ffmpeg/windows_x64/manifest.json` 或 `target/.tauri/ffmpeg/windows_arm64/manifest.json`。每个安装包都将对应清单放在 `vendor/ffmpeg/manifest.json`，其中的构建信息和 SHA-256 摘要与目标架构匹配。
 
-发布构建会保留 `src-tauri/vendor/ffmpeg/manifest.json` 及其本地修改。`npm run desktop:dev` 和 `npm run ffmpeg:manifest` 仍会按当前主机架构刷新这份源码清单。
-
 `tauri:build:windows:all` 系列命令为单个架构生成 NSIS 和 MSI 两种安装包。构建 MSI 时，还需确认 Windows 已启用 [VBScript 可选功能](https://v2.tauri.app/start/prerequisites/#vbscript-for-msi-installers)。
 
 ### macOS
@@ -290,7 +264,7 @@ npm run tauri:build:macos:arm64:dmg
 #### 双架构发布与 Homebrew
 
 1. 在应用仓库的 Actions Secrets 中设置 `HOMEBREW_TAP_TOKEN`，使用仅对 [SELFEMO/homebrew-tap](https://github.com/SELFEMO/homebrew-tap) 有 Contents 读写权限、可直接提交到默认分支的细粒度令牌。
-2. 以 `src-tauri/tauri.conf.json` 的版本为准，保持 npm、Rust 应用和 `watermark-core` 版本一致。准备两个 macOS Rust 目标及其 FFmpeg 资源，运行 `npm run desktop:build:macos:all`。脚本保留有效的上游签名，为未签名的构建副本补签，再生成 FFmpeg 运行时清单。Tauri 签署整个 APP，验签通过后生成 DMG，再只读挂载镜像核对签名和运行时哈希。
+2. 以 `src-tauri/tauri.conf.json` 的版本为准，保持 npm、Rust 应用和 `watermark-core` 版本一致。准备两个 macOS Rust 目标及其 FFmpeg 资源，运行 `npm run desktop:build:macos:all`。脚本保留已有的有效签名，为未签名的构建副本补签，再生成 FFmpeg 运行时清单。Tauri 签署整个 APP，验签通过后生成 DMG，再只读挂载镜像核对签名和运行时哈希。
 3. 在 Linux 使用 `npm run desktop:build:linux:all` 生成双架构 DEB 和 RPM。各平台构建会清理 `release/`，请分别保存产物。在 Finder 检查两份镜像的拖拽指引。Windows 工作流只上传 Actions 构建产物，仍需将所需安装包附到 Release。
 4. 创建 `release-vX.Y.Z` 草稿，按原名上传 `privacy-watermark-codec-macos-{arm64,x64}.dmg` 和 `privacy-watermark-codec-linux-{arm64,x64}.deb` 共四份文件及其他要分发的安装包。确认上传完成且 GitHub 已提供 SHA-256 后再发布正式版。无需独立校验文件。摘要验证下载内容的一致性，不能证明发布者身份。预发布使用 `pre-release-vX.Y.Z` 并勾选 Prerelease。
 5. [Homebrew 工作流](.github/workflows/homebrew.yml) 在正式版发布时核对标签源码版本和四份摘要，只推送 `Casks/privacy-watermark-codec.rb` 到 Tap 的 `main`。若先发布后补传，原配方保持不变。补齐后在 Actions → Update Homebrew Cask → Run workflow 选择 `main`，将 `release_tag` 填为已发布的正式标签（如 `release-v1.0.3`）。可为旧版首次补齐摘要，不能回退版本或替换已固定的同版摘要。修复安装包应发布新补丁版。
@@ -352,7 +326,7 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 
 ## 软件使用
 
-主界面提供「编码水印」「解码检测」和「未知图片扫描」三个功能。点击页头语言切换旁的「诊断」可查看 FFmpeg 信息。
+主界面提供「编码水印」「解码检测」和「未知图片扫描」三个功能。点击页头语言切换旁的「诊断」可查看 FFmpeg 提供方、许可证、源码获取情况和文件哈希。若打包时补签，运行时清单记录签名后的文件哈希，可能与原件不同。
 
 在 macOS 上，点击红色关闭按钮或按 ⌘W 会隐藏窗口，保留当前输入，正在运行的任务也会继续。点击程序坞中的应用图标可恢复窗口。
 

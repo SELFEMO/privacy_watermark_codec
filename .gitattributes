@@ -5,4 +5,11 @@ src-tauri/vendor/ffmpeg/README.md -filter -diff -merge text eol=lf
 src-tauri/vendor/ffmpeg/LICENSE.txt -filter -diff -merge text eol=lf
 src-tauri/vendor/ffmpeg/VERSION.txt -filter -diff -merge text eol=lf
 src-tauri/vendor/ffmpeg/manifest.json -filter -diff -merge text eol=lf
+src-tauri/vendor/ffmpeg/distribution/** -filter diff merge=text text eol=lf
+src-tauri/vendor/ffmpeg/licenses/** -filter diff merge=text text eol=lf
+src-tauri/vendor/ffmpeg/history/** -filter diff merge=text text eol=lf
+src-tauri/vendor/ffmpeg/self-built/*/build-info.txt -filter diff merge=text text eol=lf
+src-tauri/vendor/ffmpeg/source/bundle.json -filter diff merge=text text eol=lf
+scripts/ffmpeg/** text eol=lf
+scripts/binary-platform.mjs text eol=lf
 src-tauri/vendor/ffmpeg/**/.gitkeep -filter -diff -merge text eol=lf

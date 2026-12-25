@@ -47,21 +47,21 @@ Use your regular account for development and packaging. Only system package inst
 
 ## FFmpeg and development
 
-From a Git checkout, fetch the Linux media tools you need. This example restores both architectures. For a single target, keep only its directory in the LFS filter and the `file` command.
+From a Git checkout, fetch the Linux media tools you need. This example restores both architectures. For a single target, omit the other architecture from both commands. Keep the source archive for packaging.
 
 ```bash
 git lfs install --local
-git lfs pull --include="src-tauri/vendor/ffmpeg/linux_x64/*,src-tauri/vendor/ffmpeg/linux_arm64/*" --exclude=""
-file src-tauri/vendor/ffmpeg/linux_{x64,arm64}/{ffmpeg,ffprobe}
+git lfs pull --include="src-tauri/vendor/ffmpeg/self-built/linux_x64/*,src-tauri/vendor/ffmpeg/self-built/linux_arm64/*,src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz" --exclude=""
+file src-tauri/vendor/ffmpeg/self-built/linux_{x64,arm64}/{ffmpeg,ffprobe}
 ```
 
-Expect x86-64 or AArch64 ELF executables. If `file` reports text, resolve the Git LFS pointers first. The app needs `ffmpeg` and `ffprobe`. It packages `ffplay` when present. Check its architecture as well. After intentionally replacing trusted tools, run `npm run ffmpeg:manifest`. The release script checks the target architecture and generates SHA-256 values. For cross-builds it reads metadata from the target binary without running it.
+Expect x86-64 or AArch64 ELF executables. If `file` reports text, resolve the Git LFS pointers first. Release builds package only the project’s own `ffmpeg` and `ffprobe`. The release script checks the target architecture, hashes, build settings and [complete corresponding source](scripts/ffmpeg/README.md) locally without executing the target binaries.
 
 ```bash
 npm run desktop:dev
 ```
 
-Open **Diagnostics** and check the tool paths and hashes. Development reads `src-tauri/vendor/ffmpeg/<platform>/`. The launcher creates temporary desktop entries and icons, then removes them on normal exit. Close the development app before testing an installed package so the single-instance handler does not reopen the development window.
+Open **Diagnostics** and check the tool paths and hashes. Development reads `src-tauri/vendor/ffmpeg/self-built/<platform>/` directly and can use `src-tauri/vendor/ffmpeg/<platform>/` if the self-built directory is absent. The launcher creates temporary desktop entries and icons, then removes them on normal exit. Close the development app before testing an installed package so the single-instance handler does not reopen the development window.
 
 ## ARM64 cross-compilation
 
@@ -168,7 +168,7 @@ After a dual build, inspect package metadata and files without installing or exe
 )
 ```
 
-Compare the version to `package.json`, allowing for the RPM release suffix. Check each ELF architecture against the package header. Look for `/usr/bin/privacy-watermark-codec`, `com.privacywatermark.codec.desktop`, hicolor icons, AppStream metadata, `vendor/ffmpeg/manifest.json` and only the matching Linux tool directory.
+Compare the version to `package.json`, allowing for the RPM release suffix. Check each ELF architecture against the package header. Look for `/usr/bin/privacy-watermark-codec`, `com.privacywatermark.codec.desktop`, hicolor icons, AppStream metadata, `vendor/ffmpeg/manifest.json` and only the matching Linux tool directory. It should contain just `ffmpeg` and `ffprobe`. A listed `ffplay` indicates a packaging error.
 
 ## Installation and removal
 
@@ -205,15 +205,15 @@ sudo dnf remove "$(rpm -qp --qf '%{NAME}' ./release/privacy-watermark-codec-linu
 
 ## Runtime checks
 
-Open **Diagnostics**. For each of `ffmpeg`, `ffprobe` and any bundled `ffplay`, compare the displayed version, actual path and expected and actual SHA-256. The overall status covers the first two tools. Inspect `ffplay` separately.
+Open **Diagnostics**. For both `ffmpeg` and `ffprobe`, check the version and actual path, then compare the expected and actual SHA-256. For a published build, compare the archive name and SHA-256 under **FFmpeg license and source** with the source attachment on the same GitHub Release.
 
 | Mode | Expected location |
 | --- | --- |
-| Development | `src-tauri/vendor/ffmpeg/<platform>/` in the checkout |
+| Development | `src-tauri/vendor/ffmpeg/self-built/<platform>/` in the checkout |
 | DEB or RPM | `/usr/lib/Privacy Watermark Codec/vendor/ffmpeg/<platform>/` |
 | AppImage | `PrivacyWatermarkCodecData/ffmpeg-cache/<platform>/` under the writable data directory |
 
-Here `<platform>` is `linux_x64` or `linux_arm64`. The AppImage build temporarily encodes the tools as `.pwcbin` so linuxdeploy leaves them untouched, then restores the originals. On a read-only mount, the app restores the encoded files under `~/.local/share/privacy-watermark-codec/PrivacyWatermarkCodecData/ffmpeg-cache/` by default. A matching SHA-256 allows reuse. Installed builds should resolve their own resources even if the checkout and system FFmpeg are both present.
+Here `<platform>` is `linux_x64` or `linux_arm64`. The AppImage build writes encoded `.pwcbin` copies in the build directory so linuxdeploy leaves the original ELF files untouched. On a read-only mount, the app restores the encoded files under `~/.local/share/privacy-watermark-codec/PrivacyWatermarkCodecData/ffmpeg-cache/` by default. A matching SHA-256 allows reuse. Installed builds should resolve their own resources even if the checkout and system FFmpeg are both present.
 
 ## Troubleshooting
 

@@ -1,0 +1,112 @@
+{
+  "platform": "macos_x64",
+  "version": "8.1.2-tessus",
+  "provider": "Evermeet (tessus)",
+  "providerUrl": "https://evermeet.cx/ffmpeg/info/8.1.2",
+  "binarySourceVerified": true,
+  "binarySourceEvidence": "The SHA-256 of each executable extracted from its provider ZIP matches the local file.",
+  "license": "GPL-3.0-or-later",
+  "upstreamSourceUrl": "https://github.com/FFmpeg/FFmpeg/tree/38b88335f99e76ed89ff3c93f877fdefce736c13",
+  "correspondingSourceUrl": null,
+  "buildRecipeUrl": null,
+  "licenseFiles": [
+    "GPL-3.0.txt",
+    "GPL-2.0.txt",
+    "LGPL-2.0.txt",
+    "LGPL-2.1.txt",
+    "Apache-2.0.txt",
+    "MPL-2.0.txt",
+    "libvorbis-1.3.7.txt",
+    "macos-notices.txt",
+    "macos_x64-notices.txt"
+  ],
+  "dependencyInventory": "dependencies.json",
+  "pending": [
+    "correspondingSource",
+    "buildRecipeVerification",
+    "dependencyVersions",
+    "dependencyNotices"
+  ],
+  "tools": {
+    "ffmpeg": {
+      "file": "ffmpeg",
+      "sha256": "60725ea0467ccaf900bf294d3567c302a802dc661f03bdde6aa7ecc9ccf05c4f",
+      "configure": "--cc=/usr/bin/clang --prefix=/opt/ffmpeg --extra-version=tessus --enable-avisynth --enable-fontconfig --enable-gpl --enable-libaom --enable-libass --enable-libbluray --enable-libdav1d --enable-libfreetype --enable-libgsm --enable-libharfbuzz --enable-libmodplug --enable-libmp3lame --enable-libmysofa --enable-libopencore-amrnb --enable-libopencore-amrwb --enable-libopenh264 --enable-libopenjpeg --enable-libopus --enable-librubberband --enable-libshine --enable-libsnappy --enable-libsoxr --enable-libspeex --enable-libtheora --enable-libtwolame --enable-libvidstab --enable-libvmaf --enable-libvo-amrwbenc --enable-libvorbis --enable-libvpx --enable-libwebp --enable-libx264 --enable-libx265 --enable-libxavs --enable-libxml2 --enable-libxvid --enable-libzimg --enable-libzmq --enable-libzvbi --enable-version3 --pkg-config-flags=--static --disable-ffplay",
+      "archiveUrl": "https://evermeet.cx/ffmpeg/ffmpeg-8.1.2.zip",
+      "archiveSha256": "e91df72a1ee7c26606f90dd2dd4dcccc6a75140ff9ea6fdd50faae828b82ba69"
+    },
+    "ffprobe": {
+      "file": "ffprobe",
+      "sha256": "a45033d0e45ede2683cee401545becd7ef1a9873ea6f640c0acf0b90f7730b67",
+      "archiveUrl": "https://evermeet.cx/ffmpeg/ffprobe-8.1.2.zip",
+      "archiveSha256": "399b93f0b9862f69767afa343e90c2f48d7e7958cadbb6deb76a012d0e3b7ce3"
+    },
+    "ffplay": {
+      "file": "ffplay",
+      "sha256": "70fb98d096e4bf7ad7359f1f335b2f711b8ecb67f71402421ab9573535c6b4d3",
+      "configure": "--cc=/usr/bin/clang --prefix=/opt/ffmpeg --extra-version=tessus --enable-avisynth --enable-fontconfig --enable-gpl --enable-libaom --enable-libass --enable-libbluray --enable-libdav1d --enable-libfreetype --enable-libgsm --enable-libharfbuzz --enable-libmodplug --enable-libmp3lame --enable-libmysofa --enable-libopencore-amrnb --enable-libopencore-amrwb --enable-libopenh264 --enable-libopenjpeg --enable-libopus --enable-librubberband --enable-libshine --enable-libsnappy --enable-libsoxr --enable-libspeex --enable-libtheora --enable-libtwolame --enable-libvidstab --enable-libvmaf --enable-libvo-amrwbenc --enable-libvorbis --enable-libvpx --enable-libwebp --enable-libx264 --enable-libx265 --enable-libxavs --enable-libxml2 --enable-libxvid --enable-libzimg --enable-libzmq --enable-libzvbi --enable-version3 --pkg-config-flags=--static --enable-librtmp --enable-ffplay --enable-sdl2 --disable-ffmpeg --disable-ffprobe",
+      "archiveUrl": "https://evermeet.cx/ffmpeg/ffplay-8.1.2.zip",
+      "archiveSha256": "5c08a8870b8567396ad0f87be8123760db63050f6ed1af88cbc8e4352629ad8d",
+      "providerVersions": {
+        "sdl2": "2.0.10"
+      }
+    }
+  },
+  "embeddedMarkers": {
+    "libmp3lame": "LAME3.100",
+    "libopus": "libopus 1.6.1",
+    "libvorbis": "Xiph.Org libVorbis 1.3.7"
+  },
+  "dependencyVersionsUrl": "https://evermeet.cx/ffmpeg/info/8.1.2",
+  "providerVersions": {
+    "libaom": "20220112-402e264b94 3gpp-2021-10-15-268",
+    "libass": "0.17.4",
+    "libbluray": "1.4.0",
+    "bzip2": "1.0.8",
+    "libdav1d": "20260617-14c73c7d 1.5.3-58",
+    "expat": "2.8.1",
+    "faac": "1.30",
+    "faad2": "2.8.8",
+    "libflac": "1.5.0",
+    "fontconfig": "2.18.1",
+    "libfreetype": "2.14.3",
+    "libfribidi": "1.0.16",
+    "libgsm": "1.0.24",
+    "libharfbuzz": "14.2.1",
+    "iconv": "1.19",
+    "libmp3lame": "3.100",
+    "libmodplug": "0.8.8.5",
+    "libmysofa": "20220516-9c419b6 1.2.1-18",
+    "libogg": "1.3.6",
+    "openal": "1.25.1",
+    "libopencore-amrnb": "0.1.5",
+    "libopenh264": "20260511-e3f5b104 2.6.0-9",
+    "libopenjpeg": "20260511-96e216d4 2.5.4-57",
+    "libopus": "1.6.1",
+    "orc": "0.4.42",
+    "librubberband": "4.0.0",
+    "libshine": "3.1.1",
+    "libsnappy": "20260509-27ab5f7 1.2.2-55",
+    "libsoxr": "0.1.3",
+    "libspeex": "1.2.1",
+    "libtheora": "1.2.0",
+    "libtwolame": "0.4.0",
+    "uuid": "1.6.2",
+    "libvidstab": "20260104-92bc0b0 1.1.1-24",
+    "libvmaf": "20260611-8461ae08 3.1.0-129",
+    "vo-aacenc": "0.1.3",
+    "libvo-amrwbenc": "0.1.3",
+    "libvorbis": "1.3.7",
+    "libvpx": "20211108-888bafc78 1.11.0-30",
+    "libwebp": "20211105-8ea81561 1.2.1-31",
+    "libx264": "20250910-0480cb05 0.165.3223",
+    "libx265": "20260608-6fdfffe8d 4.2+18-6fdfffe8d",
+    "libxavs": "20110821-r55",
+    "libxvid": "1.3.7",
+    "libzimg": "3.0.6",
+    "libzmq": "4.3.5",
+    "zlib": "1.3.2",
+    "libzvbi": "0.2.35",
+    "libopencore-amrwb": "0.1.5"
+  }
+}

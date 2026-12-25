@@ -1,0 +1,9 @@
+Target: linux_x64 (x86_64-linux-musl)
+clang version 19.1.7 (https://github.com/ziglang/zig-bootstrap de1b01a8c1dddf75a560123ac1c2ab182b4830da)
+Target: x86_64-unknown-linux-musl
+Thread model: posix
+NASM version 2.16.03 compiled on Dec 25 2026
+meson 1.9.1, ninja 1.13.0.git.kitware.jobserver-pipe-1, pkg-config 3.0.11
+dav1d 1.5.5, x264 0.165.x
+#define ZLIB_VERSION "1.4"
+#define FFMPEG_CONFIGURATION "--enable-cross-compile --host-cc=/usr/bin/cc --target-os=linux --arch=x86_64 --cc=x86_64-linux-musl-cc --cxx=x86_64-linux-musl-c++ --ld=x86_64-linux-musl-cc --ar=llvm-ar --nm=llvm-nm --ranlib=llvm-ranlib --strip=llvm-strip --pkg-config=pkg-config --pkg-config-flags=--static --extra-cflags=' -I../../prefix/include' --extra-ldflags='-static -L../../prefix/lib' --enable-static --disable-shared --disable-autodetect --disable-network --disable-ffplay --disable-sdl2 --disable-doc --disable-debug --enable-gpl --enable-version3 --enable-libx264 --enable-libdav1d --enable-zlib"

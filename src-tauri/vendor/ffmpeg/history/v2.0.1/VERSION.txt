@@ -1,0 +1,15 @@
+FFmpeg tool versions by application target / 按应用目标架构列出的工具版本
+
+windows_x64    n8.1.2-3-gdba917bab5-20260629
+windows_arm64  n8.1.2-3-gdba917bab5-20260629
+linux_x64      n8.1.2-3-gdba917bab5-20260629
+linux_arm64    n8.1.2-3-gdba917bab5-20260629
+macos_x64      8.1.2-tessus
+macos_arm64    8.1.1-https://www.martin-riedl.de
+
+Each row applies to ffmpeg, ffprobe and ffplay for that target.
+See distribution/<platform>.json for the original SHA-256 digests
+and configure flags. manifest.json records the runtime file digests.
+
+每行对应同一架构的 ffmpeg、ffprobe 和 ffplay。原件 SHA-256 与编译
+参数见 distribution/<平台>.json。运行文件的摘要见 manifest.json。

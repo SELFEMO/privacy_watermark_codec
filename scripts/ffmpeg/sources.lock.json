@@ -1,0 +1,55 @@
+{
+  "ffmpeg": {
+    "version": "8.1.4",
+    "revision": "b591b1fc0f69af869a2462963b96ef8aeeb456b6",
+    "file": "sources/ffmpeg.tar.xz",
+    "url": "https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz",
+    "sha256": "8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac"
+  },
+  "x264": {
+    "revision": "b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
+    "file": "sources/x264.tar.gz",
+    "url": "https://code.videolan.org/videolan/x264/-/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55/x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz",
+    "sha256": "cd71a7515b0e9a012e1ac9b1f8415bebcaf6fc97d4db32286642ac4c0fbe24f9"
+  },
+  "zlib": {
+    "version": "1.4",
+    "revision": "99623ef7097352da7993ba614161fd6a311e046e",
+    "file": "sources/zlib.tar.gz",
+    "url": "https://zlib.net/fossils/zlib-1.4.tar.gz",
+    "sha256": "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
+  },
+  "dav1d": {
+    "version": "1.5.5",
+    "revision": "6c7bee685677fd997a431302be4fea8ea4017606",
+    "file": "sources/dav1d.tar.xz",
+    "url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz",
+    "sha256": "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
+  },
+  "zig": {
+    "version": "0.14.1",
+    "file": "runtime-sources/zig.tar.xz",
+    "url": "https://ziglang.org/download/0.14.1/zig-0.14.1.tar.xz",
+    "sha256": "237f8abcc8c3fd68c70c66cdbf63dce4fb5ad4a2e6225ac925e3d5b4c388f203"
+  },
+  "llvm-mingw": {
+    "version": "20250613",
+    "revision": "28748c4b2dbc7396f095bafd92321958c5a2db1c",
+    "file": "runtime-sources/llvm-mingw.tar.gz",
+    "url": "https://codeload.github.com/mstorsjo/llvm-mingw/tar.gz/28748c4b2dbc7396f095bafd92321958c5a2db1c",
+    "sha256": "f963f44e3529c4db96773f33f22109b6b0fbcaa971f1ccce5bccd3fe20b3cf35"
+  },
+  "mingw-w64": {
+    "revision": "e06d7853b292f6f81f200169092dd41ff92bca7e",
+    "file": "runtime-sources/mingw-w64.tar.gz",
+    "url": "https://codeload.github.com/mingw-w64/mingw-w64/tar.gz/e06d7853b292f6f81f200169092dd41ff92bca7e",
+    "sha256": "76071bceb8705ac76348a1803499736531a490346dad1d18bd8e2e93264639b4"
+  },
+  "llvm-project": {
+    "version": "20.1.7",
+    "revision": "6146a88f60492b520a36f8f8f3231e15f3cc6082",
+    "file": "runtime-sources/llvm-project.tar.xz",
+    "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.7/llvm-project-20.1.7.src.tar.xz",
+    "sha256": "cd8fd55d97ad3e360b1d5aaf98388d1f70dfffb7df36beee478be3b839ff9008"
+  }
+}
