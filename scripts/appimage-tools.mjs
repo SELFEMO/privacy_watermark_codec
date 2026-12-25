@@ -1,9 +1,11 @@
 import { createServer } from "node:http";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, chmodSync, createReadStream } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, chmodSync, createReadStream, readFileSync, copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 300000;
 const DEFAULT_PROBE_TIMEOUT_MS = 45000;
@@ -48,14 +50,14 @@ export function appImageReleaseToolSpecs(targetPlatform) {
 export function appImageRawHelperSpecs() {
   return [
     {
-      url: "https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh",
+      url: "https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/dda522bce37387f1b853d9095713bfaa924c8423/linuxdeploy-plugin-gtk.sh",
       fileName: "linuxdeploy-plugin-gtk.sh",
-      minimumBytes: 1024,
+      sha256: "7804c9eef13e59bf2783aad9882ef9db8f3f3f9e8d631874b1d348d550a3693f",
     },
     {
-      url: "https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh",
+      url: "https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gstreamer/2a2e67491c32995a3f279ad0ecbe77abd512b42a/linuxdeploy-plugin-gstreamer.sh",
       fileName: "linuxdeploy-plugin-gstreamer.sh",
-      minimumBytes: 1024,
+      sha256: "c107b49d84edbffc6ab226ed1007e0626a4f7aa2c3a36b7782bef62351d49e94",
     },
   ];
 }
@@ -172,13 +174,7 @@ async function downloadRawHelperScript(spec, destination, timeoutMs, log = conso
   try {
     log(`Downloading AppImage raw helper ${spec.fileName} from ${spec.url}`);
     await pipeRequestToFile(spec.url, temp, timeoutMs, 8);
-    const size = statSync(temp).size;
-    if (size < spec.minimumBytes) {
-      throw new Error(`${spec.url} downloaded only ${size} bytes`);
-    }
     renameSync(temp, destination);
-    chmodSync(destination, 0o755);
-    log(`Cached AppImage raw helper ${spec.fileName} (${size} bytes)`);
   } catch (error) {
     rmSync(temp, { force: true });
     throw error;
@@ -194,16 +190,22 @@ export async function ensureAppImageRawHelperScripts({ projectRoot, log = consol
   const results = [];
   for (const spec of appImageRawHelperSpecs()) {
     const filePath = join(cacheDir, spec.fileName);
-    if (existsSync(filePath) && statSync(filePath).size >= spec.minimumBytes) {
-      chmodSync(filePath, 0o755);
-      log(`Reusing cached AppImage raw helper ${spec.fileName}`);
-    } else {
+    const original = join(cacheDir, "pwc-appimage-tools", "plugins", spec.sha256, spec.fileName);
+    if (!existsSync(original)) {
       // Tauri 也会下载 raw.githubusercontent.com 上的插件脚本；提前写入 target/.tauri 可减少 raw GitHub 网络抖动导致的 AppImage 失败。
       // Tauri also downloads plugin scripts from raw.githubusercontent.com; pre-caching them under target/.tauri reduces AppImage failures caused by raw GitHub network jitter.
-      await downloadRawHelperScript(spec, filePath, timeoutMs, log);
+      await downloadRawHelperScript(spec, original, timeoutMs, log);
     }
+    if (createHash("sha256").update(readFileSync(original)).digest("hex") !== spec.sha256) {
+      rmSync(original);
+      throw new Error(`AppImage helper SHA-256 mismatch: ${spec.fileName}`);
+    }
+    copyFileSync(original, filePath);
+    chmodSync(filePath, 0o755);
     results.push({ spec, filePath });
   }
+  execFileSync("patch", ["--batch", "--fuzz=0", "-p1", "-i", join(projectRoot, "scripts/linuxdeploy.patch")],
+    { cwd: cacheDir, stdio: "inherit" });
   return results;
 }
 
@@ -235,8 +237,8 @@ function serverPathForSpec(spec) {
 }
 
 export async function startAppImageToolsMirror({ projectRoot, targetPlatform, log = console.log } = {}) {
-  if (process.env.PWC_APPIMAGE_USE_TAURI_DOWNLOADER === "1") return null;
   await ensureAppImageRawHelperScripts({ projectRoot, log });
+  if (process.env.PWC_APPIMAGE_USE_TAURI_DOWNLOADER === "1") return null;
   const tools = await ensureAppImageReleaseTools({ projectRoot, targetPlatform, log });
   const byPath = new Map(tools.map((tool) => [serverPathForSpec(tool.spec), tool.filePath]));
 

@@ -2,6 +2,7 @@
 set -euo pipefail
 
 output=$1
+signer="$(realpath "$(dirname "$0")/gtk-3.24.52-0ubuntu1.asc")"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
@@ -17,7 +18,7 @@ f8ad3b251e5b17c2579f5ea5eda842c8f18e258a09dc2974c6f459d4eafd3d39  gtk+3.0_3.24.5
 e728d7ed6115281cf76129a96f92e309d69eeafb696a88cf3a9884a0b1fa3dc1  gtk+3.0_3.24.52-0ubuntu1.dsc
 0ec34844a4497965a75d911f1877df93f8254d77b3c4cdbacddd4015b556c14d  gtk-a11y.diff
 SHA256
-dpkg-source -x gtk+3.0_3.24.52-0ubuntu1.dsc gtk
+dpkg-source --require-valid-signature --no-vendor-certs --signer-certs="$signer" -x gtk+3.0_3.24.52-0ubuntu1.dsc gtk
 patch -d gtk -p1 --fuzz=0 < gtk-a11y.diff
 
 apt-get download meson sassc libsass1 libxml2-utils

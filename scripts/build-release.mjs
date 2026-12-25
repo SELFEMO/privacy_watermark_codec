@@ -235,14 +235,14 @@ function missingAppImagePrerequisiteCommands() {
   if (process.env.PWC_SKIP_APPIMAGE_PREREQ_CHECK === "1") return [];
   // linuxdeploy 依赖这些宿主机命令来识别和修补 ELF 依赖；提前检查能把晦涩的 linuxdeploy 失败转成可执行提示。
   // linuxdeploy relies on these host commands to inspect and patch ELF dependencies; checking early turns opaque linuxdeploy failures into actionable guidance.
-  return ["file", "ldd", "readelf", "strip", "patchelf"].filter((command) => !commandExists(command));
+  return ["file", "ldd", "readelf", "strip", "patchelf", "patch"].filter((command) => !commandExists(command));
 }
 
 function appImagePrerequisiteFailureReason(bundleName) {
   if (process.platform !== "linux" || bundleName !== "appimage") return null;
   const missing = missingAppImagePrerequisiteCommands();
   if (missing.length === 0) return null;
-  return `Missing AppImage build prerequisite command(s): ${missing.join(", ")}. On Ubuntu/Debian, install them with: sudo apt install patchelf binutils file`;
+  return `Missing AppImage build prerequisite command(s): ${missing.join(", ")}. On Ubuntu/Debian, install them with: sudo apt install patchelf binutils file patch`;
 }
 
 function encodeFfmpegBinaryBytes(bytes) {
@@ -579,21 +579,31 @@ try {
       const bundleConfig = { resources: { ...resources } };
       const appImage = process.platform === "linux" && bundleName === "appimage";
       const encoded = appImage && process.env.PWC_APPIMAGE_RAW_FFMPEG !== "1";
+      const outputs = bundleNamesFromText(bundleName);
+      if (process.platform === "linux") {
+        const license = join(projectRoot, "target", ".tauri", "linux-LICENSE");
+        execFileSync("install", ["-m", "0644", join(projectRoot, "LICENSE"), license]);
+        bundleConfig.linux = {};
+        for (const format of outputs) {
+          const path = format === "deb"
+            ? `/usr/share/doc/${config.mainBinaryName}/copyright`
+            : `/usr/share/licenses/${config.mainBinaryName}/LICENSE`;
+          bundleConfig.linux[format] = { files: { [path]: license } };
+        }
+      }
       if (appImage) {
         const arch = process.arch === "arm64" ? "arm64" : "amd64";
         const gtk = spawnSync("dpkg-query", ["-W", "-f=${Version}", `libgtk-3-0t64:${arch}`], { encoding: "utf8" });
         if (targetPlatform === `linux_${process.arch}` && gtk.stdout === "3.24.52-0ubuntu1") {
           const library = join(projectRoot, "target", ".tauri", "gtk-3.24.52-e6372d29", process.arch, "libgtk-3.so.0");
           if (!existsSync(library)) await run("bash", ["scripts/prepare-appimage-gtk.sh", library]);
-          const files = { "/usr/lib/libgtk-3.so.0": library };
-          bundleConfig.linux = { appimage: { files } };
+          bundleConfig.linux.appimage.files["/usr/lib/libgtk-3.so.0"] = library;
         }
         // 先把 Tauri 需要的 GitHub release helper 缓存到本地镜像，是为了绕过 release-assets CDN 在慢网络下触发的 Tauri 全局下载超时。
         // Caching Tauri's GitHub release helpers in a local mirror first avoids the global Tauri download timeout triggered by slow release-assets CDN responses.
         appImageToolsMirror = await startAppImageToolsMirror({ projectRoot, targetPlatform });
         if (appImageToolsMirror?.env) Object.assign(bundleEnv, appImageToolsMirror.env);
       }
-      const outputs = bundleNamesFromText(bundleName);
       for (const output of outputs) bundleSnapshots.set(output, bundleSnapshot(output));
       if (macWork) {
         buildArgs.push("--config", JSON.stringify({ bundle: bundleConfig }));

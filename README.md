@@ -30,6 +30,10 @@ This project was implemented with AI-assisted programming. Before public release
 
 Video processing works offline with the bundled `ffmpeg` and `ffprobe`. You don't need to install FFmpeg or codec plugins, change `PATH`, or download media tools at first launch. Windows still requires WebView2 and the installer may download it if missing. Linux desktop packages require system libraries such as GTK 3 and WebKitGTK 4.1.
 
+On Linux, the installed app adds system command directories for GTK within its own process. If your launcher clears `PATH`, use `--appimage-extract-and-run` or set `FUSERMOUNT_PROG` to the absolute path of the FUSE helper to mount the AppImage. See the [Linux launch instructions](LINUX_BUILD.md#installation-and-removal).
+
+The app and `watermark-core` use [Apache-2.0](LICENSE). The bundled FFmpeg tools use [GPL-3.0-or-later](src-tauri/vendor/ffmpeg/LICENSE.txt).
+
 ### macOS disk image
 
 Check **About This Mac** and download the matching DMG from [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases). Choose the native `arm64` build for Apple silicon or `x64` for an Intel Mac. If you use the Intel build on Apple silicon, switch to `arm64` before upgrading to macOS 28. [Apple is limiting Rosetta support](https://support.apple.com/en-us/102527) to certain older games starting with that release.
@@ -374,10 +378,10 @@ See [macOS 1.0.3 build and launch results](VALIDATION.md#macos-103) for that ver
 | macOS ARM64 | 1.0.3 built and launched natively | Built the APP and DMG on macOS 27.2.1. Launched the app from the mounted DMG on Apple silicon and checked the main window. |
 | macOS x64 | 1.0.3 built and launched under Rosetta | Built the Intel APP and DMG. Launched the app from the mounted DMG on Apple silicon. Native Intel hardware remains unverified. |
 | Linux x64 Homebrew Cask | [2.0.1 installed and launched](VALIDATION.md#linux-x64-homebrew-cask-201) | On Ubuntu 26.04.1 with Homebrew 7.0.22, the desktop entry launched the app and GTK loaded its icon. Paths, versions and SHA-256 hashes matched for all three tools in the release. |
-| Linux x64 / amd64 DEB      | Verified                                       | Package installs and launches; runtime data falls back to the user data directory when system install paths are not writable.                                               |
-| Linux x64 / amd64 RPM      | Verified through local conversion/install flow | Package launches after install; distribution-native RPM testing is still recommended.                                                                                       |
-| Linux x64 / amd64 AppImage | 2.0.1 built and launched | Verified FFmpeg hashes, GStreamer `appsink` and the GTK keyboard accessibility fix on Ubuntu 26.04 x64. |
-| Linux ARM64 | DEB and RPM cross-builds succeeded | Both packages were built on Ubuntu 26.04 x64. Installation and runtime on ARM64 hardware remain unverified. |
+| Linux x64 / amd64 DEB | [Installed on Ubuntu 26.04.1](VALIDATION.md#linux-2026-12-25) | With an empty launch `PATH`, the file chooser, offline video encoding, decoding and missing-frame detection all worked. |
+| Linux x64 / amd64 RPM | [Converted and installed on Ubuntu](VALIDATION.md#linux-2026-12-25) | The installed executable and all media resources matched the original RPM. Offline video checks passed. Installation on an RPM distribution remains unverified. |
+| Linux x64 / amd64 AppImage | [Mounted and extracted runs passed](VALIDATION.md#linux-2026-12-25) | Both runs started with an empty `PATH` and passed offline video checks. The read-only mount used an explicit FUSE helper path. Extraction required no FUSE. |
+| Linux ARM64 | [DEB and RPM cross-builds and static checks passed](VALIDATION.md#linux-2026-12-25) | The app and both media tools are AArch64. Tool hashes matched the ARM64 manifest. Installation and runtime remain unverified on ARM64 hardware. |
 
 ### Earlier Windows 2.0.1 checks
 

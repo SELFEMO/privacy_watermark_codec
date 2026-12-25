@@ -116,7 +116,7 @@ For a clean rebuild, save packages first, run `npm run clean` and reinstall fron
 Build on a matching Linux host. Install the additional tools below on Ubuntu. The GStreamer packages provide `gst-inspect-1.0` and the `appsink` plugin.
 
 ```bash
-sudo apt install patchelf binutils file dpkg-dev patch ninja-build gstreamer1.0-tools gstreamer1.0-plugins-base
+sudo apt install patchelf binutils file dpkg-dev gpgv patch ninja-build gstreamer1.0-tools gstreamer1.0-plugins-base
 ```
 
 The first two commands below are optional. They check local tools and network access, then prefetch the AppImage helpers. The final command builds for x64 and preserves other packages.
@@ -131,15 +131,19 @@ On ARM64 use `npm run tauri:build:linux:appimage:arm64 -- --keep-release`. For a
 
 ### GTK and build caches
 
+The build fetches the GTK and GStreamer plugins at pinned commits, verifies their SHA-256 digests and applies the [linuxdeploy patch](scripts/linuxdeploy.patch) to working copies. On a multiarch host, check that `pkg-config --variable=giomoduledir gio-2.0` selects the native GIO directory. The GTK plugin uses that directory to select `libgiognutls.so` and sets the runtime path to `$APPDIR/usr/lib/gio/modules`.
+
 On Ubuntu hosts with `libgtk-3-0t64` version `3.24.52-0ubuntu1`, the first native AppImage build runs [the GTK preparation script](scripts/prepare-appimage-gtk.sh). It downloads the matching Ubuntu source, [GNOME's keyboard accessibility fix](https://github.com/GNOME/gtk/commit/e6372d2923d04bb2bdc88fa526ca57704ca2664a) and build tools. It checks the source and patch hashes, then compiles a private GTK library with Meson and Ninja. Only the AppImage uses this library. The host GTK installation and accessibility settings stay unchanged.
+
+Before extraction, `dpkg-source` requires a valid `.dsc` signature from [the uploader's public key for this version](scripts/gtk-3.24.52-0ubuntu1.asc). Its fingerprint is `BC27F8FEF77F7207A7BA08BE0D0246F38220EDA6`. Verification is local to this step and leaves the system and user keyrings unchanged.
 
 `prefetch` covers the AppImage helpers. The first GTK build still needs network access, `curl`, a C toolchain and GTK 3 development headers. Later builds reuse the cached library.
 
 | Location | Contents |
 | --- | --- |
 | `target/.tauri/gtk-3.24.52-e6372d29/<arch>/libgtk-3.so.0` | Patched GTK for `x64` or `arm64` |
-| `target/.tauri/pwc-appimage-tools/` | Architecture-specific AppImage helpers |
-| `target/.tauri/` | linuxdeploy plugin scripts |
+| `target/.tauri/pwc-appimage-tools/` | AppImage helpers by architecture and original plugin scripts by digest |
+| `target/.tauri/` | Patched linuxdeploy plugin scripts |
 
 `npm run clean` and `npm run clean:rust` remove these caches. The next AppImage build downloads the helpers again and rebuilds GTK on affected hosts. `npm run clean:release` preserves the caches.
 
@@ -191,6 +195,17 @@ sudo dnf install ./release/privacy-watermark-codec-linux-x64.rpm
 ```bash
 chmod u+x ./release/privacy-watermark-codec-linux-x64.AppImage
 ./release/privacy-watermark-codec-linux-x64.AppImage
+```
+
+**Launching with an empty `PATH`**
+
+The installed DEB and RPM applications add system command directories before GTK starts so the file chooser can find tools such as `bwrap`. The AppImage entry point uses `/bin/bash`. Media processing uses absolute paths from the bundle manifest. These environment changes leave the calling shell's `PATH` intact.
+
+The official AppImage runtime mounts the image before it runs `AppRun`. If the launcher clears `PATH`, point `FUSERMOUNT_PROG` to the system's FUSE helper. Choose one of the following commands. The second runs without a FUSE mount.
+
+```bash
+PATH= FUSERMOUNT_PROG=/usr/bin/fusermount3 ./release/privacy-watermark-codec-linux-x64.AppImage
+PATH= ./release/privacy-watermark-codec-linux-x64.AppImage --appimage-extract-and-run
 ```
 
 Launch installed packages from the desktop menu as a regular user. Verify startup on each target distribution, especially on systems with older glibc or WebKitGTK. For removal, close the app and run only the command for the installed format. For an AppImage, remove the downloaded file after quitting.

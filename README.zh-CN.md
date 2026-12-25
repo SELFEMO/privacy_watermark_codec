@@ -30,6 +30,10 @@
 
 视频处理使用内置的 `ffmpeg` 和 `ffprobe`，可离线运行。无需另装 FFmpeg 或编解码插件、配置 `PATH`，首次启动也无需下载媒体工具。Windows 仍需要 WebView2，若系统缺少该组件，安装程序可能联网下载。Linux 桌面安装包仍依赖 GTK 3、WebKitGTK 4.1 等系统库。
 
+Linux 安装版会在进程内补充 GTK 所需的系统命令路径。如果启动器清空了 `PATH`，AppImage 可用 `--appimage-extract-and-run` 启动。需要挂载时，请用 `FUSERMOUNT_PROG` 指定 FUSE 辅助程序的绝对路径，详见 [Linux 启动说明](LINUX_BUILD.zh-CN.md#安装与卸载)。
+
+应用及 `watermark-core` 采用 [Apache-2.0](LICENSE)。随包的 FFmpeg 工具采用 [GPL-3.0-or-later](src-tauri/vendor/ffmpeg/LICENSE.txt)。
+
 ### macOS 磁盘镜像
 
 先查看「关于本机」，再到 [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases) 下载对应的 DMG。Apple 芯片请选择原生 `arm64` 版，Intel Mac 请选择 `x64` 版。若在 Apple 芯片 Mac 上使用 Intel 版，请在升级到 macOS 28 前换用 `arm64` 版。根据 [Apple 的说明](https://support.apple.com/zh-cn/102527)，从该版本起，Rosetta 将仅支持部分旧款游戏。
@@ -373,10 +377,10 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 | macOS ARM64 | 1.0.3 打包与原生启动通过 | 在 macOS 27.2.1 上生成 APP 和 DMG，直接从挂载的镜像在 Apple Silicon 上启动并检查主窗口。 |
 | macOS x64 | 1.0.3 打包与 Rosetta 启动通过 | 已生成 Intel 版 APP 和 DMG，在 Apple Silicon 上从挂载的镜像转译启动。尚未在 Intel Mac 真机上验证。 |
 | Linux x64 Homebrew Cask | [2.0.1 实机安装通过](VALIDATION.md#linux-x64-homebrew-cask-201) | Ubuntu 26.04.1、Homebrew 7.0.22。通过桌面入口启动，GTK 加载图标，发行包内三项 FFmpeg 工具的路径、版本和 SHA-256 均已核对。 |
-| Linux x64 / amd64 DEB      | 已验证                      | 安装包可安装并启动；系统安装路径不可写时运行数据会回退到用户数据目录。                                                                     |
-| Linux x64 / amd64 RPM      | 已通过本地转换/安装流程验证 | 安装后可启动；仍建议在原生 RPM 发行版上复核。                                                                                              |
-| Linux x64 / amd64 AppImage | 2.0.1 已打包并启动 | 在 Ubuntu 26.04 x64 上验证了 FFmpeg 哈希、GStreamer `appsink` 和 GTK 键盘无障碍修复。 |
-| Linux ARM64 | DEB 和 RPM 交叉打包成功 | 在 Ubuntu 26.04 x64 上完成打包，尚未在 ARM64 真机上验证安装和运行。 |
+| Linux x64 / amd64 DEB | [Ubuntu 26.04.1 实机安装通过](VALIDATION.md#linux-2026-12-25) | 从空 `PATH` 启动后，文件选择器、离线视频编码、解码与删帧检测均通过。 |
+| Linux x64 / amd64 RPM | [Ubuntu 转换安装通过](VALIDATION.md#linux-2026-12-25) | 转换后的主程序和全部媒体资源与原 RPM 一致，离线视频验证通过。尚未在原生 RPM 发行版上安装。 |
+| Linux x64 / amd64 AppImage | [只读挂载与解包运行通过](VALIDATION.md#linux-2026-12-25) | 空 `PATH` 下，挂载模式显式指定 FUSE 辅助程序，解包模式无需 FUSE。两种模式均通过离线视频验证。 |
+| Linux ARM64 | [DEB 和 RPM 交叉构建及静态检查通过](VALIDATION.md#linux-2026-12-25) | 主程序及两项媒体工具均为 AArch64，工具哈希与 ARM64 清单一致。尚未在 ARM64 真机上验证安装和运行。 |
 
 ### Windows 2.0.1 历史验证
 

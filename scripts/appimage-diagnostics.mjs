@@ -102,11 +102,11 @@ async function main() {
   // The diagnostic target architecture must match the AppImage build target, otherwise arm64 builds can incorrectly report x64 helper download status.
   printStatus("AppImage helper target platform", true, targetPlatform);
 
-  const requiredCommands = ["file", "ldd", "readelf", "strip", "patchelf", "desktop-file-validate", "gtk-update-icon-cache", "update-desktop-database"];
+  const requiredCommands = ["file", "ldd", "readelf", "strip", "patchelf", "patch", "desktop-file-validate", "gtk-update-icon-cache", "update-desktop-database"];
   const missingBuildCommands = [];
   for (const command of requiredCommands) {
     const path = commandExists(command);
-    const buildCritical = ["file", "ldd", "readelf", "strip", "patchelf"].includes(command);
+    const buildCritical = ["file", "ldd", "readelf", "strip", "patchelf", "patch"].includes(command);
     if (!path && buildCritical) missingBuildCommands.push(command);
     printStatus(`command ${command}`, Boolean(path), path || "not found in PATH", !path && buildCritical ? "ERROR" : null);
   }
@@ -117,7 +117,7 @@ async function main() {
     console.log("Missing AppImage build commands:");
     console.log(`  ${missingBuildCommands.join(", ")}`);
     console.log("Ubuntu/Debian install hint:");
-    console.log("  sudo apt install patchelf binutils file");
+    console.log("  sudo apt install patchelf binutils file patch");
   }
 
   try {

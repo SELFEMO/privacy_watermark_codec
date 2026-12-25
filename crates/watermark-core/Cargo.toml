@@ -2,7 +2,7 @@
 name = "watermark-core"
 version = "2.0.1"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0"
 description = "Robust DWT-QIM watermarking core for Privacy Watermark Codec"
 
 [dependencies]

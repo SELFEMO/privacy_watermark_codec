@@ -1,6 +1,6 @@
 # 水印恢复与界面优化验证记录
 
-[Windows NSIS 双架构构建与离线验证（2026-12-25）](#windows-nsis-2026-12-25) 和 [Linux x64 Homebrew Cask 2.0.1](#linux-x64-homebrew-cask-201) 记录在文末。历史打包与启动验收见 [Windows 1.0.3](#windows-103) 和 [macOS 1.0.3](#macos-103)。各节结论仅适用于对应的构建、样本和环境。
+2026-12-25 的本地构建与离线验证见 [Linux 双架构与 AppImage](#linux-2026-12-25) 和 [Windows NSIS 双架构](#windows-nsis-2026-12-25)。历史打包与启动验收见 [Linux x64 Homebrew Cask 2.0.1](#linux-x64-homebrew-cask-201)、[Windows 1.0.3](#windows-103) 和 [macOS 1.0.3](#macos-103)。各节结论仅适用于对应的构建、样本和环境。
 
 ## 交付结果与环境
 
@@ -393,3 +393,56 @@ npm run desktop:build:windows:all
 - 解码前后保存的访问控制列表（DACL）逐字节一致。继承已禁用，唯一的允许项对应当前登录用户的 SID。权限掩码为 `0x130089`，在原读取权限 `0x120089` 上仅增加删除权 `0x10000`。
 - 当前用户可读取密钥并完成解码。尝试以写入或追加方式打开密钥均被拒绝。其他账户的权限按 DACL 核对，未切换账户实测。
 - 应用仍在运行时，使用 `del` 直接删除这份 `.key` 成功，全程未修改权限或强制删除。应用正常退出后再次确认文件不存在。该结果仅覆盖本次新生成的独立密钥，未改动已有密钥。
+
+## Linux 2026-12-25
+
+**x64 在 Ubuntu 26.04.1 实机运行，ARM64 仅在该主机交叉构建并静态检查。** 基线为 `main` 的 `89be4ce`，包含 `8c4ea1f`，另有本轮未提交的 Linux 打包和启动修复。下列文件仍标为 2.0.1，摘要只对应这次本地构建。本机已有的 Homebrew 主程序、媒体清单和三项工具的 SHA-256 在验证前后一致。未改动已发布的安装包。
+
+### 构建和包内文件
+
+使用 Node.js 24.19.0、npm 12.0.2、Cargo 1.96.1。按[构建指南](LINUX_BUILD.zh-CN.md)运行以下命令，退出码均为 `0`。`npm ci` 报告 0 个漏洞。依赖准备和首次获取打包工具需要联网。
+
+```bash
+npm ci
+npm run desktop:build:linux:all
+npm run tauri:build:linux:appimage -- --keep-release
+```
+
+| 本地安装包 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `privacy-watermark-codec-linux-x64.deb` | 31,716,846 | `c83884549c767752373e0d5966e3bb55007e27ce25ab6d4311300d375eb3db56` |
+| `privacy-watermark-codec-linux-x64.rpm` | 31,661,533 | `8d9093c6ff5799676acbd71f5f14e0343d81d77f62d7d81320491c1b1b8bf844` |
+| `privacy-watermark-codec-linux-x64.AppImage` | 222,386,680 | `07ae03540cf362cc679d85874d2d02aec545f7dca31fed1a128d6e8eac83370a` |
+| `privacy-watermark-codec-linux-arm64.deb` | 29,020,282 | `6b63950aefd432be58cc30572489c489aa5cc8790c546394be872ccab0246275` |
+| `privacy-watermark-codec-linux-arm64.rpm` | 28,963,600 | `49e8df0f3aac1907667fc8e8b07bc6f583011c21a45f363dae2f4721567f4921` |
+
+- 用 `dpkg-deb`、`rpm2cpio` 和 `--appimage-extract` 解包。包头、主程序和媒体工具的架构一致。主程序动态链接，两项媒体工具均为静态 ELF。五个包均未包含 `ffplay`。AppImage 中的 `.pwcbin` 先独立还原，再核对 ELF 和摘要。
+- 主程序和核心库统一声明 [Apache-2.0](LICENSE)，RPM 许可字段和 AppStream 声明一致。DEB 的 `/usr/share/doc/privacy-watermark-codec/copyright` 和 RPM、AppImage 的 `/usr/share/licenses/privacy-watermark-codec/LICENSE` 均与仓库原文一致，权限为 `0644`。
+- 每包的 FFmpeg 8.1.4 工具摘要与目标清单、分发记录和 Git LFS 原件一致。11 份许可材料均与仓库一致，工具许可为 GPL-3.0-or-later。[独立源码包](src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz) 的 SHA-256 为 `b79323b50bdaea7a09047585ceda34dd264ff9b63cc8a139c83acdfd2e367bae`。内部 8 个上游归档及 39 个项目文件均已核对。
+- [Ubuntu GTK 3.24.52](https://packages.ubuntu.com/source/resolute/gtk%2B3.0) 的源码、发行版补丁包、`.dsc` 和无障碍补丁均通过哈希检查。`dpkg-source` 使用[项目内的上传者公钥](scripts/gtk-3.24.52-0ubuntu1.asc)强制验签成功。重新编译的 GTK 库与打包缓存逐字节相同。最终 AppImage 的 716 个 ELF 文件均为 x86-64，GIO 模块目录为 `$APPDIR/usr/lib/gio/modules`，启动脚本未引用构建机目录。
+
+### x64 离线运行
+
+在本机独立的挂载、网络和用户命名空间中，使用 Xvfb、独立 D-Bus 会话和 AT-SPI 操作实际 GTK/WebKitGTK 窗口。屏蔽系统媒体命令、Homebrew 和源码中的 FFmpeg，入口进程的 `PATH` 为空。用 `/proc/<pid>/exe` 的 SHA-256 识别新程序，使用 `strace` 核对工具执行路径。跟踪记录中没有应用及其子进程发起的 IPv4 或 IPv6 连接尝试。
+
+| 运行方式 | 实测范围 |
+| --- | --- |
+| DEB | 通过独立 dpkg 数据库安装，普通用户可打开 GTK 目录选择器并完成离线处理。 |
+| RPM | 用 `alien` 转换后安装，主程序及整个 FFmpeg 资源目录与 RPM 原件逐字节一致，目录选择和视频处理通过。未在原生 RPM 发行版验证。 |
+| AppImage 解包 | 使用 `--appimage-extract-and-run`，无需 FUSE。文件选择器可用，工具还原在临时可执行文件旁的数据目录中。 |
+| AppImage 挂载 | 保留官方 Type 2 运行时，传入 `FUSERMOUNT_PROG=/usr/bin/fusermount3`，确认 FUSE 只读挂载。视频处理使用用户数据缓存。 |
+
+安装版只执行 `/usr/lib/Privacy Watermark Codec/vendor/ffmpeg/linux_x64/` 下的工具。只读挂载版使用 `~/.local/share/privacy-watermark-codec/PrivacyWatermarkCodecData/ffmpeg-cache/linux_x64/`。重启后两个缓存文件的 inode 和时间戳不变。只改动临时缓存中的 `ffprobe` 后，应用只重新读取 `ffprobe.pwcbin`，恢复出的哈希与原件一致。
+
+挂载验证环境中，给整个进程树保留命名空间挂载能力会触发 `bwrap` 拒绝启动。直接启动镜像时通过拖放选择目录。另用 `--appimage-mount` 将挂载和界面分开，普通用户从空 `PATH` 执行挂载点的 `AppRun` 后，GTK 文件选择器成功选定目录。GTK 沙箱保持启用。本次未覆盖普通桌面会话的 FUSE 授权流程。
+
+### 视频样本
+
+使用新包内的工具生成 1280 × 720、10 帧/秒、1 秒的 H.264 视频，带 AAC 音轨。四种运行方式均从界面使用独立密钥编码，最低帧 PSNR 分别为 41.23 dB、41.32 dB、41.24 dB、41.32 dB（按上表顺序）。成品的帧时间戳、时长和音轨与输入一致。输入、成品和密钥的 SHA-256 以及证据清单的持钥认证值均独立核对通过。
+
+| 样片 | 有效帧 / 实际帧 | 声明总帧 | 水印正文 | 完整性结果 |
+| --- | ---: | ---: | --- | --- |
+| 完整成品 | 10/10 | 10 | 与输入一致 | 未发现明显篡改，异常帧计数均为 0 |
+| 删除原始第 4 帧的副本 | 9/9 | 10 | 与输入一致 | 检测到修改，部分恢复，定位到原始第 4 帧 |
+
+删帧副本的其余 9 帧与成品对应帧的 RGB 摘要逐帧一致，音轨不变。结论仅覆盖上述样本。ARM64 安装、启动、媒体处理和 AppImage 构建均未在 ARM64 真机上验证。

@@ -116,7 +116,7 @@ release/
 在目标架构的 Linux 主机上构建。Ubuntu 还需要安装以下工具，其中 GStreamer 软件包提供 `gst-inspect-1.0` 和 `appsink` 插件。
 
 ```bash
-sudo apt install patchelf binutils file dpkg-dev patch ninja-build gstreamer1.0-tools gstreamer1.0-plugins-base
+sudo apt install patchelf binutils file dpkg-dev gpgv patch ninja-build gstreamer1.0-tools gstreamer1.0-plugins-base
 ```
 
 下面前两条命令可选，分别用于检查本地工具和网络连接、预取 AppImage 打包工具。最后一条命令生成 x64 AppImage 并保留其他安装包。
@@ -131,15 +131,19 @@ ARM64 主机可执行 `npm run tauri:build:linux:appimage:arm64 -- --keep-releas
 
 ### GTK 补丁与构建缓存
 
+打包脚本按固定提交下载 GTK 和 GStreamer 插件，核对 SHA-256 后在构建副本上应用 [linuxdeploy 补丁](scripts/linuxdeploy.patch)。GTK 插件通过 `pkg-config --variable=giomoduledir gio-2.0` 定位本机的 GIO 模块。装有多种架构开发库时，检查该命令输出是否对应构建架构。随包的 `libgiognutls.so` 使用 `$APPDIR/usr/lib/gio/modules`，启动脚本无需访问构建机目录。
+
 当 Ubuntu 宿主机的 `libgtk-3-0t64` 版本为 `3.24.52-0ubuntu1` 且目标架构与本机一致时，首次打包 AppImage 会自动运行 [GTK 准备脚本](scripts/prepare-appimage-gtk.sh)。脚本下载同版本 Ubuntu 源码、[GNOME 官方键盘无障碍补丁](https://github.com/GNOME/gtk/commit/e6372d2923d04bb2bdc88fa526ca57704ca2664a)和构建工具，校验源码及补丁的哈希，再用 Meson 和 Ninja 编译独立的 GTK 库。只有 AppImage 使用该库，宿主机的 GTK 和无障碍设置保持不变。
+
+解包前，`dpkg-source` 必须使用[该版本的上传者公钥](scripts/gtk-3.24.52-0ubuntu1.asc)验证 `.dsc` 签名。公钥指纹为 `BC27F8FEF77F7207A7BA08BE0D0246F38220EDA6`。验证只用于这次源码解包，不修改系统或用户钥匙环。
 
 `prefetch` 只预取 AppImage 打包工具。首次编译 GTK 仍需联网，并需要 `curl`、C 编译工具链和 GTK 3 开发头文件。后续构建会复用缓存。
 
 | 位置 | 内容 |
 | --- | --- |
 | `target/.tauri/gtk-3.24.52-e6372d29/<arch>/libgtk-3.so.0` | 对应 `x64` 或 `arm64` 的补丁版 GTK |
-| `target/.tauri/pwc-appimage-tools/` | 按架构缓存的 AppImage 工具 |
-| `target/.tauri/` | linuxdeploy 插件脚本 |
+| `target/.tauri/pwc-appimage-tools/` | 按架构缓存的 AppImage 工具和按哈希缓存的插件原件 |
+| `target/.tauri/` | 已应用补丁的 linuxdeploy 插件脚本 |
 
 `npm run clean` 和 `npm run clean:rust` 会删除这些缓存。下次打包 AppImage 时会重新下载工具，受影响的主机也会重新编译 GTK。`npm run clean:release` 会保留这些缓存。
 
@@ -191,6 +195,17 @@ sudo dnf install ./release/privacy-watermark-codec-linux-x64.rpm
 ```bash
 chmod u+x ./release/privacy-watermark-codec-linux-x64.AppImage
 ./release/privacy-watermark-codec-linux-x64.AppImage
+```
+
+**从空 `PATH` 启动**
+
+DEB 和 RPM 的主程序在启动 GTK 前补充系统命令目录，供文件选择器调用 `bwrap` 等工具。AppImage 的 `AppRun` 用 `/bin/bash` 启动。媒体处理始终按包内清单使用绝对路径。应用对子进程环境的调整不会更改当前终端的 `PATH`。
+
+官方 AppImage 运行时先挂载镜像，再执行 `AppRun`。若启动器清空了 `PATH`，挂载时需用 `FUSERMOUNT_PROG` 指定本机 FUSE 辅助程序的绝对路径。以下命令任选其一。第二条适用于无法挂载 FUSE 的环境。
+
+```bash
+PATH= FUSERMOUNT_PROG=/usr/bin/fusermount3 ./release/privacy-watermark-codec-linux-x64.AppImage
+PATH= ./release/privacy-watermark-codec-linux-x64.AppImage --appimage-extract-and-run
 ```
 
 通过包管理器安装后，用普通账户从桌面菜单启动应用。请在目标发行版上确认实际运行情况，尤其要注意旧版 glibc 或 WebKitGTK 的兼容性。卸载前先退出应用，只执行对应格式的卸载命令。AppImage 退出后直接删除下载的文件即可。

@@ -1,0 +1,44 @@
+--- a/linuxdeploy-plugin-gtk.sh
++++ b/linuxdeploy-plugin-gtk.sh
+@@ -226 +226 @@
+-HOOKSDIR="$APPDIR/apprun-hooks"
++HOOKSDIR="$APPDIR/pwc-apprun-hooks"
+@@ -381,9 +381,18 @@
+-# We have to copy the files first to not get permission errors when we assign gio_extras_dir
+-find /usr/lib* -name libgiognutls.so -exec mkdir -p "$APPDIR"/"$(dirname '{}')" \; -exec cp --parents '{}' "$APPDIR/" \; || true
+-# related files that we seemingly don't need:
+-# libgiolibproxy.so - libgiognomeproxy.so - glib-pacrunner
+-
+-gio_extras_dir=$(find "$APPDIR"/usr/lib* -name libgiognutls.so -exec dirname '{}' \; 2>/dev/null)
+-cat >> "$HOOKFILE" <<EOF
+-export GIO_EXTRA_MODULES="\$APPDIR/${gio_extras_dir#"$APPDIR"/}"
+-EOF
++gio_extras_dir="$(get_pkgconf_variable "giomoduledir" "gio-2.0" "$gio_libdir/gio/modules")"
++if [ -f "$gio_extras_dir/libgiognutls.so" ]; then
++    install -Dm644 "$gio_extras_dir/libgiognutls.so" "$APPDIR/usr/lib/gio/modules/libgiognutls.so"
++    echo 'export GIO_EXTRA_MODULES="$APPDIR/usr/lib/gio/modules"' >> "$HOOKFILE"
++fi
++
++mv "$APPDIR/AppRun" "$APPDIR/AppRun.wrapped"
++cat > "$APPDIR/AppRun" <<'PWC_APPRUN'
++#!/bin/bash
++set -e
++export PATH="/usr/bin:/bin${PATH:+:$PATH}"
++APPDIR="$(dirname "$(readlink -f "$0")")"
++export APPDIR
++source "$APPDIR/pwc-apprun-hooks/linuxdeploy-plugin-gtk.sh"
++source "$APPDIR/pwc-apprun-hooks/linuxdeploy-plugin-gstreamer.sh"
++exec "$APPDIR/AppRun.wrapped" "$@"
++PWC_APPRUN
++chmod +x "$APPDIR/AppRun"
+--- a/linuxdeploy-plugin-gstreamer.sh
++++ b/linuxdeploy-plugin-gstreamer.sh
+@@ -139 +139 @@
+-mkdir -p "$APPDIR"/apprun-hooks
++mkdir -p "$APPDIR"/pwc-apprun-hooks
+@@ -142 +142 @@
+-    cat > "$APPDIR"/apprun-hooks/linuxdeploy-plugin-gstreamer.sh <<\EOF
++    cat > "$APPDIR"/pwc-apprun-hooks/linuxdeploy-plugin-gstreamer.sh <<\EOF
+@@ -153 +153 @@
+-    cat > "$APPDIR"/apprun-hooks/linuxdeploy-plugin-gstreamer.sh <<\EOF
++    cat > "$APPDIR"/pwc-apprun-hooks/linuxdeploy-plugin-gstreamer.sh <<\EOF
