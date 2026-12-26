@@ -1,6 +1,6 @@
 # Privacy Watermark Codec
 
-**Version 2.0.2** (`main`, unreleased) | [Stable release v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1) | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · User guide](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started)
+**Version 2.0.2** (`main`, unreleased) | [Stable release v2.0.2](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.2) | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · User guide](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started)
 
 Privacy Watermark Codec is a local-first desktop app for invisible privacy watermarking. It embeds encrypted watermark text into images or videos, extracts the watermark with the matching key file or custom password, and reports likely tampering with perceptual fingerprints.
 
