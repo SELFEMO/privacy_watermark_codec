@@ -1,6 +1,6 @@
 # 图隐私水印编解码器
 
-**版本 2.0.1** | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · 使用手册](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started-zh-CN)
+**版本 2.0.2**（`main`，待发布） | [正式版 v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1) | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · 使用手册](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started-zh-CN)
 
 图隐私水印编解码器是一款本地优先的桌面应用，用于把加密后的隐形隐私水印嵌入图片或视频，也可以使用匹配的 `.key` 文件或自定义密码提取水印文本，并通过感知指纹报告疑似篡改状态。
 
@@ -28,11 +28,13 @@
 
 ## 安装
 
+[官网下载中心](https://selfemo.github.io/privacy_watermark_codec/?lang=zh-CN#download)和 Homebrew 当前提供 [v2.0.1 正式版](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1)。如需提前试用 **v2.0.2**，可[从源码构建](#打包命令)。两者使用的媒体工具见[版本对照](https://github.com/SELFEMO/privacy_watermark_codec/wiki/FFmpeg-zh-CN)。
+
 视频处理使用内置的 `ffmpeg` 和 `ffprobe`，可离线运行。无需另装 FFmpeg 或编解码插件、配置 `PATH`，首次启动也无需下载媒体工具。Windows 仍需要 WebView2，若系统缺少该组件，安装程序可能联网下载。Linux 桌面安装包仍依赖 GTK 3、WebKitGTK 4.1 等系统库。
 
 Linux 安装版会在进程内补充 GTK 所需的系统命令路径。如果启动器清空了 `PATH`，AppImage 可用 `--appimage-extract-and-run` 启动。需要挂载时，请用 `FUSERMOUNT_PROG` 指定 FUSE 辅助程序的绝对路径，详见 [Linux 启动说明](LINUX_BUILD.zh-CN.md#安装与卸载)。
 
-应用及 `watermark-core` 采用 [Apache-2.0](LICENSE)。随包的 FFmpeg 工具采用 [GPL-3.0-or-later](src-tauri/vendor/ffmpeg/LICENSE.txt)。
+应用和 `watermark-core` 采用 [Apache-2.0](LICENSE)。v2.0.2 的[打包脚本](scripts/build-release.mjs)把项目 `LICENSE` 放入 Windows 安装根目录和 macOS 应用的 `Contents/Resources/`。Linux DEB 使用 `/usr/share/doc/privacy-watermark-codec/copyright`，RPM 和 AppImage 使用包内的 `/usr/share/licenses/privacy-watermark-codec/LICENSE`。媒体工具的[许可声明](src-tauri/vendor/ffmpeg/LICENSE.txt)单独存放在 `vendor/ffmpeg/`。
 
 ### macOS 磁盘镜像
 
@@ -143,9 +145,9 @@ GitHub 页面里的源码 ZIP 不一定包含 Git LFS 二进制对象。需要�
 
 ## FFmpeg 文件
 
-Windows、macOS 和 Linux 的 x64、ARM64 新构建只随包提供项目自行编译的 `ffmpeg` 和 `ffprobe`，许可为 GPL-3.0-or-later。仓库保留包括 `ffplay` 在内的原件。已发布的 2.0.1 安装包和[历史验证记录](#当前验证状态)保持不变。
+**v2.0.2** 在 Windows、macOS 和 Linux 的 x64、ARM64 安装包中仅内置项目自编译的 `ffmpeg` 与 `ffprobe` 8.1.4，许可为 GPL-3.0-or-later。仓库保留旧版原件，`ffplay` 不再随包分发。[已发布的 v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1) 使用第三方构建，详见[旧版来源记录](src-tauri/vendor/ffmpeg/history/v2.0.1/README.md)。
 
-新版本发布时，完整对应源码包随同一版本的 [GitHub Release](https://github.com/SELFEMO/privacy_watermark_codec/releases) 一起提供。在「诊断 → FFmpeg 许可与源码」中可复制源码包名和 SHA-256，供下载后核对。运行应用无需源码包。详见[许可与源码索引](src-tauri/vendor/ffmpeg/README.md)和[构建说明](scripts/ffmpeg/README.md)。
+如需**当前构建的对应源码**，请下载 [Git LFS 归档](src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz)，并与 [bundle.json](src-tauri/vendor/ffmpeg/source/bundle.json) 中的 SHA-256 比对。v2.0.2 发布后，请在该版本 Release 的 **Assets** 下查找同名附件。应用的「诊断 → FFmpeg 许可与源码」提供归档名和摘要。使用应用无需下载源码包。详见[许可索引](src-tauri/vendor/ffmpeg/README.md)和[重建说明](scripts/ffmpeg/README.md)。
 
 正式打包使用 `src-tauri/vendor/ffmpeg/` 下的以下文件。
 
@@ -269,9 +271,10 @@ npm run tauri:build:macos:arm64:dmg
 
 1. 在应用仓库的 Actions Secrets 中设置 `HOMEBREW_TAP_TOKEN`，使用仅对 [SELFEMO/homebrew-tap](https://github.com/SELFEMO/homebrew-tap) 有 Contents 读写权限、可直接提交到默认分支的细粒度令牌。
 2. 以 `src-tauri/tauri.conf.json` 的版本为准，保持 npm、Rust 应用和 `watermark-core` 版本一致。准备两个 macOS Rust 目标及其 FFmpeg 资源，运行 `npm run desktop:build:macos:all`。脚本保留已有的有效签名，为未签名的构建副本补签，再生成 FFmpeg 运行时清单。Tauri 签署整个 APP，验签通过后生成 DMG，再只读挂载镜像核对签名和运行时哈希。
-3. 在 Linux 使用 `npm run desktop:build:linux:all` 生成双架构 DEB 和 RPM。各平台构建会清理 `release/`，请分别保存产物。在 Finder 检查两份镜像的拖拽指引。Windows 工作流只上传 Actions 构建产物，仍需将所需安装包附到 Release。
-4. 创建 `release-vX.Y.Z` 草稿，按原名上传 `privacy-watermark-codec-macos-{arm64,x64}.dmg` 和 `privacy-watermark-codec-linux-{arm64,x64}.deb` 共四份文件及其他要分发的安装包。确认上传完成且 GitHub 已提供 SHA-256 后再发布正式版。无需独立校验文件。摘要验证下载内容的一致性，不能证明发布者身份。预发布使用 `pre-release-vX.Y.Z` 并勾选 Prerelease。
-5. [Homebrew 工作流](.github/workflows/homebrew.yml) 在正式版发布时核对标签源码版本和四份摘要，只推送 `Casks/privacy-watermark-codec.rb` 到 Tap 的 `main`。若先发布后补传，原配方保持不变。补齐后在 Actions → Update Homebrew Cask → Run workflow 选择 `main`，将 `release_tag` 填为已发布的正式标签（如 `release-v1.0.3`）。可为旧版首次补齐摘要，不能回退版本或替换已固定的同版摘要。修复安装包应发布新补丁版。
+3. 在 Windows 上运行 `npm run desktop:build:windows:all` 生成两份 NSIS，在 Linux 上运行 `npm run desktop:build:linux:all` 生成双架构 DEB 和 RPM。各平台构建默认清空 `release/`，请分别保存产物。在访达中核对两份镜像的拖拽指引。[Windows 标签工作流](.github/workflows/release.yml)只上传 x64 Actions 构件。
+4. 发布 v2.0.2 时，为 `release-v2.0.2` 标签创建草稿。按原名上传各平台安装包。Homebrew 需要两份 `privacy-watermark-codec-macos-{arm64,x64}.dmg` 和两份 `privacy-watermark-codec-linux-{arm64,x64}.deb`。另附 [`ffmpeg-corresponding-source-8.1.4.tar.xz`](src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz)，在发布说明中写明这个完整文件名。
+5. 等待 GitHub 生成附件摘要。登录 GitHub CLI，在与标签对应的工作副本中执行 `npm run ffmpeg:check-release -- release-v2.0.2`。[检查脚本](scripts/ffmpeg/check-release.mjs)比对本地源码归档、标签中的元数据与草稿附件。安装包需另行核对后再发布。预发布版使用 `pre-release-vX.Y.Z` 并勾选 Prerelease。
+6. [Homebrew 工作流](.github/workflows/homebrew.yml) 在正式版发布时核对标签源码版本和四份摘要，只推送 `Casks/privacy-watermark-codec.rb` 到 Tap 的 `main`。若先发布后补传，原配方保持不变。补齐后在 Actions → Update Homebrew Cask → Run workflow 选择 `main`，将 `release_tag` 填为已发布的正式标签（如 `release-v2.0.2`）。可为旧版首次补齐摘要，不能回退版本或替换已固定的同版摘要。修复安装包应发布新补丁版。
 
 ### Linux
 
@@ -366,11 +369,26 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 
 ## 当前验证状态
 
-[2026-12-25 验证的 Windows NSIS 安装包](VALIDATION.md#windows-nsis-2026-12-25) 包含 `.key` 权限修复和 npm 依赖更新。这两份本地构建的版本号仍为 2.0.1，随包提供项目自编译的 FFmpeg 8.1.4 工具 `ffmpeg.exe` 和 `ffprobe.exe`，不含 `ffplay.exe`。已发布的 2.0.1 安装包保持不变。
+### v2.0.2 待发布版本
+
+[`90b1a31`](https://github.com/SELFEMO/privacy_watermark_codec/commit/90b1a31db054966673ab39d1e95436ad8d13b2fb) 对应的验收范围见 [v2.0.2 验证记录](VALIDATION.md#v202-验证记录)。三个系统的 x64 和 ARM64 共六个目标均通过了 FFmpeg 资源检查。
+
+| 平台 | 已完成的验证 |
+| --- | --- |
+| Windows x64、Linux x64 | 维护者确认已分别在真机上验证 v2.0.2。 |
+| macOS ARM64 | APP 与 DMG 通过版本、签名、许可和安装布局检查。清空子进程 PATH 后，镜像内的两项工具可写入并读取 H.264 视频。 |
+| macOS Intel x64 | APP 与 DMG 通过版本、架构、签名、许可和安装布局检查，尚未在 Intel Mac 上运行。 |
+| Windows ARM64、Linux ARM64 | 媒体工具和分发材料已核验，尚无本版 ARM64 真机记录。 |
+
+### 早期构建与正式版记录
+
+以下结果按原有版本和样本保留。
+
+2026-12-25 验证的 [Windows NSIS](VALIDATION.md#windows-nsis-2026-12-25) 和 [Linux DEB、RPM、AppImage](VALIDATION.md#linux-2026-12-25) 是版本号仍为 2.0.1 的本地构建。当时已内置项目自编译的 `ffmpeg` 和 `ffprobe` 8.1.4，未打包 `ffplay`。Windows 构建还包含 `.key` 权限修复和 npm 依赖更新。已发布的 v2.0.1 安装包保持不变。
 
 历史 Mac 验收见 [macOS 1.0.3 打包与启动记录](VALIDATION.md#macos-103)。[VALIDATION.md](VALIDATION.md) 单独保留了历史媒体样本与性能数据。各平台结论仅适用于所列版本和环境。
 
-| 平台                       | 当前状态                    | 说明                                                                                                                                       |
+| 平台                       | 历史状态                    | 说明                                                                                                                                       |
 | -------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Windows x64 | NSIS 在 Windows 11 x64 真机上安装并验证通过 | 清空应用进程的 `PATH` 并限制 WebView2 联网后，安装版完成了 12 帧视频的离线编码和解码，并准确识别出副本中删去的原始第 6 帧。新生成的 `.key` 仅向当前用户授予读取和删除权限，直接删除成功。 |
 | Windows ARM64 | 在 Windows 11 x64 上交叉构建，仅通过静态验证 | 包内主程序、`ffmpeg.exe` 和 `ffprobe.exe` 均为 ARM64，两个工具的哈希与 ARM64 清单一致。尚未在 ARM64 真机上验证安装、启动、媒体处理或 `.key` 权限。 |
@@ -389,11 +407,11 @@ Linux DEB/RPM 通常安装到普通用户不可写的系统路径。此时软件
 | Windows x64 | 2.0.1 NSIS 在 Windows 11 x64 上构建通过 | 开发版主窗口显示正常。静态检查确认包内主程序及 `ffmpeg`、`ffprobe`、`ffplay` 均为 x64。本次未运行 2.0.1 安装包。早期版本曾通过安装、编码和解码验证。 |
 | Windows ARM64 | 2.0.1 NSIS 在 Windows 11 x64 上交叉构建通过 | 静态检查确认包内主程序及 `ffmpeg`、`ffprobe`、`ffplay` 均为 ARM64。尚未在 ARM64 真机上验证安装和启动。 |
 
-## 安全提醒、
+## 安全提醒
 
 - `.key` 文件包含可用于解密的派生密钥材料，应按密码文件保管。
 - 自定义密码模式的安全性取决于密码强度和保密性。
-- 视频处理前会按清单校验 FFmpeg 文件；替换 FFmpeg 后必须重新生成清单再发布。
+- 视频处理前会按运行清单校验工具。更换工具后，请在打包前[登记新构建并生成匹配的对应源码归档](scripts/ffmpeg/README.md)。
 
 ## 常见问题
 

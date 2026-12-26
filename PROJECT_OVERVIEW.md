@@ -1,5 +1,7 @@
 # 项目结构与实现总览
 
+**`main` 版本 v2.0.2（待发布）** · [版本提交 `90b1a31`](https://github.com/SELFEMO/privacy_watermark_codec/commit/90b1a31db054966673ab39d1e95436ad8d13b2fb) · [已发布的 v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1)
+
 ## 应用结构
 
 `src/` 是 Vue / TypeScript 界面，`src-tauri/` 负责原生命令、媒体调度、证据清单、FFmpeg、取消和进度；`crates/watermark-core/` 是不依赖 Tauri 的 Rust 核心。中英文、原有品牌与三种密钥模式均保留。实际验证范围见 [VALIDATION.md](VALIDATION.md)。
@@ -43,11 +45,11 @@ FFmpeg 无跳帧抽取 RGB PNG，按源帧时间戳与时长保留可变帧率�
 
 解码保留逐帧检测，正常帧先并行快速读取；失败帧的几何恢复共享整段 10/60 秒预算。时间轴用 O(n log n) 对齐统计插入、删除、替换、重复和错序；旧视频缺少身份时保持不确定语义。
 
-文件哈希流式读取；FFmpeg 资源分块还原；目录递归导入使用后台线程。FFmpeg 进度优先读取自身报告，目录扫描回退限频。开发/构建保留缓存，显式清理入口仍可用。
+文件哈希采用流式读取。Linux AppImage 按块还原随包的媒体工具。目录递归导入使用后台线程，FFmpeg 进度优先读取自身报告，目录扫描回退限频。开发和构建会保留缓存。
 
 ## 前后端任务模型
 
-macOS 原生窗口标题随当前页面和界面语言更新。各平台可从右上角「诊断」查看 FFmpeg 信息。
+macOS 原生窗口标题随当前页面和界面语言更新。各平台可从右上角「诊断」核对媒体工具的平台、实际路径、版本和 SHA-256。在「FFmpeg 许可与源码」中可以复制归档名和摘要。
 
 在 macOS 上，点击红色关闭按钮或按 ⌘W 会隐藏窗口，保留输入并让任务继续运行。点击程序坞图标可恢复窗口。通过应用菜单或 ⌘Q 退出时，若任务仍在运行，可选择继续运行，或取消任务并等待收尾后退出。程序坞右键菜单的退出操作沿用系统行为。
 
@@ -57,16 +59,36 @@ macOS 原生窗口标题随当前页面和界面语言更新。各平台可从�
 
 结果按稳定索引更新，每页 50 条，深入恢复仅替换原失败槽位。导入列表支持展开、分页和逐项删除。高级参数默认收起，视频参数按媒体显示。窄英文布局折为单列，小高度下保留窗口控制按钮。
 
+## 自编译媒体工具与离线使用
+
+[正式版 v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1) 使用第三方工具，来源与待核实项见[历史记录](src-tauri/vendor/ffmpeg/history/v2.0.1/README.md)。v2.0.2 在 Windows、macOS 和 Linux 的 x64、ARM64 六个目标上只随包提供自编译的 `ffmpeg` 与 `ffprobe` 8.1.4。仓库保留旧原件，安装包不带 `ffplay`。
+
+| 环节 | 资源与职责 |
+| --- | --- |
+| [编译配方](scripts/ffmpeg/build.sh) | [源码锁](scripts/ffmpeg/sources.lock.json)固定八份输入。x264 用于无损 RGB H.264，dav1d 用于 AV1 解码，zlib 用于 PNG。媒体工具禁用网络协议。 |
+| [登记与归档](scripts/ffmpeg/sources.mjs) | 按目标将工具和构建信息放在 `src-tauri/vendor/ffmpeg/self-built/<platform>/`，在 `distribution/` 记录原件摘要、编译参数及许可文件。六个目标共用一份对应源码归档。 |
+| [开发清单](scripts/generate-ffmpeg-manifest.mjs) | `npm run desktop:dev` 按本机架构生成源码目录下的清单。开发时优先选用项目自编译工具，目标目录缺失时可使用项目内保留的原件。 |
+| [正式打包](scripts/build-release.mjs) | 每个目标只读取已登记的自编译工具，核对架构、配置、原件摘要、许可和源码归档。Windows 与 Linux 使用 `target/.tauri/ffmpeg/<platform>/` 下的清单，macOS 使用临时签名副本。各平台均保留开发清单。 |
+| [安装后运行](src-tauri/src/ffmpeg.rs) | 从包内资源目录选取工具并校验运行时摘要。AppImage 在本地还原 `.pwcbin`，复用校验通过的缓存。 |
+
+用户无需另装 FFmpeg、修改 PATH 或联网下载视频组件。Windows 仍需 WebView2，Linux 桌面包依赖 GTK 3 和 WebKitGTK 4.1。准备构建依赖及补装系统组件可能需要联网。
+
+## 主程序许可与源码分发
+
+桌面应用和核心库采用 [Apache-2.0](LICENSE)。Windows 将正文放在安装根目录的 `LICENSE`，macOS 使用 `Contents/Resources/LICENSE`。Linux DEB 使用 `/usr/share/doc/privacy-watermark-codec/copyright`，RPM 和 AppImage 使用包内的 `/usr/share/licenses/privacy-watermark-codec/LICENSE`。
+
+自编译媒体工具采用 GPL-3.0-or-later，第三方条款见[许可证与源码索引](src-tauri/vendor/ffmpeg/README.md)。[对应源码包](src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz)通过 Git LFS 保存，应用运行时无需解压它。发布时需将归档单独附到同一版本的 Release 草稿，在说明中写出准确文件名，再执行 `npm run ffmpeg:check-release -- release-v2.0.2`。该[检查](scripts/ffmpeg/check-release.mjs)核对本地材料、目标标签记录与草稿附件，不会发布版本。AppImage 额外携带的组件另按实际内容核对。
+
 ## macOS 打包与分发
 
-在有 Finder 桌面的 Mac 上，`npm run desktop:build` 为当前架构准备 FFmpeg 构建副本，保留有效上游签名，补签未签名程序后生成运行时清单。Tauri 对完整应用进行 Ad-hoc 签名。严格验签通过后，脚本用该应用制作 DMG，沿用 660 × 400 点的中英文背景和拖拽布局。只读挂载镜像核对应用签名和 FFmpeg 哈希后，才收集到 `release/`。应用未获 Apple Developer ID 签名和公证。
+在有访达桌面的 Mac 上，`npm run desktop:build` 默认构建当前架构的 APP 和 DMG。脚本为未签名的工具副本补签，再计算运行时摘要。Tauri 给应用做临时签名。制作 DMG 前先放入背景图、卷图标和 Applications 链接，让镜像容量覆盖全部资源。访达保存 660 × 400 的双语安装布局后，脚本在卷内启用图标。压缩成品只读挂载并通过签名、架构和工具摘要检查后，才复制到 `release/`。应用未获 Apple Developer ID 签名和公证。
 
 <p><a href="https://github.com/SELFEMO/homebrew-tap"><img src="docs/assets/selfemo-brew-tap.svg" width="36" height="36" align="middle" alt=""> <strong>SELFEMO Homebrew Tap</strong></a> · <a href="https://github.com/SELFEMO/homebrew-tap/blob/main/Casks/privacy-watermark-codec.rb">图隐私水印编解码器 Cask 配置</a></p>
 
-`npm run desktop:build:macos:all` 依次构建 arm64 和 x64。统一 Cask 同时管理 macOS 和 Linux，正式发布需要双架构 DMG 和 DEB。[Homebrew 工作流](.github/workflows/homebrew.yml) 从指定正式 Release 读取四份资产的 GitHub SHA-256，核对标签对应的 Tauri 版本后更新配方。未上传完成时保留原配方，补齐后可从 `main` 手动同步。详见[发布说明](README.zh-CN.md#双架构发布与-homebrew)。
+三个系统分别使用 `npm run desktop:build:windows:all`、`npm run desktop:build:macos:all` 和 `npm run desktop:build:linux:all`，默认生成两份 NSIS、两组 APP 和 DMG、两组 DEB 和 RPM。AppImage 是单独的可选构建。[Homebrew 工作流](.github/workflows/homebrew.yml)在正式发布后核对双架构 DMG 和 DEB 的四份附件摘要及标签版本，随后更新 Tap。详见[发布说明](README.zh-CN.md#双架构发布与-homebrew)。
 
 ## 能力边界与交付验证
 
 支持的角度与尺度搜索范围不等于所有内容都能恢复；重采样、裁切和压缩可能永久消除信息。水平剪切只针对有直线补边证据的模型，不表示通用透视或非刚性变换恢复。指纹完整性与水印认证是不同结论，正文可成功提取而内容已修改。
 
-仓库提供固定密文攻击夹具、历史格式、错误凭据、预算/取消、前端事件与视频时间轴回归。完整测试命令、逐张用户样本、前后性能、实验导频失败项以及未验证平台统一记录于 [VALIDATION.md](VALIDATION.md)，不把之前的平台验收当成本次重新通过。
+当前 [v2.0.2 验证记录](VALIDATION.md#v202-验证记录)区分 Windows 和 Linux x64 真机验证、macOS 双架构安装包校验，以及六个目标的媒体工具检查。[历史记录](VALIDATION.md)保留此前的媒体样本、恢复边界和各版安装包摘要。

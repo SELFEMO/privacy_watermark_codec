@@ -1,10 +1,12 @@
-# 水印恢复与界面优化验证记录
+# 桌面应用构建与验证记录
+
+最新验收见 [v2.0.2 验证记录](#v202-验证记录)。`main` 已将应用版本更新为 2.0.2，正式下载仍为 [v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1)。
 
 2026-12-25 的本地构建与离线验证见 [Linux 双架构与 AppImage](#linux-2026-12-25) 和 [Windows NSIS 双架构](#windows-nsis-2026-12-25)。历史打包与启动验收见 [Linux x64 Homebrew Cask 2.0.1](#linux-x64-homebrew-cask-201)、[Windows 1.0.3](#windows-103) 和 [macOS 1.0.3](#macos-103)。各节结论仅适用于对应的构建、样本和环境。
 
 ## 交付结果与环境
 
-本次应用发布元数据统一为 0.2.12，保留构建、依赖与密钥/数据协议必需字段。完整实现已经写入项目文件，未生成 diff / patch 文件。原有品牌、中英文、三种密钥与图片/视频入口保留。
+本节记录的应用发布元数据统一为 0.2.12，保留构建、依赖与密钥/数据协议必需字段。完整实现已经写入项目文件，未生成 diff / patch 文件。原有品牌、中英文、三种密钥与图片/视频入口保留。
 
 在 macOS ARM64、macOS 27.0.1、Rust 1.95.0、Node 26.12.0 上验证。耗时为本机调试构建中已优化的核心代码的单次观测，不是所有设备的时间保证。图片标准恢复最多 10 秒，深入恢复最多 60 秒；候选耗尽可以提前返回。读取文件和无法中断的外部调用可能带来少量检查点延迟。
 
@@ -231,7 +233,7 @@ npm run test:ui
 
 首次受限环境构建在访问 crates.io 时失败，本地离线缓存缺少 rustfft。补齐 Cargo.lock 锁定的依赖并允许必要打包工具下载后，从完整清理入口重新执行成功。没有以网络失败代替构建通过，也没有调整依赖版本来规避问题。
 
-产物为 [Windows x64 NSIS 安装包](release/privacy-watermark-codec-windows-x64.exe)，文件大小 169,479,760 字节，SHA-256：37A9BD873C2A55AD64F0DD1B8E0B0460AFA25D864024E37FD1335C74A54EA103。原生程序及安装包的 ProductVersion 和 FileVersion 均实测为目标应用版本。规范命名产物位于被 Git 忽略的 release 目录，链接指向本地文件，不表示已上传发布。
+当时生成的 Windows x64 NSIS 安装包位于 `release/privacy-watermark-codec-windows-x64.exe`，文件大小 169,479,760 字节，SHA-256：37A9BD873C2A55AD64F0DD1B8E0B0460AFA25D864024E37FD1335C74A54EA103。原生程序及安装包的 ProductVersion 和 FileVersion 均实测为目标应用版本。`release/` 是被 Git 忽略的本地输出目录。后续构建会复用该文件名，以上摘要仅对应当时的产物。
 
 本轮验收覆盖编译和打包，没有安装或启动应用，也没有重新执行此前媒体样本、全平台原生界面或算法攻击回归。
 
@@ -446,3 +448,40 @@ npm run tauri:build:linux:appimage -- --keep-release
 | 删除原始第 4 帧的副本 | 9/9 | 10 | 与输入一致 | 检测到修改，部分恢复，定位到原始第 4 帧 |
 
 删帧副本的其余 9 帧与成品对应帧的 RGB 摘要逐帧一致，音轨不变。结论仅覆盖上述样本。ARM64 安装、启动、媒体处理和 AppImage 构建均未在 ARM64 真机上验证。
+
+## v2.0.2 验证记录
+
+**2026-12-26 · 待发布**。本节对应[提交 `90b1a31`](https://github.com/SELFEMO/privacy_watermark_codec/commit/90b1a31db054966673ab39d1e95436ad8d13b2fb) 的代码。Windows 和 Linux 的 x64 真机验证由项目维护者确认。macOS 的两份 DMG 在版本修改后于本地生成，修改内容随后提交为 `90b1a31`。下列摘要只标识本次本地产物。
+
+| 目标 | 已有证据 | 验证范围 |
+| --- | --- | --- |
+| Windows x64 | 维护者确认已在真机验证 v2.0.2。 | 本次确认覆盖 x64，未附新版安装包摘要或逐项日志。 |
+| Linux x64 | 维护者确认已在真机验证 v2.0.2。 | 本次确认覆盖 x64，未按 DEB、RPM 和 AppImage 分别记录。 |
+| Windows / Linux ARM64 | 六目标资源检查覆盖了这两个目标。 | 12 月 25 日的交叉构建与静态检查见 [Windows](#windows-nsis-2026-12-25) 和 [Linux](#linux-2026-12-25)。尚无 v2.0.2 的 ARM64 真机记录。 |
+| macOS ARM64 | APP 和 DMG 校验通过，挂载镜像中的两项工具完成本地视频写入和探测。 | 仅运行包内工具，未对图形界面执行完整水印流程。 |
+| macOS Intel x64 | APP 和 DMG 校验通过，包内可执行文件包含 x86_64 架构。 | 未在 Intel Mac 真机运行。 |
+
+### macOS 双架构安装包
+
+在 Apple 芯片 Mac、macOS 27.3 上执行 `npm run desktop:build:macos:all`，退出码为 `0`。两份 APP 与只读挂载的 DMG 内应用均显示 `2.0.2`，各自的主程序和媒体清单与对应的独立 APP 一致。应用采用临时签名，通过本地验签，未进行 Apple 公证。
+
+| 本地 DMG | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `privacy-watermark-codec-macos-arm64.dmg` | 33,603,584 | `7f99de7c04202529e70569f0f3131adac1e353f39a14ad936fc86baa3477b575` |
+| `privacy-watermark-codec-macos-x64.dmg` | 37,245,440 | `c397bc8f36c46d87475c3110672efb24799a1c4f1cec1fce29454de56f314f28` |
+
+- 只读挂载后核对了中英文背景、卷图标及其自定义标记、指向 `/Applications` 的链接和 660 × 400 的窗口布局。应用与 Applications 图标坐标分别为 `(180, 132)` 和 `(480, 132)`。
+- `Contents/Resources/LICENSE` 与[项目 Apache-2.0 许可](LICENSE)逐字节相同。`Contents/Resources/vendor/ffmpeg/` 下仅包含目标架构的 `ffmpeg` 和 `ffprobe` 两项工具。核对了 9 份许可材料、工具原件与运行时摘要、构建记录和源码归档摘要。包内无 `ffplay` 或源码压缩包。
+- 在 ARM64 镜像上，清空子进程的 `PATH` 后直接调用包内 `ffmpeg`，以 `libx264rgb`、`-crf 0`、`rgb24` 生成 H.264 视频。包内 `ffprobe` 读到 96 × 64、3 帧。工具协议列表未启用 HTTP、HTTPS、TCP 或 UDP。
+
+### 六个目标的 FFmpeg 分发材料
+
+Windows、Linux、macOS 各两种架构的严格清单检查均通过。核对了 12 个 FFmpeg 8.1.4 工具原件及其 Git LFS 摘要。各目标的媒体许可材料分别为 Windows 15 份、Linux 11 份、macOS 9 份，合计去重后 17 份。Windows 的项目许可映射指向安装根目录 `LICENSE`，与媒体工具许可分开。
+
+[自编译工具的对应源码包](src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz)共 195,569,352 字节。8 份上游源码归档与 39 份项目文件均已逐项核对，SHA-256 与 [bundle.json](src-tauri/vendor/ffmpeg/source/bundle.json) 一致。
+
+```text
+b79323b50bdaea7a09047585ceda34dd264ff9b63cc8a139c83acdfd2e367bae
+```
+
+该归档对应自编译媒体工具。已发布的 v2.0.1 使用第三方构建，见[历史来源记录](src-tauri/vendor/ffmpeg/history/v2.0.1/README.md)。AppImage 额外携带的 GTK 与 GStreamer 等组件应按实际随包清单单独核对。

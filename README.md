@@ -1,6 +1,6 @@
 # Privacy Watermark Codec
 
-**Version 2.0.1** | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · User guide](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started)
+**Version 2.0.2** (`main`, unreleased) | [Stable release v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1) | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · User guide](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started)
 
 Privacy Watermark Codec is a local-first desktop app for invisible privacy watermarking. It embeds encrypted watermark text into images or videos, extracts the watermark with the matching key file or custom password, and reports likely tampering with perceptual fingerprints.
 
@@ -28,11 +28,13 @@ This project was implemented with AI-assisted programming. Before public release
 
 ## Installation
 
+The [download center](https://selfemo.github.io/privacy_watermark_codec/?lang=en#download) and Homebrew currently distribute [v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1). To try **v2.0.2** before publication, [build from source](#packaging-commands). The [version comparison](https://github.com/SELFEMO/privacy_watermark_codec/wiki/FFmpeg) explains which media tools ship with each build.
+
 Video processing works offline with the bundled `ffmpeg` and `ffprobe`. You don't need to install FFmpeg or codec plugins, change `PATH`, or download media tools at first launch. Windows still requires WebView2 and the installer may download it if missing. Linux desktop packages require system libraries such as GTK 3 and WebKitGTK 4.1.
 
 On Linux, the installed app adds system command directories for GTK within its own process. If your launcher clears `PATH`, use `--appimage-extract-and-run` or set `FUSERMOUNT_PROG` to the absolute path of the FUSE helper to mount the AppImage. See the [Linux launch instructions](LINUX_BUILD.md#installation-and-removal).
 
-The app and `watermark-core` use [Apache-2.0](LICENSE). The bundled FFmpeg tools use [GPL-3.0-or-later](src-tauri/vendor/ffmpeg/LICENSE.txt).
+The app and `watermark-core` use [Apache-2.0](LICENSE). In v2.0.2, the [packaging script](scripts/build-release.mjs) includes the project `LICENSE` in the Windows installation directory and the Mac app’s `Contents/Resources/` folder. Linux DEBs use `/usr/share/doc/privacy-watermark-codec/copyright`. RPM and AppImage use `/usr/share/licenses/privacy-watermark-codec/LICENSE` inside the package. The [FFmpeg terms](src-tauri/vendor/ffmpeg/LICENSE.txt) are kept separately under `vendor/ffmpeg/`.
 
 ### macOS disk image
 
@@ -143,9 +145,9 @@ A GitHub source ZIP may not include Git LFS binary objects. Use a full clone or 
 
 ## FFmpeg assets
 
-New release builds for Windows, macOS and Linux on x64 and ARM64 include only the project's own builds of `ffmpeg` and `ffprobe` (GPL-3.0-or-later). The repository retains the original tools, including `ffplay`. The published 2.0.1 packages and their [validation records](#current-validation-status) are unchanged.
+The **v2.0.2** packages for x64 and ARM64 on Windows, macOS and Linux use the project’s own builds of `ffmpeg` and `ffprobe` 8.1.4 (GPL-3.0-or-later). The repository keeps the old binaries, including `ffplay`, outside the new packages. [Published v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1) uses earlier third-party builds with [separate provenance records](src-tauri/vendor/ffmpeg/history/v2.0.1/README.md).
 
-For a new release, find the complete corresponding source archive in the **Assets** section of the [GitHub Release](https://github.com/SELFEMO/privacy_watermark_codec/releases) for that app version. Open **Diagnostics → FFmpeg license and source** to copy the archive name and SHA-256. The app runs without this archive. See the [license and source index](src-tauri/vendor/ffmpeg/README.md) and [build instructions](scripts/ffmpeg/README.md).
+**Get the source for the current build** from the [Git LFS archive](src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz) and compare its SHA-256 with [bundle.json](src-tauri/vendor/ffmpeg/source/bundle.json). When v2.0.2 is published, look for the same file under **Assets** on its GitHub Release. **Diagnostics → FFmpeg license and source** shows the archive name and digest. Running the app does not require this file. See the [license index](src-tauri/vendor/ffmpeg/README.md) and [rebuild guide](scripts/ffmpeg/README.md).
 
 Under `src-tauri/vendor/ffmpeg/`, the release build uses the following files.
 
@@ -269,9 +271,10 @@ npm run tauri:build:macos:arm64:dmg
 
 1. Set `HOMEBREW_TAP_TOKEN` in the app repository’s Actions secrets. Use a fine-grained token with Contents read and write access only to [SELFEMO/homebrew-tap](https://github.com/SELFEMO/homebrew-tap) and permission to push to its default branch.
 2. Keep the npm, Rust app and `watermark-core` versions aligned with `src-tauri/tauri.conf.json`. Prepare both macOS Rust targets and their FFmpeg binaries, then run `npm run desktop:build:macos:all`. The build preserves valid existing signatures, signs unsigned copies and generates the FFmpeg runtime manifest. Tauri signs the entire app. The build verifies it before creating the DMG, then mounts the image read-only to check signatures and runtime hashes.
-3. Run `npm run desktop:build:linux:all` on Linux for both DEBs and RPMs. Save each platform’s outputs separately because builds clear `release/`. Inspect both disk images in Finder. The Windows workflow produces an Actions artifact that you can attach to the release.
-4. Create a `release-vX.Y.Z` draft. Upload both `privacy-watermark-codec-macos-{arm64,x64}.dmg` files, both `privacy-watermark-codec-linux-{arm64,x64}.deb` files and any other installers under their original names. Wait for GitHub to finish uploading and supply each SHA-256 digest before publishing. No separate checksum file is required. Digests check file integrity and cannot establish publisher identity. For a preview, use `pre-release-vX.Y.Z` and select Prerelease.
-5. On publication, the [Homebrew workflow](.github/workflows/homebrew.yml) checks the tagged source version and all four digests, then pushes only `Casks/privacy-watermark-codec.rb` to the tap’s `main` branch. If assets are missing, the previous Cask stays in place. After uploading, go to Actions → Update Homebrew Cask → Run workflow, select `main` and enter the published `release_tag` (for example, `release-v1.0.3`). An existing version can receive its first checksums. Downgrades and changes to pinned digests are rejected. Publish installer fixes as a new patch version.
+3. Run `npm run desktop:build:windows:all` on Windows for both NSIS packages and `npm run desktop:build:linux:all` on Linux for both DEBs and RPMs. Save each platform’s outputs separately because builds normally clear `release/`. Check both disk images in Finder. The [Windows tag workflow](.github/workflows/release.yml) supplies only an x64 Actions artifact.
+4. For v2.0.2, create a draft for the `release-v2.0.2` tag. Upload the installers under their original names. Homebrew needs the two `privacy-watermark-codec-macos-{arm64,x64}.dmg` and two `privacy-watermark-codec-linux-{arm64,x64}.deb` files. Attach [`ffmpeg-corresponding-source-8.1.4.tar.xz`](src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz) separately and put that exact filename in the release notes.
+5. Wait for GitHub to provide the asset digests. From the matching checkout, authenticate GitHub CLI and run `npm run ffmpeg:check-release -- release-v2.0.2`. The [check](scripts/ffmpeg/check-release.mjs) compares the local source archive, the tagged metadata and the draft attachment. Verify the installers separately before publishing. Use `pre-release-vX.Y.Z` and select Prerelease for previews.
+6. On publication, the [Homebrew workflow](.github/workflows/homebrew.yml) checks the tagged source version and all four digests, then pushes only `Casks/privacy-watermark-codec.rb` to the tap’s `main` branch. If assets are missing, the previous Cask stays in place. After uploading, go to Actions → Update Homebrew Cask → Run workflow, select `main` and enter the published `release_tag` (for example, `release-v2.0.2`). An existing version can receive its first checksums. Downgrades and changes to pinned digests are rejected. Publish installer fixes as a new patch version.
 
 ### Linux
 
@@ -367,11 +370,26 @@ A positive project-header scan means an encrypted project watermark may be prese
 
 ## Current validation status
 
-The [Windows NSIS checks on 2026-12-25](VALIDATION.md#windows-nsis-2026-12-25) cover two local builds with the `.key` permission fix and updated npm dependencies. Both still report version 2.0.1. They bundle the project's own builds of `ffmpeg.exe` and `ffprobe.exe` from FFmpeg 8.1.4 and omit `ffplay.exe`. The published 2.0.1 installers are unchanged.
+### Unreleased v2.0.2
+
+See the [v2.0.2 validation record](VALIDATION.md#v202-验证记录) for [`90b1a31`](https://github.com/SELFEMO/privacy_watermark_codec/commit/90b1a31db054966673ab39d1e95436ad8d13b2fb). FFmpeg resource checks passed for both architectures on all three operating systems.
+
+| Platform | Verified scope |
+| --- | --- |
+| Windows x64 and Linux x64 | The maintainer confirmed v2.0.2 checks on physical machines for both systems. |
+| macOS ARM64 | The APP and DMG passed version, signature, license and layout checks. With an empty process PATH, the tools inside the mounted image wrote and read an H.264 video. |
+| macOS Intel x64 | The APP and DMG passed version, architecture, signature, license and layout checks. Native Intel hardware remains untested. |
+| Windows ARM64 and Linux ARM64 | Media tools and distribution materials were verified. No v2.0.2 hardware run is recorded for either target. |
+
+### Earlier builds and published packages
+
+The results below apply to the original versions and samples.
+
+On 25 December 2026, the [Windows NSIS](VALIDATION.md#windows-nsis-2026-12-25) and [Linux DEB, RPM and AppImage](VALIDATION.md#linux-2026-12-25) checks used local builds labeled 2.0.1. Those builds already included the project’s own `ffmpeg` and `ffprobe` 8.1.4 and omitted `ffplay`. The Windows builds also included the `.key` permission fix and updated npm dependencies. The published v2.0.1 installers are unchanged.
 
 See [macOS 1.0.3 build and launch results](VALIDATION.md#macos-103) for that version’s Mac checks. [VALIDATION.md](VALIDATION.md) records earlier media tests separately. Platform checks apply only to the versions and environments indicated.
 
-| Platform                   | Current status                                 | Notes                                                                                                                                                                       |
+| Platform                   | Earlier status                                 | Notes                                                                                                                                                                       |
 | -------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Windows x64 | NSIS installed and tested on Windows 11 x64 | With an empty `PATH` and WebView2 network restrictions, the installed app encoded and decoded a 12-frame video offline and identified frame 6 as missing from a copy. Only the current user had read and delete permissions on the new `.key` file. Direct deletion succeeded. |
 | Windows ARM64 | Cross-built on Windows 11 x64, static checks only | The packaged app, `ffmpeg.exe` and `ffprobe.exe` are ARM64. The tool hashes matched the ARM64 manifest. Installation, launch, media processing and `.key` permissions remain unverified on ARM64 hardware. |
@@ -394,7 +412,7 @@ See [macOS 1.0.3 build and launch results](VALIDATION.md#macos-103) for that ver
 
 - `.key` files contain derived decryption material. Treat them like password files.
 - Custom-password mode depends on the strength and secrecy of the password.
-- FFmpeg binaries are checked against the generated manifest before video processing, so replacing bundled FFmpeg files requires regenerating the manifest before release.
+- After changing a media tool, [register the new build and regenerate the matching source archive](scripts/ffmpeg/README.md) before packaging. The app verifies the tools against the runtime manifest before video processing.
 
 ## Troubleshooting
 
