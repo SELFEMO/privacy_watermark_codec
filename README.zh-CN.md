@@ -1,6 +1,6 @@
 # 图隐私水印编解码器
 
-**版本 2.0.2**（`main`，待发布） | [正式版 v2.0.2](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.2) | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · 使用手册](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started-zh-CN)
+**版本 2.0.2**（`main`） | [正式版 v2.0.2](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.2) | [English](README.md) | [简体中文](README.zh-CN.md) | [Wiki · 使用手册](https://github.com/SELFEMO/privacy_watermark_codec/wiki/Getting-Started-zh-CN)
 
 图隐私水印编解码器是一款本地优先的桌面应用，用于把加密后的隐形隐私水印嵌入图片或视频，也可以使用匹配的 `.key` 文件或自定义密码提取水印文本，并通过感知指纹报告疑似篡改状态。
 
