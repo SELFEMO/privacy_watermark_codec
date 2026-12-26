@@ -2695,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "privacy-watermark-codec"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "chrono",
  "objc2-app-kit",
@@ -4564,7 +4564,7 @@ dependencies = [
 
 [[package]]
 name = "watermark-core"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",

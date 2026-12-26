@@ -542,6 +542,9 @@ try {
   const [[bundlePlatform, entry]] = Object.entries(platforms);
   const tools = Object.values(entry);
   const resources = {};
+  if (targetPlatform.startsWith("windows_") || targetPlatform.startsWith("macos_")) {
+    resources[join(projectRoot, "LICENSE")] = "LICENSE";
+  }
   if (macWork) {
     resources[ffmpegDir] = "vendor/ffmpeg/";
   } else {

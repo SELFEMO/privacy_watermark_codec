@@ -1,6 +1,6 @@
 [package]
 name = "privacy-watermark-codec"
-version = "2.0.1"
+version = "2.0.2"
 description = "Cross-platform invisible privacy watermark encoder and decoder"
 authors = ["Privacy Watermark Codec Contributors"]
 edition = "2021"
