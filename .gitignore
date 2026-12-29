@@ -17,6 +17,7 @@ target/
 !.env.template
 
 temp/
+others/
 
 directory_structure.txt
 /GITHUB_UPLOAD_COMMANDS.md
