@@ -1,13 +1,16 @@
+// 启动 tauri dev 前确认 cargo 和 rustc 可执行，且两份 Cargo 清单和 Tauri 配置均存在。
+// Before tauri dev, require runnable cargo and rustc plus both Cargo manifests and the Tauri config.
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyRustToolchainToProcessEnv, assertCargoRunnable } from "./rust-env.mjs";
+import { assertCargoRunnable } from "./rust-env.mjs";
 
 try {
   // Cursor/部分 Windows 终端拿不到 rustup 的用户 PATH；这里补上后再检查，避免 Tauri 报 cargo metadata program not found。
   // Some Cursor/Windows terminals omit rustup's user PATH; restoring it here turns Tauri's cargo metadata "program not found" into a clear check.
-  applyRustToolchainToProcessEnv();
-  console.log(`[dev] ${assertCargoRunnable()}`);
+  if (process.env.PWC_RUST_ENV_VERIFIED !== "1") {
+    console.log(`[dev] Rust toolchain: ${assertCargoRunnable(process.env)}`);
+  }
 } catch (error) {
   console.error(error.message);
   process.exit(1);

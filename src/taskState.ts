@@ -6,14 +6,20 @@ export function isVideoPath(path: string): boolean {
   return /\.(mp4|mov|mkv|avi|webm)$/i.test(path);
 }
 
+// 与 Rust chars().count() 对齐，非 BMP 字符占两个 UTF-16 码元也只计一个码点。
+// Match Rust chars().count() by counting each non-BMP character once across its two UTF-16 code units.
 export function unicodeScalarCount(value: string): number {
   return Array.from(value).length;
 }
 
+// 展示时识别两种路径分隔符，任务仍以原路径定位文件。
+// Recognize both path separators for display while tasks retain the original path.
 export function basename(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
+// 结果卡分别统计失败、已提交的媒体和独立或共享密钥，批次部分成功时仍能访问成品。
+// Track failures, committed outputs and per-file or shared keys separately so partial batches still expose their outputs.
 export function summarizeEncode(response: EncodeResponse) {
   let failedCount = 0;
   let hasOutput = false;

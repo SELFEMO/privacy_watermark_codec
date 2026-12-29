@@ -1,8 +1,11 @@
+# 主入口沿用 enableGTKAppId 对应的 com.privacywatermark.codec，统一窗口、图标和 AppStream 标识。
+# The primary launcher shares com.privacywatermark.codec with enableGTKAppId, the window class, icon and AppStream component.
 [Desktop Entry]
 Type=Application
-Name=图隐私水印编解码器
-Name[en_US]=Privacy Watermark Codec
+Name=Privacy Watermark Codec
+Name[zh_CN]=图隐私水印编解码器
 Comment=Local invisible privacy watermark encoder and decoder
+Comment[zh_CN]=在本地嵌入和提取隐形隐私水印
 Exec=/usr/bin/privacy-watermark-codec %U
 Icon=com.privacywatermark.codec
 Terminal=false

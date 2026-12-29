@@ -1,3 +1,5 @@
+//! 旧版 PWW1 以 8×8 可分离二维 DCT-II 的中频系数 (2,3) 与 (3,2) 的次序携带一位。
+//! Legacy PWW1 stores one bit in the ordering of midband coefficients (2,3) and (3,2) of a separable 8×8 DCT-II.
 use std::sync::OnceLock;
 
 use image::RgbaImage;
@@ -6,13 +8,20 @@ const BLOCK: usize = 8;
 const COEFF_A: (usize, usize) = (2, 3);
 const COEFF_B: (usize, usize) = (3, 2);
 
+/// 块须完整落在图内，横向满足 `block_x * 8 + 8 <= width`，纵向同理。
+/// Requires a complete block with `block_x * 8 + 8 <= width` and the equivalent vertical bound.
 pub fn read_bit(image: &RgbaImage, block_x: u32, block_y: u32) -> bool {
     let block = read_luma_block(image, block_x, block_y);
     let coeffs = forward_dct(&block);
     coeffs[COEFF_A.1][COEFF_A.0] >= coeffs[COEFF_B.1][COEFF_B.0]
 }
 
+/// 用于旧版兼容测试。完整块内的目标系数间距下限由有限正强度指定。
+/// For legacy compatibility tests. A finite positive strength sets the minimum target gap in a complete block.
 pub fn write_bit(image: &mut RgbaImage, block_x: u32, block_y: u32, bit: bool, strength: f32) {
+    if !strength.is_finite() || strength <= 0.0 {
+        return;
+    }
     let original_luma = read_luma_block(image, block_x, block_y);
     let mut coeffs = forward_dct(&original_luma);
     let a = coeffs[COEFF_A.1][COEFF_A.0];
@@ -32,7 +41,11 @@ pub fn write_bit(image: &mut RgbaImage, block_x: u32, block_y: u32, bit: bool, s
     apply_luma_delta(image, block_x, block_y, &original_luma, &modified_luma);
 }
 
-fn read_luma_block(image: &RgbaImage, block_x: u32, block_y: u32) -> [[f32; BLOCK]; BLOCK] {
+pub(crate) fn rgba_luma(pixel: &image::Rgba<u8>) -> f32 {
+    0.299 * pixel[0] as f32 + 0.587 * pixel[1] as f32 + 0.114 * pixel[2] as f32
+}
+
+pub(crate) fn read_luma_block(image: &RgbaImage, block_x: u32, block_y: u32) -> [[f32; BLOCK]; BLOCK] {
     let mut block = [[0_f32; BLOCK]; BLOCK];
     let start_x = block_x * BLOCK as u32;
     let start_y = block_y * BLOCK as u32;
@@ -42,16 +55,13 @@ fn read_luma_block(image: &RgbaImage, block_x: u32, block_y: u32) -> [[f32; BLOC
     for (y, row) in block.iter_mut().enumerate() {
         for (x, luma) in row.iter_mut().enumerate() {
             let pixel = image.get_pixel(start_x + x as u32, start_y + y as u32);
-            let r = pixel[0] as f32;
-            let g = pixel[1] as f32;
-            let b = pixel[2] as f32;
-            *luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            *luma = rgba_luma(pixel);
         }
     }
     block
 }
 
-fn apply_luma_delta(
+pub(crate) fn apply_luma_delta(
     image: &mut RgbaImage,
     block_x: u32,
     block_y: u32,
@@ -81,6 +91,8 @@ fn apply_luma_delta(
     }
 }
 
+// 亮度减去 128 使直流分量居中，两轴归一化因子相乘得到 0.25。
+// Subtracting 128 centers the DC level. The two axis normalization factors multiply to 0.25.
 fn forward_dct(input: &[[f32; BLOCK]; BLOCK]) -> [[f32; BLOCK]; BLOCK] {
     let transform = transform_matrix();
     let mut horizontal = [[0_f32; BLOCK]; BLOCK];
@@ -111,6 +123,8 @@ fn forward_dct(input: &[[f32; BLOCK]; BLOCK]) -> [[f32; BLOCK]; BLOCK] {
     output
 }
 
+// 逆变换使用转置基底和相同的 0.25 缩放，最后恢复亮度偏置。
+// The inverse uses transposed bases with the same 0.25 scale and restores the level shift last.
 fn inverse_dct(input: &[[f32; BLOCK]; BLOCK]) -> [[f32; BLOCK]; BLOCK] {
     let transform = transform_matrix();
     let mut vertical = [[0_f32; BLOCK]; BLOCK];
@@ -140,6 +154,8 @@ fn inverse_dct(input: &[[f32; BLOCK]; BLOCK]) -> [[f32; BLOCK]; BLOCK] {
     output
 }
 
+// 按频率和位置缓存带归一化权重的余弦基底。
+// Cache weighted cosine bases by frequency and position.
 fn transform_matrix() -> &'static [[f32; BLOCK]; BLOCK] {
     static MATRIX: OnceLock<[[f32; BLOCK]; BLOCK]> = OnceLock::new();
     MATRIX.get_or_init(|| {
@@ -157,6 +173,8 @@ fn transform_matrix() -> &'static [[f32; BLOCK]; BLOCK] {
 }
 
 #[inline]
+// 零频基底为常数，乘以 1/√2 使其与其他基底等范数。
+// Weight the constant DC basis by 1/√2 to match the other basis norms.
 fn alpha(index: usize) -> f32 {
     if index == 0 {
         1.0 / 2_f32.sqrt()
@@ -166,6 +184,8 @@ fn alpha(index: usize) -> f32 {
 }
 
 #[inline]
+// DCT-II 在半采样点求值，八点块的相角为 (2x+1)kπ/16。
+// DCT-II evaluates half samples at phase (2x+1)kπ/16 for an eight-point block.
 fn cosine(position: usize, frequency: usize) -> f32 {
     (((2 * position + 1) * frequency) as f32 * std::f32::consts::PI / 16.0).cos()
 }

@@ -1,7 +1,11 @@
+//! 汇总四个象限窗口的二维 FFT 块边缘能量谱，估计水印网格的旋转和缩放。
+//! Combines 2D FFT block-edge energy spectra from four quadrant windows to estimate watermark grid rotation and scale.
 use crate::{recovery, Result};
 use image::RgbaImage;
 use rustfft::{num_complex::Complex32, FftPlanner};
 
+/// 要求 `side > 0` 且 `values.len() == side * side`，按行再按列原地计算正向 FFT。
+/// Requires `side > 0` and `values.len() == side * side`. Computes the forward FFT in place across rows then columns.
 pub(crate) fn fft_square(values: &mut [Complex32], side: usize) -> Result<()> {
     let mut planner = FftPlanner::<f32>::new();
     let fft = planner.plan_fft_forward(side);
@@ -24,18 +28,34 @@ pub(crate) fn fft_square(values: &mut [Complex32], side: usize) -> Result<()> {
     Ok(())
 }
 
+/// 按 BT.601 的 RGB 权重计算亮度，不计透明度。
+/// Computes BT.601 luma from RGB without alpha.
 pub(crate) fn luma(image: &RgbaImage, x: u32, y: u32) -> f32 {
     let p = image.get_pixel(x, y);
     0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32
 }
 
+/// 以频谱峰生成几何候选，仍需通过头部校验。
+/// A spectral peak proposes a geometric correction pending header validation.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SpectralHint {
+    /// 逆校正角，单位为度。
+    /// Inverse correction angle in degrees.
     pub angle: f32,
+    /// 将观测周期恢复到原网格的缩放倍率。
+    /// Scale factor restoring the observed period to the original grid.
     pub scale: f32,
+    /// 在同一候选来源内比较峰强度。
+    /// Ranks peak strength within the same candidate source.
     pub score: f32,
+    /// 网格精化的初始横向频率，单位为周期每像素。
+    /// Initial horizontal frequency for grid refinement in cycles per pixel.
     qx: f32,
+    /// 网格精化的初始纵向频率，单位为周期每像素。
+    /// Initial vertical frequency for grid refinement in cycles per pixel.
     qy: f32,
+    /// 由导频提供的可选块相位偏移，单位为像素。
+    /// Optional block phase offset in pixels from pilot estimation.
     pub offset: Option<(f32, f32)>,
 }
 
@@ -52,6 +72,8 @@ impl SpectralHint {
     }
 }
 
+/// 短边不足 128 时跳过。按第 85 百分位限制强边缘，在半平面搜索每像素 0.03 至 0.48 周期。
+/// Skips images with a side below 128. Clips edge energy at the 85th percentile with a floor of one and searches a half-plane from 0.03 to 0.48 cycles per pixel.
 pub(crate) fn grid_hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
     let min_side = image.width().min(image.height()) as usize;
     if min_side < 128 {
@@ -132,8 +154,12 @@ pub(crate) fn grid_hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
             let score = spectrum[y * side + x];
             if [-1_isize, 0, 1].iter().all(|dy| {
                 [-1_isize, 0, 1].iter().all(|dx| {
-                    (*dx == 0 && *dy == 0)
-                        || score >= spectrum[index(x as isize + dx, y as isize + dy)]
+                    let neighbor = spectrum[index(x as isize + dx, y as isize + dy)];
+                    if (*dy, *dx) < (0, 0) {
+                        score > neighbor
+                    } else {
+                        score >= neighbor
+                    }
                 })
             }) {
                 // 三点抛物线把 FFT 分箱精化到亚像素频率，几何精度随后由公开头检验。
@@ -192,7 +218,7 @@ pub(crate) fn grid_hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
     for hint in hints {
         if !unique
             .iter()
-            .any(|old| (old.angle - hint.angle).abs() < 0.3)
+            .any(|old| ((old.angle - hint.angle + 45.0).rem_euclid(90.0) - 45.0).abs() < 0.3)
         {
             unique.push(hint);
         }
@@ -201,6 +227,8 @@ pub(crate) fn grid_hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
         }
     }
     let mut samples = Vec::new();
+    // 固定种子的线性同余序列仅用于复现采样位置，不用于生成密钥。
+    // The fixed-seed linear congruential sequence reproduces sample positions and has no cryptographic role.
     let mut seed = 17_u64;
     for _ in 0..49152 {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -237,6 +265,9 @@ pub(crate) fn grid_hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
             let mut best = (power(qx, qy), qx, qy);
             for dx in [-1.0, 0.0, 1.0] {
                 for dy in [-1.0, 0.0, 1.0] {
+                    if dx == 0.0 && dy == 0.0 {
+                        continue;
+                    }
                     let x = qx + dx * step;
                     let y = qy + dy * step;
                     let value = power(x, y);
@@ -252,6 +283,8 @@ pub(crate) fn grid_hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
         hint.angle = -((qy.atan2(qx).to_degrees() + 45.0).rem_euclid(90.0) - 45.0);
         hint.scale = qx.hypot(qy) * 8.0;
     }
+    // 诊断只记录几何候选与评分，不输出像素或载荷。
+    // Diagnostics report geometric hints and scores without pixels or payloads.
     if std::env::var_os("PWC_GEOMETRY_DIAGNOSTICS").is_some() {
         eprintln!("spectral hints: {unique:?}");
     }

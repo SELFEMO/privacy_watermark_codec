@@ -1,3 +1,7 @@
+//! BCH(31,16) 生成多项式为 0x8faf，最小距离 7，最多纠正三位错误。
+//! BCH(31,16) uses generator 0x8faf and minimum distance 7 to correct up to three errors.
+//! 每码字中错误数 e 和擦除数 s 满足 `2e + s <= 6` 时可唯一纠正。
+//! Unique correction holds when errors e and erasures s satisfy `2e + s <= 6` per codeword.
 use std::{collections::HashMap, sync::OnceLock};
 
 const CODEWORD_BITS: usize = 31;
@@ -7,12 +11,16 @@ const GENERATOR: u32 = 0x8faf;
 const ERROR_CORRECTION_LIMIT: usize = 3;
 const ERASURE_LIMIT: usize = 6;
 
+/// 记录恢复的字节及发生纠错或擦除重建的码字数。
+/// Holds recovered bytes and the number of corrected or reconstructed codewords.
 #[derive(Debug, Clone)]
 pub struct DecodeOutcome {
     pub bytes: Vec<u8>,
     pub corrected_codewords: usize,
 }
 
+/// 每两字节组成一个高字节在前的数据字，奇数长度时末尾补零。
+/// Packs pairs high byte first and pads an odd final byte with a zero low byte.
 pub fn encode_bytes(input: &[u8]) -> Vec<bool> {
     let mut bits = Vec::with_capacity(encoded_bit_len(input.len()));
     for pair in input.chunks(2) {
@@ -23,32 +31,38 @@ pub fn encode_bytes(input: &[u8]) -> Vec<bool> {
     bits
 }
 
+/// 按目标字节数剔除填充，逐码字检查取消状态。
+/// Drops padding according to the requested byte count and checks cancellation per word.
 pub fn decode_bits(bits: &[bool], output_len: usize) -> Option<DecodeOutcome> {
-    decode_bits_with_erasures(bits, &vec![false; bits.len()], output_len)
+    const NO_ERASURES: [bool; CODEWORD_BITS] = [false; CODEWORD_BITS];
+    decode_chunks(bits, std::iter::repeat(NO_ERASURES.as_slice()), output_len)
 }
 
+/// 擦除掩码为真表示该位未知。输入不足、不可纠正或中止时返回空值。
+/// True marks an unknown bit. Short input, uncorrectable words or interruption yield None.
 pub fn decode_bits_with_erasures(
     bits: &[bool],
     erasures: &[bool],
     output_len: usize,
 ) -> Option<DecodeOutcome> {
-    let required_bits = encoded_bit_len(output_len);
-    if bits.len() < required_bits || erasures.len() < required_bits {
-        return None;
-    }
+    decode_chunks(bits, erasures.chunks_exact(CODEWORD_BITS), output_len)
+}
 
+fn decode_chunks<'a>(
+    bits: &[bool],
+    mut erasures: impl Iterator<Item = &'a [bool]>,
+    output_len: usize,
+) -> Option<DecodeOutcome> {
+    let bits = bits.get(..checked_encoded_bit_len(output_len)?)?;
     let mut bytes = Vec::with_capacity(output_len);
     let mut corrected_codewords = 0_usize;
-    for (bit_chunk, erasure_chunk) in bits[..required_bits]
-        .chunks_exact(CODEWORD_BITS)
-        .zip(erasures[..required_bits].chunks_exact(CODEWORD_BITS))
-    {
+    for bit_chunk in bits.chunks_exact(CODEWORD_BITS) {
         // 按码字检查停止状态，使大型正文纠错也服从同一次请求的截止时间和取消信号。
         // Check each codeword so correction of a large payload obeys the same request deadline and cancellation signal.
         if crate::recovery::stopped() {
             return None;
         }
-        let (word, changed) = decode_codeword(bit_chunk, erasure_chunk)?;
+        let (word, changed) = decode_codeword(bit_chunk, erasures.next()?)?;
         corrected_codewords += usize::from(changed);
         let data = (word >> PARITY_BITS) as u16;
         bytes.push((data >> 8) as u8);
@@ -62,8 +76,14 @@ pub fn decode_bits_with_erasures(
     })
 }
 
+/// 每两个字节含填充占 31 位，超出机器字长时饱和。
+/// Each padded pair occupies 31 bits. Overflow saturates.
 pub fn encoded_bit_len(byte_len: usize) -> usize {
-    ((byte_len + 1) / 2) * CODEWORD_BITS
+    byte_len.div_ceil(2).saturating_mul(CODEWORD_BITS)
+}
+
+fn checked_encoded_bit_len(byte_len: usize) -> Option<usize> {
+    byte_len.div_ceil(2).checked_mul(CODEWORD_BITS)
 }
 
 pub(crate) fn erasure_candidates(
@@ -73,7 +93,9 @@ pub(crate) fn erasure_candidates(
     output_len: usize,
 ) -> Vec<DecodeOutcome> {
     static CODEBOOK: OnceLock<Vec<u32>> = OnceLock::new();
-    let count = encoded_bit_len(output_len);
+    let Some(count) = checked_encoded_bit_len(output_len) else {
+        return Vec::new();
+    };
     if bits.len() < count || observed.len() < count || reliability.len() < count || output_len > 512
     {
         return Vec::new();
@@ -87,8 +109,8 @@ pub(crate) fn erasure_candidates(
     // 超过唯一擦除纠正界限时按软置信度保留有限候选，最终必须通过载荷 CRC 和 AEAD，不能把歧义列表当成已解出的正文。
     // Beyond unique erasure correction, retain a bounded confidence-ranked list; payload CRC and AEAD must resolve it before any text is accepted.
     for (word_index, (word_bits, word_observed)) in bits[..count]
-        .chunks_exact(31)
-        .zip(observed[..count].chunks_exact(31))
+        .chunks_exact(CODEWORD_BITS)
+        .zip(observed[..count].chunks_exact(CODEWORD_BITS))
         .enumerate()
     {
         if crate::recovery::stopped() {
@@ -100,23 +122,25 @@ pub(crate) fn erasure_candidates(
         let mask = word_observed
             .iter()
             .fold(0_u32, |word, bit| (word << 1) | u32::from(*bit));
-        let erasures: Vec<_> = word_observed.iter().map(|value| !value).collect();
+        let erasures: [bool; CODEWORD_BITS] = std::array::from_fn(|i| !word_observed[i]);
         let mut choices = Vec::new();
         if let Some((word, _)) = decode_codeword(word_bits, &erasures) {
-            choices.push(((word >> 15) as u16, 0.0));
+            choices.push(((word >> PARITY_BITS) as u16, 0.0));
         } else {
-            if mask.count_ones() < 16 {
+            if mask.count_ones() < DATA_BITS as u32 {
                 return Vec::new();
             }
             for (data, &word) in book.iter().enumerate() {
                 let mut changed = (word ^ received) & mask;
-                if changed.count_ones() > 3 {
+                if changed.count_ones() > ERROR_CORRECTION_LIMIT as u32 {
                     continue;
                 }
                 let mut cost = 0.0;
                 while changed != 0 {
                     let position = changed.trailing_zeros() as usize;
-                    cost += reliability[word_index * 31 + 30 - position].max(0.02);
+                    // 最低位起算的位置 p 对应流内第 30−p 位。翻转高置信位的代价更大。
+                    // Bit p from the low end maps to stream index 30−p. Flipping a confident bit costs more.
+                    cost += reliability[(word_index + 1) * CODEWORD_BITS - 1 - position].max(0.02);
                     changed &= changed - 1;
                 }
                 choices.push((data as u16, cost));
@@ -142,8 +166,8 @@ pub(crate) fn erasure_candidates(
         paths = next;
     }
     let corrected = observed[..count]
-        .chunks(31)
-        .zip(bits[..count].chunks(31))
+        .chunks_exact(CODEWORD_BITS)
+        .zip(bits[..count].chunks_exact(CODEWORD_BITS))
         .filter(|(seen, values)| {
             seen.iter().any(|value| !*value)
                 || polynomial_mod(
@@ -169,15 +193,20 @@ fn decode_codeword(bits: &[bool], erasures: &[bool]) -> Option<(u32, bool)> {
     let received = bits
         .iter()
         .fold(0_u32, |value, bit| (value << 1) | u32::from(*bit));
-    let positions: Vec<usize> = erasures
-        .iter()
-        .enumerate()
-        .filter_map(|(index, erased)| erased.then_some(CODEWORD_BITS - 1 - index))
-        .collect();
-    if positions.len() > ERASURE_LIMIT {
-        return None;
+    let mut positions = [0_usize; ERASURE_LIMIT];
+    let mut count = 0;
+    let mut observed_mask = (1_u32 << CODEWORD_BITS) - 1;
+    for (index, erased) in erasures.iter().enumerate() {
+        if *erased {
+            // 输入最高位在前，移位掩码从最低位编号。
+            // Input arrives most significant bit first while masks count from the low bit.
+            let position = CODEWORD_BITS - 1 - index;
+            *positions.get_mut(count)? = position;
+            observed_mask &= !(1_u32 << position);
+            count += 1;
+        }
     }
-
+    let positions = &positions[..count];
     let assignments = 1_usize << positions.len();
     let mut best: Option<(u32, usize)> = None;
     for assignment in 0..assignments {
@@ -201,11 +230,6 @@ fn decode_codeword(bits: &[bool], erasures: &[bool]) -> Option<(u32, bool)> {
         if polynomial_mod(corrected) != 0 {
             continue;
         }
-        let observed_mask = positions
-            .iter()
-            .fold((1_u32 << CODEWORD_BITS) - 1, |mask, position| {
-                mask & !(1_u32 << position)
-            });
         let observed_changes = ((corrected ^ received) & observed_mask).count_ones() as usize;
         if observed_changes > ERROR_CORRECTION_LIMIT
             || observed_changes * 2 + positions.len() > ERROR_CORRECTION_LIMIT * 2
@@ -236,6 +260,8 @@ fn push_codeword_bits(word: u32, bits: &mut Vec<bool>) {
     }
 }
 
+// 按错误重量从 1 到 3 枚举掩码，用伴随式索引纠正模式。
+// Enumerate masks of weights 1 through 3 to index corrections by syndrome.
 fn syndrome_table() -> &'static HashMap<u32, u32> {
     static TABLE: OnceLock<HashMap<u32, u32>> = OnceLock::new();
     TABLE.get_or_init(|| {
@@ -262,6 +288,8 @@ where
     }
 }
 
+// 在 GF(2) 上逐次异或消去最高项，剩余 15 位即余式。
+// XOR cancels leading terms over GF(2), leaving a 15-bit remainder.
 fn polynomial_mod(mut value: u32) -> u32 {
     for shift in (PARITY_BITS..CODEWORD_BITS).rev() {
         if ((value >> shift) & 1) == 1 {

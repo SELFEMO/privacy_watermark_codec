@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
+# 用 e6372d29 修复 Ubuntu GTK 3.24.52-0ubuntu1 的无障碍崩溃，重建前核对源码和补丁的 SHA-256 及 .dsc 的 GPG 签名。
+# Rebuild Ubuntu GTK 3.24.52-0ubuntu1 with e6372d29 for the accessibility crash. Check source and patch SHA-256 values and the GPG signature on the .dsc first.
 set -euo pipefail
 
-output=$1
+output="$(realpath -m "$1")"
 signer="$(realpath "$(dirname "$0")/gtk-3.24.52-0ubuntu1.asc")"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -9,9 +11,9 @@ cd "$work"
 
 archive=https://mirrors.tuna.tsinghua.edu.cn/ubuntu/pool/main/g/gtk+3.0
 for file in gtk+3.0_3.24.52.orig.tar.xz gtk+3.0_3.24.52-0ubuntu1.{debian.tar.xz,dsc}; do
-  curl -fsSLO "$archive/$file"
+  curl --proto '=https' --proto-redir '=https' -fsSLO "$archive/$file"
 done
-curl -fsSL https://github.com/GNOME/gtk/commit/e6372d2923d04bb2bdc88fa526ca57704ca2664a.diff -o gtk-a11y.diff
+curl --proto '=https' --proto-redir '=https' -fsSL https://github.com/GNOME/gtk/commit/e6372d2923d04bb2bdc88fa526ca57704ca2664a.diff -o gtk-a11y.diff
 sha256sum -c <<'SHA256'
 80931fa472a77b9a164f6740e3c0b444fac6770054632d35a7ff9d679e5e7b9f  gtk+3.0_3.24.52.orig.tar.xz
 f8ad3b251e5b17c2579f5ea5eda842c8f18e258a09dc2974c6f459d4eafd3d39  gtk+3.0_3.24.52-0ubuntu1.debian.tar.xz
@@ -21,6 +23,8 @@ SHA256
 dpkg-source --require-valid-signature --no-vendor-certs --signer-certs="$signer" -x gtk+3.0_3.24.52-0ubuntu1.dsc gtk
 patch -d gtk -p1 --fuzz=0 < gtk-a11y.diff
 
+# 把 Meson、sassc 等解包到临时目录，用 Meson 和 Ninja 构建 libgtk-3.so.0，交付前移除构建环境的 RPATH。
+# Unpack Meson, sassc and dependencies into temporary storage. Build libgtk-3.so.0 with Meson and Ninja and strip the build RPATH before packaging.
 apt-get download meson sassc libsass1 libxml2-utils
 for package in *.deb; do dpkg-deb -x "$package" tools; done
 export PATH="$work/tools/usr/bin:/usr/bin:/bin"

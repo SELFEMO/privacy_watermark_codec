@@ -1,104 +1,5 @@
-!macro PWC_PICK_NON_SYSTEM_INSTALL_DIR
-  StrCpy $R0 "$INSTDIR" 3
-  StrCmp $R0 "C:\" 0 pwc_done
-
-  ; 中文：如果默认路径落在系统盘，就按 D-Z 顺序选择第一个可用盘符，减少用户数据进入系统盘的概率。
-  ; English: If the default path is on the system drive, pick the first available D-Z drive to reduce system-drive data usage.
-  IfFileExists "D:\*.*" 0 pwc_try_e
-    StrCpy $INSTDIR "D:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_e:
-  IfFileExists "E:\*.*" 0 pwc_try_f
-    StrCpy $INSTDIR "E:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_f:
-  IfFileExists "F:\*.*" 0 pwc_try_g
-    StrCpy $INSTDIR "F:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_g:
-  IfFileExists "G:\*.*" 0 pwc_try_h
-    StrCpy $INSTDIR "G:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_h:
-  IfFileExists "H:\*.*" 0 pwc_try_i
-    StrCpy $INSTDIR "H:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_i:
-  IfFileExists "I:\*.*" 0 pwc_try_j
-    StrCpy $INSTDIR "I:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_j:
-  IfFileExists "J:\*.*" 0 pwc_try_k
-    StrCpy $INSTDIR "J:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_k:
-  IfFileExists "K:\*.*" 0 pwc_try_l
-    StrCpy $INSTDIR "K:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_l:
-  IfFileExists "L:\*.*" 0 pwc_try_m
-    StrCpy $INSTDIR "L:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_m:
-  IfFileExists "M:\*.*" 0 pwc_try_n
-    StrCpy $INSTDIR "M:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_n:
-  IfFileExists "N:\*.*" 0 pwc_try_o
-    StrCpy $INSTDIR "N:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_o:
-  IfFileExists "O:\*.*" 0 pwc_try_p
-    StrCpy $INSTDIR "O:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_p:
-  IfFileExists "P:\*.*" 0 pwc_try_q
-    StrCpy $INSTDIR "P:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_q:
-  IfFileExists "Q:\*.*" 0 pwc_try_r
-    StrCpy $INSTDIR "Q:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_r:
-  IfFileExists "R:\*.*" 0 pwc_try_s
-    StrCpy $INSTDIR "R:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_s:
-  IfFileExists "S:\*.*" 0 pwc_try_t
-    StrCpy $INSTDIR "S:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_t:
-  IfFileExists "T:\*.*" 0 pwc_try_u
-    StrCpy $INSTDIR "T:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_u:
-  IfFileExists "U:\*.*" 0 pwc_try_v
-    StrCpy $INSTDIR "U:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_v:
-  IfFileExists "V:\*.*" 0 pwc_try_w
-    StrCpy $INSTDIR "V:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_w:
-  IfFileExists "W:\*.*" 0 pwc_try_x
-    StrCpy $INSTDIR "W:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_x:
-  IfFileExists "X:\*.*" 0 pwc_try_y
-    StrCpy $INSTDIR "X:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_y:
-  IfFileExists "Y:\*.*" 0 pwc_try_z
-    StrCpy $INSTDIR "Y:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-  pwc_try_z:
-  IfFileExists "Z:\*.*" 0 pwc_done
-    StrCpy $INSTDIR "Z:\Applications\PrivacyWatermarkCodec"
-    Goto pwc_done
-
-  pwc_done:
-!macroend
-
+; 在 HKCU 的 Software\Classes\SystemFileAssociations\image 下注册当前用户的级联菜单，MultiSelectModel=Player 表示支持多选。
+; Register a per-user cascading menu under HKCU\Software\Classes\SystemFileAssociations\image. MultiSelectModel=Player signals support for multiple selections.
 !macro PWC_REGISTER_IMAGE_CONTEXT_MENU
   SetRegView 64
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\image\shell\PrivacyWatermarkCodec" "MUIVerb" "Privacy Watermark Codec"
@@ -120,15 +21,20 @@
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\image\shell\PrivacyWatermarkCodec\shell\scan" "Icon" "$INSTDIR\privacy-watermark-codec.exe,0"
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\image\shell\PrivacyWatermarkCodec\shell\scan" "MultiSelectModel" "Player"
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\image\shell\PrivacyWatermarkCodec\shell\scan\command" "" '"$INSTDIR\privacy-watermark-codec.exe" --pwc-action scan --files "%1"'
+  SetRegView lastused
 !macroend
 
+; 卸载时只移除此应用的菜单子树，保留其他图像操作。
+; Remove only this application’s menu subtree during uninstall, preserving other image actions.
 !macro PWC_UNREGISTER_IMAGE_CONTEXT_MENU
   SetRegView 64
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\image\shell\PrivacyWatermarkCodec"
+  SetRegView lastused
 !macroend
 
+; 沿用当前用户的安装路径（默认位于 %LOCALAPPDATA%），卸载或升级时保留数据目录。
+; Keep the current user’s install path (under %LOCALAPPDATA% by default) and preserve data during uninstall or upgrade.
 !macro NSIS_HOOK_PREINSTALL
-  !insertmacro PWC_PICK_NON_SYSTEM_INSTALL_DIR
   CreateDirectory "$INSTDIR\PrivacyWatermarkCodecData"
 !macroend
 
@@ -138,5 +44,4 @@
 
 !macro NSIS_HOOK_POSTUNINSTALL
   !insertmacro PWC_UNREGISTER_IMAGE_CONTEXT_MENU
-  RMDir /r "$INSTDIR\PrivacyWatermarkCodecData"
 !macroend

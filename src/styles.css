@@ -1,5 +1,4 @@
 :root {
-  --ui-scale: 1;
   --shell-max-width: 1720px;
   --shell-gap-x: clamp(16px, 4vw, 56px);
   --shell-gap-y: clamp(16px, 2.5vh, 24px);
@@ -645,6 +644,7 @@ footer { display: flex; flex: 0 0 auto; margin-top: 12px; color: var(--text-mute
 :root[data-density="compact"] .key-card { min-height: 64px; }
 :root[data-density="compact"] .detection-list p { max-height: 76px; }
 
+/* 按 --mac-zoom 反算左侧留白，避开尺寸固定的 macOS 窗口按钮。 / Divide the left inset by --mac-zoom to clear the fixed-size macOS window controls. */
 .shell.macos {
   --header-top: calc(34px / var(--mac-zoom) - 20px);
 }
@@ -757,7 +757,6 @@ footer { display: flex; flex: 0 0 auto; margin-top: 12px; color: var(--text-mute
   color: var(--text-main);
   font-size: var(--font-sm);
   box-shadow: 0 8px 24px rgba(0, 0, 0, .24);
-  animation: context-toast-in .18s ease-out;
 }
 .context-toast-enter-active,
 .context-toast-leave-active {
@@ -781,10 +780,6 @@ footer { display: flex; flex: 0 0 auto; margin-top: 12px; color: var(--text-mute
   background: rgba(121, 148, 184, 0.18);
   color: #dce9f7;
   cursor: pointer;
-}
-@keyframes context-toast-in {
-  from { opacity: 0; transform: translateY(-6px) scale(.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @media (max-width: 760px) {
   .context-banner {
@@ -1086,22 +1081,22 @@ footer { display: flex; flex: 0 0 auto; margin-top: 12px; color: var(--text-mute
   .recovery-hint { display: none; }
 }
 
+/* 终态优先显示单行摘要，窄屏可换行。平铺选择器兼容不支持 CSS 嵌套的 WebKitGTK。 / Terminal summaries share one row when space allows. Flat selectors also work in WebKitGTK without CSS nesting. */
 .global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 16px;
   padding-block: 8px;
-
-  & .progress-card { display: contents; }
-  & .progress-top { display: flex; order: 1; margin-left: auto; }
-  & .progress-top strong { display: none; }
-  & .progress-phase, & .progress-meta, & .progress-description { margin: 0; }
-  & .progress-meta { min-width: 0; }
-  & .progress-track { order: 2; flex-basis: 100%; margin: 0; height: 4px; }
-  & .progress-fill { transition: none; }
-  & .progress-description, & .progress-details { order: 3; flex-basis: 100%; overflow-wrap: anywhere; }
 }
+.global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) .progress-card { display: contents; }
+.global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) .progress-top { display: flex; order: 1; margin-left: auto; }
+.global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) .progress-top strong { display: none; }
+.global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) .progress-phase, .global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) .progress-meta, .global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) .progress-description { margin: 0; }
+.global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) .progress-meta { min-width: 0; }
+.global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) .progress-track { order: 2; flex-basis: 100%; margin: 0; height: 4px; }
+.global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) .progress-fill { transition: none; }
+.global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) .progress-description, .global-task-bar:has(> .progress-card:is(.completed, .completed_with_errors, .cancelled, .failed)) .progress-details { order: 3; flex-basis: 100%; overflow-wrap: anywhere; }
 .progress-card.completed_with_errors .progress-fill { background: #edbd72; }
 .progress-card.failed .progress-fill { background: #f194a6; }
 .progress-card.cancelled .progress-fill { background: var(--text-soft); }

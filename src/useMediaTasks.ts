@@ -3,10 +3,10 @@ import * as ipc from "./ipc";
 import type { Translator } from "./messages";
 import { clampFailurePercent, outcomeLabel } from "./progressDisplay";
 import {
-  decodeCountDelta, decodeEventSlot, decodeFullySucceeded, decodePartiallyRecovered,
+  decodeCountDelta, decodeEventSlot, decodePartiallyRecovered,
   summarizeDecode, summarizeEncode, unicodeScalarCount, type DecodeResult, type EncodeResult,
 } from "./taskState";
-import type { DecodeItemEvent, DecodeRequest, MediaForms, ScanResponse, TaskProgressEvent, TaskProgressKind } from "./types";
+import type { DecodeItemEvent, DecodeRequest, DecodeResponse, MediaForms, ScanResponse, TaskDisplayProgress, TaskProgressEvent, TaskProgressKind } from "./types";
 
 export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
   const { encode, decode, scan } = forms;
@@ -16,6 +16,8 @@ export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
   const errorMessage = ref("");
   const quitAfterTask = shallowRef<(() => void) | null>(null);
   const inputLocked = computed(() => busy.value || importing.value);
+  // 随机密钥必须随成品导出。自定义口令模式 C 至少需要 12 个码点，可选择是否另存 .key。
+  // Random keys must be exported with the output. Mode C requires at least 12 code points and makes the .key file optional.
   const writeKeyFile = computed({
     get: () => encode.keyMode !== "custom" || encode.customWriteKeyFile,
     set: (value: boolean) => { encode.customWriteKeyFile = value; },
@@ -38,12 +40,13 @@ export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
   let activeTaskId = "";
   const activeTaskKind = ref<TaskProgressKind | null>(null);
   const deepRecoveryRunning = ref(false);
-  const taskProgress = shallowRef<TaskProgressEvent | null>(null);
+  const taskProgress = shallowRef<TaskDisplayProgress | null>(null);
   const taskElapsedSeconds = ref(0);
   let taskClock: number | undefined;
   let pendingProgress: TaskProgressEvent | undefined;
   let progressAnimationFrame: number | undefined;
   let eventListenersReady: Promise<void> = Promise.resolve();
+  let disposed = false;
   let unlistenTaskProgress: (() => void) | undefined;
   let unlistenDecodeItem: (() => void) | undefined;
 
@@ -90,6 +93,8 @@ export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
     quitAfterTask.value?.();
   }
 
+  // 同一 taskId 关联命令、进度、逐项结果和取消请求，让前一任务迟到的事件失效。
+  // One taskId ties the command to progress, item events and cancellation, excluding late events from previous tasks.
   function beginTaskProgress(task: TaskProgressKind, total: number): string {
     clearTaskTimers();
     const taskId = `${task}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -134,6 +139,8 @@ export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
     };
   }
 
+  // 排队到下一绘制帧时，原任务可能已结束。写入界面前再次核对事件归属。
+  // A task can finish before the next animation frame. Check ownership again before updating the view.
   function flushProgress() {
     progressAnimationFrame = undefined;
     const incoming = pendingProgress;
@@ -147,8 +154,11 @@ export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
 
   function acceptTaskProgress(progress: TaskProgressEvent) {
     if (!busy.value || progress.taskId !== activeTaskId || progress.task !== activeTaskKind.value) return;
-    // 同一绘制帧只应用最新进度，避免候选评分的密集事件反复触发整页计算；终态则立即显示。
-    // Only the latest progress in a paint frame is applied, avoiding repeated page work from dense candidate events; terminal states are displayed immediately.
+    // 取消终态可能先于命令响应到达，期间迟到的进度不能覆盖它。
+    // The cancellation event may precede the command response. Ignore updates in that interval.
+    if (taskProgress.value?.outcome === "cancelled") return;
+    // 每个动画帧只呈现最新的运行进度。终态取消待绘制回调并立即刷新。
+    // Coalesce running updates per animation frame. A terminal event cancels the pending callback and renders immediately.
     pendingProgress = progress;
     if (progress.outcome && progress.outcome !== "running") {
       if (progressAnimationFrame !== undefined) window.cancelAnimationFrame(progressAnimationFrame);
@@ -214,7 +224,17 @@ export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
       // 响应的取消标志覆盖事件顺序，清单失败也必须显示为非全成功。
       // The response cancellation flag handles event ordering; a manifest failure also prevents a full-success status.
       if (result.cancelled && taskProgress.value) {
-        taskProgress.value = { ...taskProgress.value, phase: "cancelled", outcome: "cancelled", message: t.value("progressCancelled") };
+        const progress = taskProgress.value;
+        taskProgress.value = {
+          ...progress,
+          phase: "cancelled",
+          outcome: "cancelled",
+          message: t.value("progressCancelled"),
+          percent: clampFailurePercent(progress.percent, progress.percent, "cancelled"),
+          unitCurrent: undefined,
+          unitTotal: undefined,
+          unitLabel: undefined,
+        };
       } else {
         completeTaskProgress(result.items.length, result.failedCount, Boolean(result.manifestError));
       }
@@ -250,20 +270,51 @@ export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
     };
   }
 
+  function finishDecode(taskId: string, { items, cancelled }: DecodeResponse) {
+    if (activeTaskId !== taskId) return;
+    const result = summarizeDecode(items);
+    // 批量响应补齐漏收的事件。单项重试取消且未返回结果时，保留原槽位。
+    // Reconcile the batch snapshot with streamed events. A cancelled retry with no item leaves its original slot intact.
+    if (deepRecoveryRunning.value) {
+      if (items[0]) mergeStreamingDecodeItem({ taskId, current: 1, total: 1, item: items[0] });
+    } else {
+      decodeResult.value = result;
+    }
+    const failed = result.completed - result.succeeded;
+    if (!cancelled) {
+      completeTaskProgress(result.completed, failed);
+      return;
+    }
+    const total = decodeTaskPaths.length;
+    taskProgress.value = {
+      taskId,
+      task: "decode",
+      phase: "cancelled",
+      outcome: "cancelled",
+      message: t.value("progressCancelled"),
+      current: result.completed,
+      total,
+      percent: clampFailurePercent(taskProgress.value?.percent, result.completed / total * 100, "cancelled"),
+      filesSucceeded: result.succeeded,
+      filesFailed: failed,
+    };
+  }
+
   async function retryDeepRecovery(index: number) {
     const item = decodeResult.value?.items[index];
     if (!item || inputLocked.value || !hasDecodeCredentials.value) return;
     busy.value = true;
     errorMessage.value = "";
     deepRecoveryRunning.value = true;
+    // 深入重试只有一项，事件序号 1 映射回原批次的 index，其他结果保持原位。
+    // Deep recovery sends one item. Map event number 1 back to the original batch index and leave other results in place.
     decodeTaskSlots = [index];
     decodeTaskPaths = [item.inputPath];
     await eventListenersReady;
     const taskId = beginTaskProgress("decode", 1);
     try {
-      const { items } = await ipc.decodeMedia({ ...decodeRequest(decodeTaskPaths, taskId), recoveryMode: "deep" });
-      if (items[0]) mergeStreamingDecodeItem({ taskId, current: 1, total: 1, item: items[0] });
-      completeTaskProgress(1, items.length === 1 && decodeFullySucceeded(items[0]) ? 0 : 1);
+      const response = await ipc.decodeMedia({ ...decodeRequest(decodeTaskPaths, taskId), recoveryMode: "deep" });
+      finishDecode(taskId, response);
     } catch (error) {
       handleTaskError(error);
     } finally {
@@ -282,13 +333,8 @@ export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
     await eventListenersReady;
     const taskId = beginTaskProgress("decode", decodeTaskPaths.length);
     try {
-      const { items } = await ipc.decodeMedia(decodeRequest(decodeTaskPaths, taskId));
-      if (activeTaskId !== taskId) return;
-      // 最终响应作为权威快照覆盖流式列表，是为了补齐极端情况下漏到前端的事件，同时保持后端输入顺序。
-      // The final response replaces the streamed list as an authoritative snapshot, recovering any event missed by the frontend while preserving backend input order.
-      const result = summarizeDecode(items);
-      decodeResult.value = result;
-      completeTaskProgress(result.completed, result.completed - result.succeeded);
+      const response = await ipc.decodeMedia(decodeRequest(decodeTaskPaths, taskId));
+      finishDecode(taskId, response);
     } catch (error) {
       handleTaskError(error);
     } finally {
@@ -319,7 +365,7 @@ export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
           message: t.value("progressCancelled"),
           current: items.length,
           total,
-          percent: clampFailurePercent(undefined, items.length / total * 100, "cancelled"),
+          percent: clampFailurePercent(taskProgress.value?.percent, items.length / total * 100, "cancelled"),
           filesSucceeded: items.length - failed,
           filesFailed: failed,
         };
@@ -335,8 +381,14 @@ export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
 
   onMounted(() => {
     eventListenersReady = Promise.all([
-      ipc.onDecodeItem(mergeStreamingDecodeItem).then((unlisten) => { unlistenDecodeItem = unlisten; }),
-      ipc.onTaskProgress(acceptTaskProgress).then((unlisten) => { unlistenTaskProgress = unlisten; }),
+      ipc.onDecodeItem(mergeStreamingDecodeItem).then((unlisten) => {
+        if (disposed) unlisten();
+        else unlistenDecodeItem = unlisten;
+      }),
+      ipc.onTaskProgress(acceptTaskProgress).then((unlisten) => {
+        if (disposed) unlisten();
+        else unlistenTaskProgress = unlisten;
+      }),
     ]).then(() => undefined).catch(() => {
       // 实时事件不可用时仍允许命令返回最终结果，避免监听注册失败把任务永久锁在准备状态。
       // Final command results remain available if live events fail, preventing listener registration from locking tasks in preparation forever.
@@ -344,6 +396,7 @@ export function useMediaTasks(forms: MediaForms, t: ComputedRef<Translator>) {
   });
 
   onBeforeUnmount(() => {
+    disposed = true;
     clearTaskTimers();
     unlistenTaskProgress?.();
     unlistenDecodeItem?.();

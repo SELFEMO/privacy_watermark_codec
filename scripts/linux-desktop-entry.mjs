@@ -4,9 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -57,6 +55,8 @@ function main() {
   throw new Error(`Unsupported Linux desktop entry action: ${action}`);
 }
 
+// 先恢复上次会话，再保存全部入口和图标的快照，最后写入开发副本。
+// Restore the previous session and save a snapshot of all launchers and icons before installing development copies.
 function ensureDevDesktopEntry() {
   cleanupDevDesktopEntry({ removeKnownStaleEntries: false, quiet: true });
 
@@ -66,6 +66,7 @@ function ensureDevDesktopEntry() {
   const desktopFiles = desktopFileTargets();
   const iconFiles = iconFileTargets();
   const state = createState([...desktopFiles.map((entry) => entry.path), ...iconFiles.map((entry) => entry.path)]);
+  writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`, { flush: true });
 
   for (const entry of desktopFiles) {
     writeFileSync(entry.path, entry.content);
@@ -75,11 +76,12 @@ function ensureDevDesktopEntry() {
     copyFileSync(entry.source, entry.path);
   }
 
-  writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`);
   refreshDesktopCaches();
   console.log(`Ensured temporary Linux desktop entry for ${appId}.`);
 }
 
+// 退出时先还原原件，再将这些路径排除在旧开发文件清理范围之外。
+// Restore originals on exit and exclude their paths from stale development file cleanup.
 function cleanupDevDesktopEntry({ removeKnownStaleEntries, quiet }) {
   const state = readState();
   const protectedDesktopPaths = new Set();
@@ -101,13 +103,11 @@ function cleanupDevDesktopEntry({ removeKnownStaleEntries, quiet }) {
   }
 
   if (removeKnownStaleEntries) {
-    removeKnownStaleDesktopFiles(protectedDesktopPaths);
-    removeKnownLocalIcons(protectedIconPaths);
-    const staleFavoriteIds = new Set([`${appId}.desktop`, `${legacyAppId}.desktop`, "Privacy Watermark Codec.desktop"]);
-    for (const protectedPath of protectedDesktopPaths) {
-      staleFavoriteIds.delete(protectedPath.split("/").pop());
+    const removed = removeKnownStaleDesktopFiles(protectedDesktopPaths);
+    if (removed.size) {
+      removeKnownLocalIcons(protectedIconPaths, removed);
+      cleanupGnomeFavorites(removed);
     }
-    cleanupGnomeFavorites(staleFavoriteIds);
   }
 
   refreshDesktopCaches();
@@ -120,16 +120,16 @@ function desktopFileTargets() {
   return [
     {
       path: join(applicationsDir, `${appId}.desktop`),
-      content: desktopEntryContent({ id: appId, startupWmClass: appId, noDisplay: false }),
+      content: desktopEntryContent({ startupWmClass: appId, noDisplay: false }),
     },
     {
       path: join(applicationsDir, `${legacyAppId}.desktop`),
-      content: desktopEntryContent({ id: legacyAppId, startupWmClass: legacyAppId, noDisplay: true }),
+      content: desktopEntryContent({ startupWmClass: legacyAppId, noDisplay: true }),
     },
   ];
 }
 
-function desktopEntryContent({ id, startupWmClass, noDisplay }) {
+function desktopEntryContent({ startupWmClass, noDisplay }) {
   const executable = process.env.PWC_DEV_EXECUTABLE || join(projectRoot, "target", "debug", binaryName);
   const lines = [
     "[Desktop Entry]",
@@ -168,6 +168,8 @@ function iconFileTargets() {
   return targets;
 }
 
+// 快照用 existed 区分原本缺失的文件，以 Base64 保存原始字节，兼容文本入口与二进制图标。
+// Use existed to distinguish absent files and Base64 to preserve the original bytes of both text launchers and binary icons.
 function createState(paths) {
   const entries = [];
   for (const path of paths) {
@@ -188,13 +190,20 @@ function createState(paths) {
   };
 }
 
+// 仅接受规范化后位于应用入口或图标目录内的路径，恢复原件并移除原先不存在的文件。
+// Require normalized paths under the launcher or icon directory, restoring originals and removing files previously absent.
 function restoreState(state) {
+  const roots = [resolve(applicationsDir) + "/", resolve(iconsRoot) + "/"];
   for (const entry of state.entries || []) {
+    const path = resolve(entry.path);
+    if (!roots.some((root) => path.startsWith(root))) {
+      throw new Error(`Unexpected desktop entry restore path: ${path}`);
+    }
     if (entry.existed) {
-      mkdirSync(dirname(entry.path), { recursive: true });
-      writeFileSync(entry.path, Buffer.from(entry.content || "", "base64"));
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, Buffer.from(entry.content || "", "base64"));
     } else {
-      rmSync(entry.path, { force: true });
+      rmSync(path, { force: true });
     }
   }
 }
@@ -211,19 +220,21 @@ function readState() {
   }
 }
 
-function removeKnownStaleDesktopFiles(protectedDesktopPaths = new Set()) {
-  if (!existsSync(applicationsDir)) {
-    return;
-  }
+function removeKnownStaleDesktopFiles(protectedDesktopPaths) {
+  const removed = new Set();
   for (const fileName of [`${appId}.desktop`, `${legacyAppId}.desktop`, "Privacy Watermark Codec.desktop"]) {
     const path = join(applicationsDir, fileName);
     if (protectedDesktopPaths.has(path) || !existsSync(path) || !isSafeToRemoveDesktopFile(path)) {
       continue;
     }
     rmSync(path, { force: true });
+    removed.add(fileName);
   }
+  return removed;
 }
 
+// 已安装的同名入口不能仅凭文件名删除，须整行匹配开发管理标记或项目标记。
+// A matching filename alone cannot authorize deletion of an installed launcher. Require a full-line development or project marker.
 function isSafeToRemoveDesktopFile(path) {
   let content = "";
   try {
@@ -231,19 +242,18 @@ function isSafeToRemoveDesktopFile(path) {
   } catch {
     return false;
   }
-  return content.includes(managedMarker)
-    || content.includes(projectMarker)
-    || content.includes(projectRoot)
-    || content.includes("PrivacyWatermarkCodecData")
-    || content.includes("Local invisible privacy watermark encoder and decoder");
+  return content.split(/\r?\n/).some((line) => line === managedMarker || line === projectMarker);
 }
 
-function removeKnownLocalIcons(protectedIconPaths = new Set()) {
+// 只清除对应入口已删除且未被快照保护的本地图标。
+// Remove only unprotected local icons whose corresponding launcher was removed.
+function removeKnownLocalIcons(protectedIconPaths, removed) {
   if (!existsSync(iconsRoot)) {
     return;
   }
   for (const size of ["32x32", "128x128", "256x256", "scalable"]) {
     for (const id of [appId, legacyAppId]) {
+      if (!removed.has(`${id}.desktop`)) continue;
       for (const extension of [".png", ".svg"]) {
         const path = join(iconsRoot, size, "apps", `${id}${extension}`);
         if (!protectedIconPaths.has(path)) {
@@ -262,6 +272,8 @@ function refreshDesktopCaches() {
   runIfAvailable("xdg-desktop-menu", ["forceupdate"]);
 }
 
+// 按 GVariant 单引号字符串数组读取 favorite-apps，仅当列表改变时转义引号与反斜杠并按原顺序写回。
+// Read favorite-apps as a single-quoted GVariant string array. Only on change, escape quotes and backslashes and write entries back in order.
 function cleanupGnomeFavorites(idsToRemove) {
   if (idsToRemove.size === 0) {
     return;
@@ -283,12 +295,12 @@ function cleanupGnomeFavorites(idsToRemove) {
 }
 
 function parseGSettingsStringArray(value) {
-  const matches = value.match(/'([^']*)'/g) || [];
-  return matches.map((item) => item.slice(1, -1));
+  const matches = value.match(/'(?:\\.|[^'\\])*'/g) || [];
+  return matches.map((item) => item.slice(1, -1).replace(/\\(['\\])/g, "$1"));
 }
 
 function formatGSettingsStringArray(values) {
-  return `[${values.map((value) => `'${value.replace(/'/g, "\\'")}'`).join(", ")}]`;
+  return `[${values.map((value) => `'${value.replace(/['\\]/g, "\\$&")}'`).join(", ")}]`;
 }
 
 function runIfAvailable(command, args) {
@@ -302,7 +314,9 @@ function runIfAvailable(command, args) {
 }
 
 function quoteDesktopExecPath(path) {
+  if (/[\r\n\0]/.test(path)) throw new Error("Invalid desktop executable path");
   const escaped = String(path)
+    .replace(/%/g, "%%")
     .replace(/\\/g, "\\\\")
     .replace(/"/g, "\\\"")
     .replace(/\$/g, "\\$")

@@ -2695,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "privacy-watermark-codec"
-version = "2.0.2"
+version = "2.1.1"
 dependencies = [
  "chrono",
  "objc2-app-kit",
@@ -2703,14 +2703,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "subtle",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
  "tracing",
  "tracing-subscriber",
- "walkdir",
  "watermark-core",
+ "zeroize",
 ]
 
 [[package]]
@@ -4564,13 +4565,14 @@ dependencies = [
 
 [[package]]
 name = "watermark-core"
-version = "2.0.2"
+version = "2.1.1"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
  "chrono",
  "crc32fast",
  "image",
+ "libc",
  "pbkdf2",
  "rand",
  "rustfft",

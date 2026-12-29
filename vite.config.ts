@@ -1,6 +1,8 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
+// Tauri 将选定的端口写入 PWC_DEV_PORT 和 devUrl。只接受 1 到 65535 的整数，独立启动默认用 1420。
+// Tauri supplies the same port in PWC_DEV_PORT and devUrl. Valid ports are integers from 1 to 65535. Standalone Vite defaults to 1420.
 const DEFAULT_DEV_PORT = 1420;
 const rawDevPort = process.env.PWC_DEV_PORT;
 const parsedDevPort = rawDevPort ? Number(rawDevPort) : DEFAULT_DEV_PORT;

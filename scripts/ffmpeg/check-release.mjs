@@ -1,3 +1,5 @@
+// 发布前核对 GPL 对应源码包、本地摘要、标签内的 bundle.json 和稳定版草稿附件摘要，并要求发布说明列出包名。
+// Before publication, match the local GPL source archive and digest to the tagged bundle.json and stable draft attachment digest. Require the archive name in the release notes.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { verifySourceBundle } from "./sources.mjs";
@@ -17,7 +19,7 @@ const ref = gh(["api", `repos/${repo}/contents/src-tauri/vendor/ffmpeg/source/bu
 const tagged = JSON.parse(Buffer.from(ref.content, "base64").toString("utf8"));
 const item = draft.assets.find(asset => asset.name === bundle.file);
 if (tagged.file !== bundle.file || tagged.sha256 !== bundle.sha256 ||
-    item?.state !== "uploaded" || item.digest !== "sha256:" + bundle.sha256) {
+    item?.state !== "uploaded" || item.digest?.toLowerCase() !== "sha256:" + bundle.sha256) {
   throw new Error("The tag, draft attachment and local source bundle must match: " + bundle.file);
 }
 if (!draft.body?.includes(bundle.file)) {

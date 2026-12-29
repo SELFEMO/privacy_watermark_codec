@@ -20,16 +20,17 @@ function sameDirectory(left, right) {
   return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
-function toolRunnable(name, env) {
-  const result = spawnSync(name, ["--version"], {
+function toolVersion(name, env) {
+  return spawnSync(name, ["--version"], {
     env,
     encoding: "utf8",
     windowsHide: true,
     timeout: 20000,
   });
-  return result.status === 0;
 }
 
+// 先查 CARGO_HOME/bin，再查 USERPROFILE 和 HOME 下的 .cargo/bin，两者均缺失时使用 homedir()。
+// Check CARGO_HOME/bin first, then .cargo/bin under USERPROFILE and HOME. Use homedir() if neither home variable exists.
 export function resolveCargoBinDirectory() {
   const home = process.env.USERPROFILE || process.env.HOME || homedir();
   const candidates = [];
@@ -52,53 +53,57 @@ export function resolveCargoBinDirectory() {
 
 function prependPath(env, directory) {
   const key = pathEnvKey(env);
-  const current = env[key] || "";
-  const parts = current.split(delimiter).filter(Boolean);
-  if (parts.some((part) => sameDirectory(part, directory))) return;
-  env[key] = current ? `${directory}${delimiter}${current}` : directory;
-}
-
-export function ensureRustToolchainOnPath(env = process.env) {
-  if (toolRunnable("cargo", env) && toolRunnable("rustc", env)) {
-    return { env, prepended: null };
+  const parts = (env[key] || "").split(delimiter).filter(Boolean);
+  if (process.platform === "win32") {
+    for (const [index, part] of parts.entries()) parts[index] = part.replace(/^"(.*)"$/, "$1");
   }
-
-  const cargoBin = resolveCargoBinDirectory();
-  if (!cargoBin) return { env, prepended: null };
-
-  prependPath(env, cargoBin);
-  return { env, prepended: cargoBin };
+  if (!parts.some((part) => sameDirectory(part, directory))) parts.unshift(directory);
+  env[key] = parts.join(delimiter);
 }
 
+// 保留两个工具的初次探测结果，任一失败时尝试就地补齐传入环境的 PATH。
+// Keep both initial probe results and try to repair PATH in the supplied environment if either probe fails.
+export function ensureRustToolchainOnPath(env = process.env) {
+  const cargo = toolVersion("cargo", env);
+  const rustc = toolVersion("rustc", env);
+  const prepended = cargo.status === 0 && rustc.status === 0 ? null : resolveCargoBinDirectory();
+  if (prepended) prependPath(env, prepended);
+  return { env, prepended, cargo, rustc };
+}
+
+// 在启动子进程前更新当前进程环境，让后续命令继承同一工具链路径。
+// Update the current environment before spawning children so later commands inherit the same toolchain path.
 export function applyRustToolchainToProcessEnv() {
-  const { prepended } = ensureRustToolchainOnPath(process.env);
+  if (process.env.PWC_RUST_ENV_VERIFIED === "1") return null;
+  const { prepended, cargo, rustc } = ensureRustToolchainOnPath(process.env);
+  // 发布预检可复用成功的首次探测。补过 PATH 时仍需在新路径下确认版本。
+  // Release preflight reuses successful probes. A repaired PATH still needs a version check.
+  if (cargo.status === 0 && rustc.status === 0) process.env.PWC_RUST_ENV_VERIFIED = "1";
   if (prepended) {
     console.log(`[dev] Prepended ${prepended} to PATH (cargo was missing from this process).`);
   }
   return prepended;
 }
 
-export function assertCargoRunnable() {
-  const cargo = spawnSync("cargo", ["--version"], {
-    env: process.env,
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 20000,
-  });
-  if (cargo.status === 0) {
-    return (cargo.stdout || "").trim();
-  }
+// 找到候选目录后重新检查两个版本命令，任一失败即中止预检。
+// Recheck both version commands after finding a candidate directory. Either failure stops preflight.
+export function assertCargoRunnable(env) {
+  const tools = ensureRustToolchainOnPath(env);
+  return ["cargo", "rustc"].map((name) => {
+    const result = tools.prepended ? toolVersion(name, tools.env) : tools[name];
+    if (result.status === 0) return result.stdout.trim();
+    const detail = result.error?.message || result.stderr?.trim() || "Check the Rust toolchain on PATH.";
+    throw new Error(name + " --version failed. " + detail);
+  }).join(", ");
+}
 
-  const installed = resolveCargoBinDirectory();
-  const detail = cargo.error?.message || (cargo.stderr || "").trim() || "cargo --version failed.";
-  if (installed) {
-    throw new Error(
-      `cargo is installed at ${installed} but is not runnable from this process. `
-      + `Prepend that directory to PATH and retry. ${detail}`,
-    );
+// 仅向子进程传递验证过的 PATH 和标记，独立运行时仍先检查工具链。
+// Pass the verified PATH and marker only to children. Standalone invocations still check the toolchain.
+export function rustChildEnv() {
+  const env = { ...process.env };
+  if (env.PWC_RUST_ENV_VERIFIED !== "1") {
+    console.log(`[dev] Rust toolchain: ${assertCargoRunnable(env)}`);
+    env.PWC_RUST_ENV_VERIFIED = "1";
   }
-  throw new Error(
-    "cargo/rustc were not found. Install rustup from https://rustup.rs/ "
-    + `and ensure ${join(homedir(), ".cargo", "bin")} is on PATH.`,
-  );
+  return env;
 }

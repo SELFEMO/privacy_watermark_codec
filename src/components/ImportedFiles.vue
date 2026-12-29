@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
+import { basename } from "../taskState";
 import ResultPager from "./ResultPager.vue";
 
 const props = defineProps<{
@@ -15,9 +16,6 @@ const emit = defineEmits<{ "update:paths": [paths: string[]] }>();
 const page = ref(1);
 const pageSize = 50;
 const visiblePaths = computed(() => props.paths.slice((page.value - 1) * pageSize, page.value * pageSize));
-// 列表缩短时保留有效页码，避免最后一页变空。
-// Keep the page valid when the imported list shrinks.
-watch(() => props.paths.length, (length) => { page.value = Math.min(page.value, Math.max(1, Math.ceil(length / pageSize))); });
 
 function removePath(index: number) {
   if (props.disabled) return;
@@ -29,14 +27,14 @@ function removePath(index: number) {
 </script>
 
 <template>
-  <details v-if="paths.length" class="import-summary imported-files disclosure">
+  <details v-show="paths.length" class="import-summary imported-files disclosure">
     <summary><span class="disclosure-label">{{ title }}</span><span class="disclosure-value">{{ paths.length }}</span></summary>
     <div class="import-summary-head">
       <button type="button" :disabled="disabled" @click="emit('update:paths', [])">{{ clearLabel }}</button>
     </div>
     <ul class="imported-file-list">
       <li v-for="(path, index) in visiblePaths" :key="path">
-        <span :title="path">{{ path.split(/[\\/]/).pop() || path }}</span>
+        <span :title="path">{{ basename(path) }}</span>
         <button type="button" :disabled="disabled" :aria-label="`${removeLabel}: ${path}`" :title="removeLabel" @click="removePath(index)">×</button>
       </li>
     </ul>

@@ -1,3 +1,5 @@
+//! 用 `generate_fixtures OUTPUT_DIRECTORY` 一次性生成 tests/fixtures 的合成 PNG，固定密钥仅用于测试。
+//! Use `generate_fixtures OUTPUT_DIRECTORY` once for synthetic PNGs in tests/fixtures. The fixed key is for tests only.
 use image::{Rgba, RgbaImage};
 use watermark_core::{embed_image_file_with_auto_strength, EmbedOptions, KeyMode, WatermarkKey};
 
@@ -16,6 +18,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (width, height) in [(640, 480), (960, 1280), (1920, 1080), (1024, 768)] {
         let temp = tempfile::TempDir::new()?;
         let input = temp.path().join("source.png");
+        // 渐变公式须与 tests/roundtrip.rs 的 sample_image 一致。
+        // Keep the gradient formula aligned with sample_image in tests/roundtrip.rs.
         RgbaImage::from_fn(width, height, |x, y| {
             let xf = x as f32 / width as f32;
             let yf = y as f32 / height as f32;

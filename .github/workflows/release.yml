@@ -1,3 +1,5 @@
+# 仅构建并上传 Windows x64 安装包制品，签出时需启用 LFS 才能取得内置 FFmpeg 二进制和源码归档。
+# Build and upload only Windows x64 installer artifacts. Checkout needs LFS for the bundled FFmpeg binaries and source archive.
 name: build-windows
 
 on:
@@ -13,24 +15,23 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           lfs: true
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
+        with:
+          toolchain: stable
 
       - name: Install dependencies
         shell: powershell
         run: npm ci
-
-      - name: Clean previous build outputs
-        shell: powershell
-        run: npm run clean
 
       - name: Test watermark core
         shell: powershell
@@ -41,7 +42,7 @@ jobs:
         run: npm run tauri:build
 
       - name: Upload standardized release packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: privacy-watermark-codec-windows-x64
           path: release/*

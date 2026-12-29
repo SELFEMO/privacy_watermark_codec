@@ -1,3 +1,5 @@
+//! 在 128 像素周期内以块直流偏移嵌入正弦导频，根据四个波峰拟合相似变换与网格相位。
+//! Embeds sinusoidal pilots as block DC shifts on a 128-pixel period and fits similarity and grid phase from four peaks.
 use crate::{
     recovery,
     spectral::{fft_square, luma, SpectralHint},
@@ -6,15 +8,23 @@ use crate::{
 use image::RgbaImage;
 use rustfft::num_complex::Complex32;
 
+// 横纵坐标共享 128 像素的重复周期。
+// Both axes share a 128-pixel repeat interval.
 const PERIOD: f32 = 128.0;
+// 前两项为每 128 像素的周期数，末项为初相弧度。非共线的非零波矢使方向可辨并避开直流。
+// Each tuple gives cycles per 128 pixels on both axes and initial phase in radians. Noncollinear nonzero vectors distinguish directions away from DC.
 const WAVES: [(f32, f32, f32); 4] = [
     (5.0, 1.0, 0.44879895),
     (2.0, 7.0, 0.62831855),
     (7.0, 4.0, 1.0471976),
     (4.0, 7.0, 0.28559932),
 ];
+// 每个正弦分量的幅度以通道灰阶计，叠加后统一舍入。
+// Amplitude is in channel levels per sinusoid. Round once after summation.
 const AMPLITUDE: f32 = 0.85;
 
+/// 跳过含透明或半透明像素的块，按全部通道的共同余量限制偏移以免单点截断。
+/// Skips blocks containing any nonopaque pixel and bounds the shift by shared channel headroom to avoid clipping individual samples.
 pub(crate) fn embed(image: &mut RgbaImage) {
     // 块内采用相同整数偏移，只改变直流均值，避免导频直接污染正文使用的 Haar 方向差。
     // A constant integer offset per block changes only its DC mean, keeping the pilot from directly polluting the body's Haar directional difference.
@@ -58,6 +68,8 @@ pub(crate) fn embed(image: &mut RgbaImage) {
     }
 }
 
+/// 短边不足 512 时跳过。幅度谱中心对称使相差 180° 的方向难以区分，最多精化两个候选。
+/// Skips images with a side below 512. Magnitude symmetry leaves a 180° ambiguity, so up to two candidates undergo refinement.
 pub(crate) fn hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
     let min = image.width().min(image.height()) as usize;
     if min < 512 {
@@ -91,6 +103,8 @@ pub(crate) fn hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
         }
     }
     let wrapped = |index: i32| index.rem_euclid(side as i32) as usize;
+    // 用峰值除以周围八个环形采样点的平均幅度，背景下限为 0.01。
+    // Divide peak magnitude by the mean of eight surrounding ring samples with a background floor of 0.01.
     let contrast = |x: i32, y: i32| {
         let value = magnitude[wrapped(y) * side + wrapped(x)];
         let mut background = 0.0;
@@ -108,6 +122,8 @@ pub(crate) fn hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
         }
         value / (background / 8.0).max(0.01)
     };
+    // 把每像素周期数映射到最近频率格点，负下标按频谱周期回绕。
+    // Map cycles per pixel to the nearest frequency bin and wrap negative indices periodically.
     let at = |x: f32, y: f32| {
         contrast(
             (x * side as f32).round() as i32,
@@ -116,7 +132,7 @@ pub(crate) fn hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
     };
     let mut peaks = Vec::new();
     for y in 1..side / 4 {
-        for x in 1..side - 1 {
+        for x in 0..side {
             let u = if x > side / 2 {
                 x as f32 / side as f32 - 1.0
             } else {
@@ -127,7 +143,11 @@ pub(crate) fn hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
                 continue;
             }
             let value = contrast(x as i32, y as i32);
-            if value > 2.0 {
+            if value > 2.0 && (-1..=1).all(|dy| (-1..=1).all(|dx| {
+                if (dx, dy) == (0, 0) { return true; }
+                let neighbor = contrast(x as i32 + dx, y as i32 + dy);
+                if (dy, dx) < (0, 0) { value > neighbor } else { value >= neighbor }
+            })) {
                 peaks.push((u, v, value));
             }
         }
@@ -155,7 +175,7 @@ pub(crate) fn hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
             // At least three non-collinear pilots must agree before proposing geometry; header CRC and payload authentication still decide watermark validity.
             if values[1] > 2.5 && values[0] > 1.3 {
                 candidates.push(SpectralHint::new(
-                    -angle.to_degrees(),
+                    180.0 - (180.0 + angle.to_degrees()).rem_euclid(360.0),
                     1.0 / scale,
                     values.iter().map(|x| x.min(20.0)).sum::<f32>(),
                 ));
@@ -166,7 +186,8 @@ pub(crate) fn hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
     let mut unique: Vec<SpectralHint> = Vec::new();
     for candidate in candidates {
         if !unique.iter().any(|old| {
-            (old.angle - candidate.angle).abs() < 1.0 && (old.scale - candidate.scale).abs() < 0.02
+            ((old.angle - candidate.angle + 180.0).rem_euclid(360.0) - 180.0).abs() < 1.0
+                && (old.scale - candidate.scale).abs() < 0.02
         }) {
             unique.push(candidate);
         }
@@ -181,6 +202,8 @@ pub(crate) fn hints(image: &RgbaImage) -> Result<Vec<SpectralHint>> {
     Ok(unique)
 }
 
+/// 在四个波矢附近细化峰位，联合估计旋转、缩放和亚像素原点。
+/// Refines peaks around four wavevectors to estimate rotation, scale and a subpixel origin jointly.
 fn refine(image: &RgbaImage, hints: &mut [SpectralHint], side: usize) -> Result<()> {
     let mut samples = Vec::new();
     let mut seed = 31_u64;
@@ -196,6 +219,8 @@ fn refine(image: &RgbaImage, hints: &mut [SpectralHint], side: usize) -> Result<
             - luma(image, x, y + 1);
         samples.push((x as f32, y as f32, value.clamp(-8.0, 8.0)));
     }
+    // 负指数投影下，正弦的正频系数含 1/(2i)，故其理想相角为初相减 π/2。
+    // With a negative exponential projection the positive sine coefficient contains 1/(2i), so its ideal argument is the initial phase minus π/2.
     let project = |u: f32, v: f32| {
         let mut value = Complex32::default();
         for &(x, y, weight) in &samples {
@@ -218,6 +243,7 @@ fn refine(image: &RgbaImage, hints: &mut [SpectralHint], side: usize) -> Result<
                 let mut best = (project(u, v).norm_sqr(), u, v);
                 for dx in [-1.0, 0.0, 1.0] {
                     for dy in [-1.0, 0.0, 1.0] {
+                        if dx == 0.0 && dy == 0.0 { continue; }
                         let a = u + dx * step;
                         let b = v + dy * step;
                         let power = project(a, b).norm_sqr();
@@ -238,12 +264,15 @@ fn refine(image: &RgbaImage, hints: &mut [SpectralHint], side: usize) -> Result<
         let a = measured.iter().map(|p| p.2 * p.0 + p.3 * p.1).sum::<f32>() / denominator;
         let b = measured.iter().map(|p| p.3 * p.0 - p.2 * p.1).sum::<f32>() / denominator;
         hint.angle = -b.atan2(a).to_degrees();
+        if hint.angle == -180.0 { hint.angle = 180.0; }
         hint.scale = a.hypot(b);
         let (sin, cos) = hint.angle.to_radians().sin_cos();
         let cx = (image.width() as f32 - 1.0) / 2.0;
         let cy = (image.height() as f32 - 1.0) / 2.0;
         let ox = ((image.width() as f32 * hint.scale).round() - 1.0) / 2.0;
         let oy = ((image.height() as f32 * hint.scale).round() - 1.0) / 2.0;
+        // 中心对齐引入平移 t = 输出中心 − 缩放倍率 × 旋转矩阵 × 源中心，测得相角须扣除 2π 乘波矢与 t 的点积。
+        // Centering adds t = output center − scale × rotation × source center. Subtract 2π times the wavevector’s dot product with t from the observed phase.
         let offset_x = ox - hint.scale * (cos * cx - sin * cy);
         let offset_y = oy - hint.scale * (sin * cx + cos * cy);
         let mut phases = Vec::new();
@@ -274,6 +303,7 @@ fn refine(image: &RgbaImage, hints: &mut [SpectralHint], side: usize) -> Result<
             let initial = best;
             for dx in [-1.0, 0.0, 1.0] {
                 for dy in [-1.0, 0.0, 1.0] {
+                    if dx == 0.0 && dy == 0.0 { continue; }
                     let x = initial.1 + dx * step;
                     let y = initial.2 + dy * step;
                     let value = score(x, y);
@@ -284,6 +314,8 @@ fn refine(image: &RgbaImage, hints: &mut [SpectralHint], side: usize) -> Result<
             }
             step *= 0.5;
         }
+        // 反向采样取相反位移，按 8 像素取欧几里得余数，只保留块内相位。
+        // Negate the displacement for inverse sampling and reduce modulo eight pixels to retain only the within-block phase.
         hint.offset = Some(((-best.1).rem_euclid(8.0), (-best.2).rem_euclid(8.0)));
     }
     Ok(())

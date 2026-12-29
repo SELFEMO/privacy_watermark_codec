@@ -13,21 +13,19 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { verifySourceBundle } from "./ffmpeg/sources.mjs";
 import { binaryMatchesPlatform } from "./binary-platform.mjs";
+import { currentPlatformKey, optionValue, targetPlatformFromTriple } from "./desktop-workflow.mjs";
 
-const targetPlatformIndex = process.argv.indexOf("--target-platform");
-const explicitTargetPlatform = targetPlatformIndex >= 0 ? process.argv[targetPlatformIndex + 1] : null;
-const targetTripleIndex = process.argv.indexOf("--target");
-const explicitTargetTriple = targetTripleIndex >= 0 ? process.argv[targetTripleIndex + 1] : null;
+const args = process.argv.slice(2);
+const explicitTargetPlatform = optionValue(args, "--target-platform");
+const explicitTargetTriple = optionValue(args, "--target");
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(scriptDir, "..");
 const ffmpegRoot = resolve(projectRoot, "src-tauri", "vendor", "ffmpeg");
-const bundleIndex = process.argv.indexOf("--macos-bundle-dir");
-const macBundleDir = bundleIndex >= 0 ? process.argv[bundleIndex + 1] : null;
-const manifestDirIndex = process.argv.indexOf("--bundle-manifest-dir");
-const bundleManifestDir = manifestDirIndex >= 0 ? resolve(projectRoot, process.argv[manifestDirIndex + 1]) : macBundleDir;
-const strict = process.argv.includes("--strict") || Boolean(bundleManifestDir);
+const macBundleDir = optionValue(args, "--macos-bundle-dir");
+const manifestDir = optionValue(args, "--bundle-manifest-dir");
+const bundleManifestDir = manifestDir ? resolve(projectRoot, manifestDir) : macBundleDir;
+const strict = args.includes("--strict") || Boolean(bundleManifestDir);
 const manifestPath = join(bundleManifestDir || ffmpegRoot, "manifest.json");
-const metadataFiles = ["LICENSE.txt", "README.md", "VERSION.txt"];
 
 function sha256File(path) {
   const hash = createHash("sha256");
@@ -46,35 +44,21 @@ function ensureExecutable(path) {
   const currentMode = statSync(path).mode;
   const desiredMode = currentMode | 0o755;
   if ((currentMode & 0o755) === 0o755) return;
-  // macOS/Linux 的 FFmpeg 可能被 Git LFS、压缩包或 cp 复制成只读可执行文件；统一补齐 owner 写入位，避免后续 build.rs 覆盖 target 目录时 Permission denied。
-  // FFmpeg on macOS/Linux may become read-only after Git LFS, archive extraction, or cp copying; owner write permission is restored so build.rs can overwrite target copies without Permission denied.
+  // 保证打包副本可执行，并允许签名工具改写副本。
+  // Keep the staged tool executable and writable by the owner for signing.
   chmodSync(path, desiredMode);
 }
 
-function currentPlatformKey() {
-  if (process.platform === "win32") return process.arch === "arm64" ? "windows_arm64" : "windows_x64";
-  if (process.platform === "darwin") return process.arch === "arm64" ? "macos_arm64" : "macos_x64";
-  return process.arch === "arm64" ? "linux_arm64" : "linux_x64";
-}
-
-function platformKeyFromTargetTriple(targetTriple) {
-  if (!targetTriple) return null;
-  if (targetTriple.includes("apple-darwin")) {
-    return targetTriple.startsWith("aarch64") ? "macos_arm64" : "macos_x64";
-  }
-  if (targetTriple.includes("pc-windows") || targetTriple.includes("windows")) {
-    return targetTriple.startsWith("aarch64") ? "windows_arm64" : "windows_x64";
-  }
-  if (targetTriple.includes("linux")) {
-    return targetTriple.startsWith("aarch64") ? "linux_arm64" : "linux_x64";
-  }
-  return null;
-}
-
 function requiredPlatformKey() {
-  return explicitTargetPlatform || platformKeyFromTargetTriple(explicitTargetTriple) || currentPlatformKey();
+  if (explicitTargetPlatform) return explicitTargetPlatform;
+  if (!explicitTargetTriple) return currentPlatformKey();
+  const platform = targetPlatformFromTriple(explicitTargetTriple);
+  if (!platform) throw new Error("Unsupported FFmpeg target: " + explicitTargetTriple);
+  return platform;
 }
 
+// 仅在非严格开发模式下为未登记的工具从 -version 和 -L 文本推断版本、配置和许可证。
+// Only non-strict development builds use -version and -L text to infer version, flags and license for unregistered tools.
 function parseVersionInfo(text) {
   const firstLine = text.split(/\r?\n/).find(Boolean) || "not-detected";
   const configLine = text
@@ -99,7 +83,10 @@ function inferLicense(versionText, licenseText) {
   return "unknown-check-ffmpeg-license-output";
 }
 
-function validateDistribution(record) {
+// 自建工具须通过 GPL-3.0-or-later 发行检查，拒绝 LFS 指针，核对架构、摘要、必需编译开关、依赖来源及许可证文件。
+// Require GPL-3.0-or-later distribution checks for self-built tools. Reject LFS pointers and verify architecture, digests, required flags, dependency sources and license files.
+function validateDistribution(record, buildPlatform, distributionFile, runtimeDir, files) {
+  const metadataFiles = ["LICENSE.txt", "README.md", "VERSION.txt"];
   if (record.platform !== buildPlatform || !record.version || record.provider !== "Privacy Watermark Codec" ||
       record.providerUrl !== "https://github.com/SELFEMO/privacy_watermark_codec" ||
       !record.upstreamSourceUrl || !record.buildRecipeUrl || record.license !== "GPL-3.0-or-later" ||
@@ -159,7 +146,7 @@ function validateDistribution(record) {
   if (!Array.isArray(record.pending) || record.pending.length || record.binarySourceVerified !== true) {
     throw new Error(`Incomplete FFmpeg distribution for ${buildPlatform}: binarySourceVerified=${record.binarySourceVerified}, pending=${JSON.stringify(record.pending)} (${distributionFile})`);
   }
-  return entry;
+  return { entry, metadataFiles };
 }
 
 const buildPlatform = requiredPlatformKey().replace(/_amd64$/, "_x64");
@@ -172,12 +159,14 @@ const selfBuiltDir = join(ffmpegRoot, "self-built", buildPlatform);
 const selfBuilt = strict || existsSync(selfBuiltDir);
 const runtimeDir = selfBuilt ? selfBuiltDir : join(ffmpegRoot, buildPlatform);
 const distribution = selfBuilt ? JSON.parse(readFileSync(join(ffmpegRoot, distributionFile), "utf8")) : null;
-const entry = selfBuilt ? validateDistribution(distribution) : {};
+const { entry, metadataFiles } = selfBuilt
+  ? validateDistribution(distribution, buildPlatform, distributionFile, runtimeDir, files)
+  : { entry: {} };
 const sourceBundle = strict ? await verifySourceBundle() : null;
 if (!selfBuilt) {
   for (const file of files) {
     const path = join(runtimeDir, file);
-    entry[file.replace(/\.exe$/, "")] = { file, sha256: sha256File(path) };
+    entry[file.replace(/\.exe$/i, "")] = { file, sha256: sha256File(path) };
   }
 }
 
@@ -188,18 +177,21 @@ if (macBundleDir) {
     cpSync(source, join(macBundleDir, file));
   }
   const directory = join(macBundleDir, buildPlatform);
-  mkdirSync(directory);
+  mkdirSync(directory, { recursive: true });
   for (const tool of Object.values(entry)) {
     const source = join(runtimeDir, tool.file);
     const copy = join(directory, tool.file);
     cpSync(source, copy);
     ensureExecutable(copy);
+    // 保留已有签名，仅为未签名副本做临时签名，再计算发行字节的摘要。
     // Keep upstream signatures. Only sign unsigned copies, before hashing the distributed bytes.
     if (spawnSync("codesign", ["-d", copy]).status !== 0) {
       execFileSync("codesign", ["--sign", "-", copy], { stdio: "inherit" });
     }
     execFileSync("codesign", ["--verify", "--strict", copy], { stdio: "inherit" });
     const signedSha256 = sha256File(copy);
+    // 仅在摘要变化时用 originalSha256 保留原值，sha256 始终对应打包副本。
+    // Keep originalSha256 only when the digest changes. The sha256 field always describes the packaged copy.
     if (signedSha256 !== tool.sha256) {
       tool.originalSha256 = tool.sha256;
       tool.sha256 = signedSha256;
@@ -212,6 +204,8 @@ let versionText = "";
 let licenseText = "";
 if (!selfBuilt) {
   const sample = join(runtimeDir, entry.ffmpeg.file);
+  // 跨平台开发时无法假定宿主能执行目标程序，直接提取 NUL 分隔的版本、配置和许可证文本。
+  // A development host may be unable to run the target executable. Extract NUL-delimited version, configuration and license strings directly.
   if (crossBuild) {
     const bytes = readFileSync(sample);
     const readField = (prefix) => {

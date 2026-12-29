@@ -1,4 +1,6 @@
-use std::{fs, io::Cursor, path::Path};
+//! 先探测频域公开头，再提取未经验证的元数据线索。输入上限为 80 MB，扫描可协作取消。
+//! Probes frequency-domain headers before collecting unverified metadata clues. Scanning accepts up to 80 MB and supports cooperative cancellation.
+use std::{fs, io::{Cursor, Read}, path::Path};
 
 use serde::{Deserialize, Serialize};
 use tracing::debug;
@@ -13,6 +15,8 @@ const MAX_METADATA_SNIPPETS: usize = 8;
 const SNIPPET_RADIUS: usize = 220;
 pub(crate) const MAX_SCAN_FILE_BYTES: u64 = 80_000_000;
 
+/// 仅公开头触发 Detected。NotDetected 不能证明没有水印。
+/// Only a public header triggers Detected. NotDetected cannot prove absence.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PrivacyScanStatus {
@@ -20,6 +24,8 @@ pub enum PrivacyScanStatus {
     NotDetected,
 }
 
+/// 区分可解析的公开头和未经认证的关键词上下文。
+/// Distinguishes a parseable public header from unauthenticated keyword context.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrivacyScanDetection {
@@ -32,6 +38,8 @@ pub struct PrivacyScanDetection {
     pub needs_key: bool,
 }
 
+/// 即使未检出公开头，报告仍可包含元数据线索。
+/// Reports can include metadata clues even without a detected header.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrivacyScanReport {
@@ -64,22 +72,30 @@ const MARKERS: &[Marker] = &[
     Marker { keyword: "ai-generated", detector: "metadata", label: "AI generation declaration" },
     Marker { keyword: "ai generated", detector: "metadata", label: "AI generation declaration" },
     Marker { keyword: "人工智能生成", detector: "metadata", label: "AI generation declaration" },
-    Marker { keyword: "AI生成", detector: "metadata", label: "AI generation declaration" },
+    Marker { keyword: "ai生成", detector: "metadata", label: "AI generation declaration" },
 ];
 
+/// 无需密钥即可探测公开结构，不解密正文。
+/// Probes public structures without a key or payload decryption.
 pub fn scan_image_file(input_path: impl AsRef<Path>) -> Result<PrivacyScanReport> {
     scan_image_file_with_cancellation(input_path, None)
 }
 
+/// 在解码阶段之间与分块搜索时检查取消请求。
+/// Checks for cancellation between decoding stages and during chunked searches.
 pub fn scan_image_file_with_cancellation(input_path: impl AsRef<Path>, cancellation: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) -> Result<PrivacyScanReport> {
     let _scope = RequestScope::enter_scan(cancellation);
     recovery::checkpoint()?;
     let input_path = input_path.as_ref();
-    let metadata = fs::metadata(input_path)?;
-    if exceeds_max_scan_file_bytes(metadata.len()) {
+    let file = fs::File::open(input_path)?;
+    if exceeds_max_scan_file_bytes(file.metadata()?.len()) {
         return Err(CoreError::ScanFileTooLarge);
     }
-    let bytes = fs::read(input_path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SCAN_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    if exceeds_max_scan_file_bytes(bytes.len() as u64) {
+        return Err(CoreError::ScanFileTooLarge);
+    }
     let reader = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?;
     let (width, height) = reader.into_dimensions().map_err(|source| CoreError::ImageOpen { path: input_path.to_path_buf(), source })?;
     validate_decode_pixel_count(width, height)?;
@@ -113,6 +129,7 @@ pub fn scan_image_file_with_cancellation(input_path: impl AsRef<Path>, cancellat
         });
     }
 
+    drop(image);
     detections.extend(scan_metadata_markers(&bytes)?);
 
     recovery::checkpoint()?;
@@ -121,8 +138,8 @@ pub fn scan_image_file_with_cancellation(input_path: impl AsRef<Path>, cancellat
             status: PrivacyScanStatus::NotDetected,
             summary: "未检测出隐私水印，但不确保图片一定不存在隐私水印；部分 AI 水印、专有隐写算法或强加密载荷需要原厂模型、密钥或更高成本的取证流程才能验证。".into(),
             detections,
-            width: Some(image.width()),
-            height: Some(image.height()),
+            width: Some(width),
+            height: Some(height),
         });
     }
 
@@ -130,25 +147,18 @@ pub fn scan_image_file_with_cancellation(input_path: impl AsRef<Path>, cancellat
         status: PrivacyScanStatus::Detected,
         summary: build_detected_summary(&detections),
         detections,
-        width: Some(image.width()),
-        height: Some(image.height()),
+        width: Some(width),
+        height: Some(height),
     })
 }
 
 fn scan_metadata_markers(bytes: &[u8]) -> Result<Vec<PrivacyScanDetection>> {
     let mut detections = Vec::new();
     let lower = ascii_lowercase(bytes)?;
+    let stop = recovery::stop_token();
 
     for marker in MARKERS {
-        recovery::checkpoint()?;
-        let keyword = marker.keyword.as_bytes();
-        let search_space = if keyword.iter().all(u8::is_ascii) {
-            lower.as_slice()
-        } else {
-            bytes
-        };
-
-        if let Some(index) = find_subslice(search_space, keyword) {
+        if let Some(index) = find_subslice(lower.as_slice(), marker.keyword.as_bytes(), &stop)? {
             // 元数据水印通常以 XMP/PNG 文本块/EXIF 字符串出现，截取上下文比只报告命中词更利于用户判断来源。
             // Metadata watermarks are commonly stored as XMP, PNG text chunks, or EXIF strings, so returning context is more useful than returning only the matched keyword.
             detections.push(PrivacyScanDetection {
@@ -167,48 +177,54 @@ fn scan_metadata_markers(bytes: &[u8]) -> Result<Vec<PrivacyScanDetection>> {
     }
 
     if detections.len() < MAX_METADATA_SNIPPETS {
-        detections.extend(scan_stable_diffusion_parameter_block(bytes, &lower, detections.len()));
+        detections.extend(scan_stable_diffusion_parameter_block(bytes, &lower, &stop)?);
     }
 
     recovery::checkpoint()?;
     Ok(detections)
 }
 
+// 通用词 parameters 附近还需出现采样器、步数等特征词，才作为参数块线索。
+// Treat parameters as a clue only when nearby terms indicate settings such as sampler or steps.
 fn scan_stable_diffusion_parameter_block(
     bytes: &[u8],
     lower: &[u8],
-    existing_count: usize,
-) -> Vec<PrivacyScanDetection> {
-    let Some(parameters_index) = find_subslice(lower, b"parameters") else {
-        return Vec::new();
-    };
-    let nearby_start = parameters_index.saturating_sub(SNIPPET_RADIUS);
-    let nearby_end = (parameters_index + SNIPPET_RADIUS * 2).min(lower.len());
-    let nearby = &lower[nearby_start..nearby_end];
-    let looks_like_generation_params = nearby.windows(b"negative prompt".len()).any(|w| w == b"negative prompt")
-        || nearby.windows(b"sampler".len()).any(|w| w == b"sampler")
-        || nearby.windows(b"cfg scale".len()).any(|w| w == b"cfg scale")
-        || nearby.windows(b"steps:".len()).any(|w| w == b"steps:");
-
-    if !looks_like_generation_params || existing_count >= MAX_METADATA_SNIPPETS {
-        return Vec::new();
+    stop: &recovery::StopToken,
+) -> Result<Option<PrivacyScanDetection>> {
+    let mut offset = 0;
+    while let Some(found) = find_subslice(&lower[offset..], b"parameters", stop)? {
+        let index = offset + found;
+        let start = index.saturating_sub(SNIPPET_RADIUS);
+        let end = (index + SNIPPET_RADIUS * 2).min(lower.len());
+        let nearby = &lower[start..end];
+        if nearby.windows(b"negative prompt".len()).any(|w| w == b"negative prompt")
+            || nearby.windows(b"sampler".len()).any(|w| w == b"sampler")
+            || nearby.windows(b"cfg scale".len()).any(|w| w == b"cfg scale")
+            || nearby.windows(b"steps:".len()).any(|w| w == b"steps:")
+        {
+            return Ok(Some(PrivacyScanDetection {
+                kind: "keyword_clue".into(),
+                header: None,
+                detector: "metadata".into(),
+                label: "Stable Diffusion 参数块".into(),
+                content: sanitize_snippet(bytes, index, b"parameters".len()),
+                confidence: "unverified".into(),
+                needs_key: false,
+            }));
+        }
+        offset = index + b"parameters".len();
     }
-
-    vec![PrivacyScanDetection {
-        kind: "keyword_clue".into(),
-        header: None,
-        detector: "metadata".into(),
-        label: "Stable Diffusion 参数块".into(),
-        content: sanitize_snippet(bytes, parameters_index, b"parameters".len()),
-        confidence: "unverified".into(),
-        needs_key: false,
-    }]
+    Ok(None)
 }
 
-fn build_detected_summary(_detections: &[PrivacyScanDetection]) -> String {
+fn build_detected_summary(detections: &[PrivacyScanDetection]) -> String {
     // 关键词只是线索，不能作为元数据或签名已经验证的证据。
     // Keyword matches are clues, not proof that metadata or signatures were verified.
-    "检测到本软件的公开水印头；关键词线索未经验证。".into()
+    if detections.iter().any(|d| d.kind == "keyword_clue") {
+        "检测到本软件的公开水印头；关键词线索未经验证。".into()
+    } else {
+        "检测到本软件的公开水印头。".into()
+    }
 }
 
 fn ascii_lowercase(bytes: &[u8]) -> Result<Vec<u8>> {
@@ -220,18 +236,24 @@ fn ascii_lowercase(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(lower)
 }
 
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+// 每 64 KiB 多读关键词长度减一的字节，覆盖跨边界匹配。
+// Overlap 64 KiB chunks by the needle length minus one to catch boundary matches.
+fn find_subslice(haystack: &[u8], needle: &[u8], stop: &recovery::StopToken) -> Result<Option<usize>> {
     if needle.is_empty() || needle.len() > haystack.len() {
-        return None;
+        return Ok(None);
     }
-    haystack.chunks(64 * 1024).enumerate().find_map(|(index, _)| {
-        if recovery::stopped() { return None; }
-        let start = index * 64 * 1024;
+    for start in (0..haystack.len()).step_by(64 * 1024) {
+        stop.checkpoint()?;
         let end = (start + 64 * 1024 + needle.len() - 1).min(haystack.len());
-        haystack[start..end].windows(needle.len()).position(|window| window == needle).map(|offset| start + offset)
-    })
+        if let Some(offset) = haystack[start..end].windows(needle.len()).position(|window| window == needle) {
+            return Ok(Some(start + offset));
+        }
+    }
+    Ok(None)
 }
 
+// 有损解码截取的字节，将控制字符替换为空格并合并连续空白。
+// Decode clipped bytes lossily, replace control characters with spaces and collapse whitespace.
 fn sanitize_snippet(bytes: &[u8], index: usize, keyword_len: usize) -> String {
     let start = index.saturating_sub(SNIPPET_RADIUS);
     let end = (index + keyword_len + SNIPPET_RADIUS).min(bytes.len());

@@ -1,25 +1,47 @@
-use image::{imageops, DynamicImage, Rgba, RgbaImage};
+//! 几何同步将候选校正映射回源像素，并利用边框裁切与旋转补边估计缩小搜索范围。
+//! Geometric synchronization maps candidate corrections to source pixels and narrows the search using border trimming and rotation padding.
+use image::{imageops, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 
+// 限制旋转或放大时的单张输出，9600 万个 RGBA8 像素约占 384 MB。
+// Bound each rotated or enlarged output to 96 million RGBA8 pixels, about 384 MB.
 pub(crate) const MAX_MATERIALIZED_PIXELS: u64 = 96_000_000;
 
+/// 记录恢复时采用的几何校正参数，坐标向右、向下递增。
+/// Records the recovery correction in coordinates increasing rightward and downward.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncRegistration {
+    /// 逆校正角，单位为度，正值在图像上顺时针。
+    /// Correction angle in degrees, positive clockwise in image coordinates.
     pub rotation_degrees: f32,
+    /// 内容校正倍率，反向采样使用倒数。
+    /// Content correction factor whose reciprocal maps samples to the source.
     pub scale: f32,
+    /// 水平配准偏移，单位为像素。
+    /// Horizontal registration offset in pixels.
     #[serde(default)]
     pub translation_x: i32,
+    /// 垂直配准偏移，单位为像素。
+    /// Vertical registration offset in pixels.
     #[serde(default)]
     pub translation_y: i32,
+    /// 候选匹配得分，不参与恒等判定。
+    /// Candidate match score excluded from the identity check.
     pub score: f32,
+    /// 每单位纵向位移引起的水平采样偏移。
+    /// Horizontal sampling offset per unit vertical displacement.
     #[serde(default)]
     pub shear_x: f32,
+    /// 是否执行了水平镜像。
+    /// Whether horizontal reflection was applied.
     #[serde(default)]
     pub mirrored: bool,
 }
 
 impl SyncRegistration {
+    /// 保留传入得分，构造无几何改动的配准。
+    /// Keeps the supplied score with no geometric changes.
     pub fn identity(score: f32) -> Self {
         Self {
             rotation_degrees: 0.0,
@@ -32,6 +54,8 @@ impl SyncRegistration {
         }
     }
 
+    /// 角度和倍率容差为 0.001，错切容差为 0.00001，平移和镜像须精确为空。
+    /// Angle and scale tolerances are 0.001 and shear tolerance is 0.00001. Translation and reflection must be absent.
     pub fn is_identity(&self) -> bool {
         self.rotation_degrees.abs() < 0.001
             && (self.scale - 1.0).abs() < 0.001
@@ -42,12 +66,8 @@ impl SyncRegistration {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct RegistrationCandidate {
-    pub image: DynamicImage,
-    pub registration: SyncRegistration,
-}
-
+/// 从输出像素反向映射到源图，两幅图各轴中心取 (边长−1)/2。
+/// Maps output pixels back to the source using (length−1)/2 as each axis center.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AffineTransform {
     output_width: u32,
@@ -64,28 +84,45 @@ pub(crate) struct AffineTransform {
 }
 
 impl AffineTransform {
+    /// 按源图像素移动采样中心，忽略非有限分量。
+    /// Shifts the sampling center in source pixels and ignores nonfinite components.
     pub(crate) fn translated(mut self, x: f32, y: f32) -> Self {
         // 采样原点允许亚像素偏移，避免编辑器裁边的半像素中心差被误当作载荷损坏。
         // Subpixel sampling offsets keep half-pixel center shifts from editor crops from being mistaken for payload damage.
-        self.source_center_x += x;
-        self.source_center_y += y;
+        if x.is_finite() {
+            self.source_center_x += x;
+        }
+        if y.is_finite() {
+            self.source_center_y += y;
+        }
         self
     }
 
+    /// 将输出偏移按逆旋转和逆缩放换算，非有限分量置零，换算不含错切。
+    /// Maps output offsets through inverse rotation and scale, zeroing nonfinite components and excluding shear.
     pub(crate) fn shifted_origin(self, x: f32, y: f32) -> Self {
+        let x = if x.is_finite() { x } else { 0.0 };
+        let y = if y.is_finite() { y } else { 0.0 };
         self.translated(
             (self.cosine * x + self.sine * y) * self.inverse_scale,
             (-self.sine * x + self.cosine * y) * self.inverse_scale,
         )
     }
 
+    /// 按有限斜率 tan(角度) 水平错切，保持画布大小。
+    /// Applies a finite horizontal slope tan(angle) while retaining canvas size.
     pub(crate) fn horizontal_shear(width: u32, height: u32, slope: f32) -> Option<Self> {
+        if !slope.is_finite() {
+            return None;
+        }
         let mut transform = Self::new(width, height, 0.0, 1.0)?;
         transform.nearest = true;
         transform.shear_x = slope;
         Some(transform)
     }
 
+    /// 近四分之一圈时先调整画布，再启用最近邻并按输出坐标移动原点。
+    /// Adjusts the canvas near quarter turns before choosing nearest sampling and shifting the output origin.
     pub(crate) fn registered(
         width: u32,
         height: u32,
@@ -98,8 +135,8 @@ impl AffineTransform {
         // 连续角靠近四分之一圈时也交换画布方向，避免只照顾精确九十度而裁掉一般大角度图片。
         // Swap the canvas near quarter turns as well, avoiding a special case that preserves exact ninety-degree images but crops general large rotations.
         if ((angle + 90.0).rem_euclid(180.0) - 90.0).abs() > 45.0 {
-            transform.output_width = (height as f32 * scale).round().max(1.0) as u32;
-            transform.output_height = (width as f32 * scale).round().max(1.0) as u32;
+            transform.output_width = (height as f64 * scale as f64).round().max(1.0) as u32;
+            transform.output_height = (width as f64 * scale as f64).round().max(1.0) as u32;
             transform.output_center_x = (transform.output_width as f32 - 1.0) * 0.5;
             transform.output_center_y = (transform.output_height as f32 - 1.0) * 0.5;
         }
@@ -107,6 +144,8 @@ impl AffineTransform {
         Some(transform.shifted_origin(x, y))
     }
 
+    /// 接受非空图像、有限角度和 0.25 至 4 倍缩放。正负 90° 附近 0.001° 内交换宽高。
+    /// Accepts nonempty images, finite angles and scales from 0.25 to 4. Swaps dimensions within 0.001° of ±90°.
     pub(crate) fn new(
         source_width: u32,
         source_height: u32,
@@ -145,6 +184,8 @@ impl AffineTransform {
         ))
     }
 
+    /// 针对按原比例扩展画布的导出，按增长率还原尺寸并单独控制内容缩放。
+    /// For aspect-preserving canvas expansion, undo canvas growth separately from content scale.
     pub(crate) fn new_expanded_canvas_correction(
         source_width: u32,
         source_height: u32,
@@ -179,6 +220,8 @@ impl AffineTransform {
         ))
     }
 
+    /// 针对固定画布内的旋转与铺满裁切，保留输出宽高。
+    /// Keeps output dimensions for fixed-canvas rotation and fill cropping.
     pub(crate) fn new_fixed_canvas_fit_correction(
         source_width: u32,
         source_height: u32,
@@ -212,6 +255,8 @@ impl AffineTransform {
         ))
     }
 
+    /// 针对中心缩放后裁回原尺寸的导出，固定旋转为零。
+    /// Models a centered zoom cropped back to the original size at zero rotation.
     pub(crate) fn new_center_zoom_correction(
         source_width: u32,
         source_height: u32,
@@ -237,6 +282,8 @@ impl AffineTransform {
         ))
     }
 
+    /// 从轴对齐包围盒反推双轴尺寸，接近 45° 的奇异方向缺少原尺寸时跳过。
+    /// Infers both dimensions from axis-aligned bounds and skips singular directions near 45° without original dimensions.
     pub(crate) fn new_aabb_padded_correction(
         source_width: u32,
         source_height: u32,
@@ -252,7 +299,9 @@ impl AffineTransform {
         )
     }
 
-    pub(crate) fn new_aabb_padded_correction_with_header(
+    /// 行列式绝对值低于 0.08 时只能采用已知原尺寸。
+    /// An absolute determinant below 0.08 requires known original dimensions.
+    fn new_aabb_padded_correction_with_header(
         source_width: u32,
         source_height: u32,
         rotation_degrees: f32,
@@ -311,6 +360,8 @@ impl AffineTransform {
         ))
     }
 
+    /// 单轴被裁时，keep_height 为真表示沿用高度反推宽度，否则沿用宽度。
+    /// For single-axis crops, keep_height retains height to infer width. Otherwise width is retained.
     pub(crate) fn new_aabb_axis_cropped_correction(
         source_width: u32,
         source_height: u32,
@@ -344,7 +395,10 @@ impl AffineTransform {
             {
                 return None;
             }
-            (snap_to_nearest_block_period(recovered_width), source_height)
+            (
+                snap_to_nearest_block_period(recovered_width * content_scale),
+                (source_height as f32 * content_scale).round().max(1.0) as u32,
+            )
         } else {
             let recovered_height = (source_height as f32 - source_width as f32 * sine) / cosine;
             if !recovered_height.is_finite()
@@ -353,7 +407,10 @@ impl AffineTransform {
             {
                 return None;
             }
-            (source_width, snap_to_nearest_block_period(recovered_height))
+            (
+                (source_width as f32 * content_scale).round().max(1.0) as u32,
+                snap_to_nearest_block_period(recovered_height * content_scale),
+            )
         };
         Some(Self::from_parts(
             source_width,
@@ -366,6 +423,8 @@ impl AffineTransform {
         ))
     }
 
+    /// 反解紧裁旋转矩形，行列式绝对值低于 0.05 时放弃不稳定解。
+    /// Inverts tight rotated bounds and rejects unstable solutions below an absolute determinant of 0.05.
     pub(crate) fn new_tight_bounds_correction(
         source_width: u32,
         source_height: u32,
@@ -470,6 +529,8 @@ impl AffineTransform {
     }
 }
 
+// 吸附到最近的八像素周期，等距时取较小的正边界。
+// Snap to the nearest eight-pixel period, favoring the lower positive boundary on ties.
 fn snap_to_nearest_block_period(value: f32) -> u32 {
     if !value.is_finite() || value < 1.0 {
         return 1;
@@ -487,6 +548,8 @@ fn snap_to_nearest_block_period(value: f32) -> u32 {
     }
 }
 
+// 余数 0 或 1 的距离减去 0.15，轻微偏向完整块或多一个边缘像素的尺寸。
+// Subtract 0.15 from distances for remainders 0 or 1 to favor full blocks or a single extra edge pixel.
 fn snap_to_header_period(value: f32) -> u32 {
     if !value.is_finite() || value < 1.0 {
         return 1;
@@ -511,6 +574,8 @@ fn snap_to_header_period(value: f32) -> u32 {
     best
 }
 
+// 只修正距离下一八像素边界不超过两像素的舍入结果。
+// Adjust only rounded dimensions within two pixels of the next eight-pixel boundary.
 fn round_up_near_block_boundary(value: f32) -> u32 {
     let rounded = (value.round() as u64).clamp(1, u32::MAX as u64) as u32;
     let remainder = rounded % 8;
@@ -523,6 +588,8 @@ fn round_up_near_block_boundary(value: f32) -> u32 {
     }
 }
 
+// 取两轴所需增长率的较大值，使等比画布容纳旋转后的内容。
+// Use the larger growth factor so an aspect-preserving canvas contains the rotated content.
 fn aspect_canvas_growth(width: u32, height: u32, rotation_degrees: f32) -> Option<f32> {
     if width == 0 || height == 0 || !rotation_degrees.is_finite() {
         return None;
@@ -538,6 +605,8 @@ fn aspect_canvas_growth(width: u32, height: u32, rotation_degrees: f32) -> Optio
     growth.is_finite().then_some(growth)
 }
 
+/// 输入短边至少 64，每边最多裁去三分之一。总裁量不足 4 或剩余短边不足 48 时返回空值。
+/// Requires a short side of 64 and trims at most one third per edge. Returns None for less than four pixels removed in total or a remaining side below 48.
 pub fn trim_uniform_border(source: &RgbaImage) -> Option<RgbaImage> {
     if source.width() < 64 || source.height() < 64 {
         return None;
@@ -549,21 +618,21 @@ pub fn trim_uniform_border(source: &RgbaImage) -> Option<RgbaImage> {
     let mut top = 0;
     let mut bottom = source.height();
 
-    while left < max_x_trim && border_column(source, left, top, bottom) {
+    while left < max_x_trim && border_line(top, bottom, |y| source.get_pixel(left, y)) {
         left += 1;
     }
     while right > left + 1
         && source.width() - right < max_x_trim
-        && border_column(source, right - 1, top, bottom)
+        && border_line(top, bottom, |y| source.get_pixel(right - 1, y))
     {
         right -= 1;
     }
-    while top < max_y_trim && border_row(source, top, left, right) {
+    while top < max_y_trim && border_line(left, right, |x| source.get_pixel(x, top)) {
         top += 1;
     }
     while bottom > top + 1
         && source.height() - bottom < max_y_trim
-        && border_row(source, bottom - 1, left, right)
+        && border_line(left, right, |x| source.get_pixel(x, bottom - 1))
     {
         bottom -= 1;
     }
@@ -577,34 +646,17 @@ pub fn trim_uniform_border(source: &RgbaImage) -> Option<RgbaImage> {
     Some(imageops::crop_imm(source, left, top, right - left, bottom - top).to_image())
 }
 
-fn border_column(source: &RgbaImage, x: u32, top: u32, bottom: u32) -> bool {
-    let length = bottom.saturating_sub(top).max(1);
-    let step = (length / 192).max(1);
+// 裁边用白黑阈值 232/7 容纳抗锯齿，斜率提示用 254/1 锁定纯色，角点分类用 242/13 容纳轻微色偏。
+// Trimming tolerates fringes at white/black thresholds 232/7. Slope hints require near-solid fill at 254/1. Corner classification allows mild variation at 242/13.
+fn border_line<'a>(start: u32, end: u32, pixel: impl Fn(u32) -> &'a Rgba<u8>) -> bool {
+    let step = (end.saturating_sub(start) / 192).max(1);
     let mut samples = 0_u32;
     let mut border = 0_u32;
-    let mut y = top;
-    while y < bottom {
+    for position in (start..end).step_by(step as usize) {
         samples += 1;
-        if is_uniform_border_pixel(source.get_pixel(x, y)) {
+        if is_uniform_border_pixel(pixel(position)) {
             border += 1;
         }
-        y = y.saturating_add(step);
-    }
-    samples > 0 && border as f32 / samples as f32 >= 0.96
-}
-
-fn border_row(source: &RgbaImage, y: u32, left: u32, right: u32) -> bool {
-    let length = right.saturating_sub(left).max(1);
-    let step = (length / 192).max(1);
-    let mut samples = 0_u32;
-    let mut border = 0_u32;
-    let mut x = left;
-    while x < right {
-        samples += 1;
-        if is_uniform_border_pixel(source.get_pixel(x, y)) {
-            border += 1;
-        }
-        x = x.saturating_add(step);
     }
     samples > 0 && border as f32 / samples as f32 >= 0.96
 }
@@ -617,6 +669,8 @@ fn is_uniform_border_pixel(pixel: &Rgba<u8>) -> bool {
         || (pixel[0] <= 7 && pixel[1] <= 7 && pixel[2] <= 7)
 }
 
+/// 四角抽样中至少三块同类才提示存在旋转补边。
+/// At least three matching corner patches suggest rotation padding.
 pub(crate) fn has_uniform_rotation_padding(image: &RgbaImage) -> bool {
     if image.width() < 64 || image.height() < 64 {
         return false;
@@ -640,6 +694,8 @@ pub(crate) fn has_uniform_rotation_padding(image: &RgbaImage) -> bool {
     counts.into_iter().skip(1).max().unwrap_or(0) >= 3
 }
 
+/// extent 是校正轴上的像素跨度，center 是源图坐标中的内容中心。
+/// Extent measures pixel spans on corrected axes. Center locates the content in source coordinates.
 #[derive(Clone, Copy)]
 pub(crate) struct PaddedRotation {
     inverse_angle: f64,
@@ -655,7 +711,7 @@ impl PaddedRotation {
     }
 
     pub(crate) fn size(self, quarter: i32) -> (u32, u32) {
-        let [width, height] = self.extent.map(|span| span.round() as u32 + 1);
+        let [width, height] = self.extent.map(|span| span.round().max(1.0) as u32);
         if quarter % 2 == 0 {
             (width, height)
         } else {
@@ -671,7 +727,7 @@ impl PaddedRotation {
         };
         // 头中的原始尺寸约束整个边长，联合两轴拟合可抑制边缘量化在远端累积的漂移。
         // Original header dimensions constrain the full side lengths; fitting both axes reduces far-edge drift from edge quantization.
-        ((width * f64::from(size.0 - 1) + height * f64::from(size.1 - 1))
+        ((width * f64::from(size.0) + height * f64::from(size.1))
             / (width * width + height * height)) as f32
     }
 
@@ -700,6 +756,8 @@ impl PaddedRotation {
     }
 }
 
+/// 从边缘射线拟合内容边界，证据不足时返回空值，取消时传播错误。
+/// Fits content bounds from edge rays. Insufficient evidence yields None and cancellation propagates as an error.
 pub(crate) fn measure_padded_rotation(image: &RgbaImage) -> crate::Result<Option<PaddedRotation>> {
     let (width, height) = image.dimensions();
     if width < 64 || height < 64 {
@@ -812,6 +870,8 @@ pub(crate) fn measure_padded_rotation(image: &RgbaImage) -> crate::Result<Option
     }))
 }
 
+/// 长基线候选按 1.5 像素内的共识点数排名，至少八个内点才以最小二乘重估斜率。
+/// Rank long baselines by consensus within 1.5 pixels and refit the slope by least squares with at least eight inliers.
 fn fit_padded_edge(points: &[(f64, f64)], minimum_span: f64) -> Option<(f64, f64)> {
     // 只用长基线上的一致边缘点重拟合；白色内容和插值过渡会让个别射线越过实际边线。
     // Refit only consistent points across a long baseline because white content and interpolated fringes can carry individual rays past the true edge.
@@ -848,12 +908,16 @@ fn fit_padded_edge(points: &[(f64, f64)], minimum_span: f64) -> Option<(f64, f64
     Some((covariance / variance, variance))
 }
 
+/// 候选校正角以度表示，置信度来自边界拟合残差。
+/// Candidate correction in degrees with confidence derived from edge fit residuals.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PaddingHint {
     pub angle: f32,
     pub confidence: f32,
 }
 
+/// 至少两段边缘斜率一致才返回正反两种方向，较可信方向优先。
+/// Requires agreement across at least two edge segments and returns both signs with the preferred direction first.
 pub(crate) fn padding_hints(image: &RgbaImage) -> Vec<PaddingHint> {
     let mut estimates = Vec::new();
     // 裁回原高度的旋转图常只剩两个白角，必须根据多条边界的直线一致性判断，不能要求三个白角。
@@ -871,36 +935,33 @@ pub(crate) fn padding_hints(image: &RgbaImage) -> Vec<PaddingHint> {
                 image.width()
             };
             let stride = (length / 256).max(1);
-            for segment in 0..4 {
-                let mut points = Vec::new();
-                for along in (0..length).step_by(stride as usize) {
-                    if along * 4 / length != segment {
-                        continue;
+            let mut segments: [Vec<_>; 4] = std::array::from_fn(|_| Vec::new());
+            for along in (0..length).step_by(stride as usize) {
+                let pixel = |inward| {
+                    let across = if far { depth - 1 - inward } else { inward };
+                    if vertical {
+                        image.get_pixel(along, across)
+                    } else {
+                        image.get_pixel(across, along)
                     }
-                    let pixel = |inward| {
-                        let across = if far { depth - 1 - inward } else { inward };
-                        if vertical {
-                            image.get_pixel(along, across)
-                        } else {
-                            image.get_pixel(across, along)
-                        }
-                    };
-                    let is_fill = |p: &Rgba<u8>| {
-                        p[3] <= 8
-                            || p[0].min(p[1]).min(p[2]) >= 254
-                            || p[0].max(p[1]).max(p[2]) <= 1
-                    };
-                    if !is_fill(pixel(0)) {
-                        continue;
-                    }
-                    let mut inward = 0;
-                    while inward < depth / 3 && is_fill(pixel(inward)) {
-                        inward += 1;
-                    }
-                    if inward > 2 && inward < depth / 3 {
-                        points.push((along as f64, inward as f64));
-                    }
+                };
+                let is_fill = |p: &Rgba<u8>| {
+                    p[3] <= 8
+                        || p[0].min(p[1]).min(p[2]) >= 254
+                        || p[0].max(p[1]).max(p[2]) <= 1
+                };
+                if !is_fill(pixel(0)) {
+                    continue;
                 }
+                let mut inward = 0;
+                while inward < depth / 3 && is_fill(pixel(inward)) {
+                    inward += 1;
+                }
+                if inward > 2 && inward < depth / 3 {
+                    segments[(along * 4 / length) as usize].push((along as f64, inward as f64));
+                }
+            }
+            for points in segments {
                 if points.len() < 12 {
                     continue;
                 }
@@ -963,109 +1024,6 @@ pub(crate) fn rotation_padding_angle_hints(image: &RgbaImage) -> Vec<f32> {
         .collect()
 }
 
-#[allow(dead_code)]
-fn padding_boundary_angle(
-    image: &RgbaImage,
-    corner_right: bool,
-    corner_bottom: bool,
-    scan_rows: bool,
-    maximum_depth: u32,
-    stride: u32,
-) -> Option<f32> {
-    let corner_x = if corner_right { image.width() - 1 } else { 0 };
-    let corner_y = if corner_bottom { image.height() - 1 } else { 0 };
-    let expected_kind = padding_pixel_kind(image.get_pixel(corner_x, corner_y));
-    if expected_kind == 0 {
-        return None;
-    }
-    let inward_limit = if scan_rows {
-        image.width() / 2
-    } else {
-        image.height() / 2
-    };
-    let mut points = Vec::new();
-    let mut depth = 0_u32;
-    while depth < maximum_depth {
-        let mut boundary = None;
-        let mut inward = 0_u32;
-        while inward < inward_limit {
-            let (x, y) = if scan_rows {
-                (
-                    if corner_right {
-                        image.width() - 1 - inward
-                    } else {
-                        inward
-                    },
-                    if corner_bottom {
-                        image.height() - 1 - depth
-                    } else {
-                        depth
-                    },
-                )
-            } else {
-                (
-                    if corner_right {
-                        image.width() - 1 - depth
-                    } else {
-                        depth
-                    },
-                    if corner_bottom {
-                        image.height() - 1 - inward
-                    } else {
-                        inward
-                    },
-                )
-            };
-            if padding_pixel_kind(image.get_pixel(x, y)) != expected_kind {
-                boundary = Some(inward as f32);
-                break;
-            }
-            inward += 1;
-        }
-        if let Some(boundary) = boundary {
-            if boundary >= 1.0 {
-                points.push((depth as f32, boundary));
-            }
-        }
-        depth = depth.saturating_add(stride);
-    }
-    if points.len() < 8 {
-        return None;
-    }
-    let minimum = points
-        .iter()
-        .map(|(_, boundary)| *boundary)
-        .fold(f32::INFINITY, f32::min);
-    let maximum = points
-        .iter()
-        .map(|(_, boundary)| *boundary)
-        .fold(f32::NEG_INFINITY, f32::max);
-    if maximum - minimum < 4.0 {
-        return None;
-    }
-    let count = points.len() as f32;
-    let mean_depth = points.iter().map(|(value, _)| *value).sum::<f32>() / count;
-    let mean_boundary = points.iter().map(|(_, value)| *value).sum::<f32>() / count;
-    let numerator = points
-        .iter()
-        .map(|(depth, boundary)| (depth - mean_depth) * (boundary - mean_boundary))
-        .sum::<f32>();
-    let denominator = points
-        .iter()
-        .map(|(depth, _)| (depth - mean_depth).powi(2))
-        .sum::<f32>();
-    if denominator <= f32::EPSILON {
-        return None;
-    }
-    let slope = (numerator / denominator).abs();
-    if !slope.is_finite() || slope <= 0.001 {
-        return None;
-    }
-    let reduced_slope = slope.min(1.0 / slope);
-    let angle = reduced_slope.atan().to_degrees();
-    angle.is_finite().then_some(angle)
-}
-
 fn uniform_padding_patch_kind(image: &RgbaImage, start_x: u32, start_y: u32, side: u32) -> u8 {
     let sample_offsets = [0, side / 2, side.saturating_sub(1)];
     let mut expected = 0_u8;
@@ -1097,27 +1055,7 @@ fn padding_pixel_kind(pixel: &Rgba<u8>) -> u8 {
     }
 }
 
-pub fn transform_image(image: &DynamicImage, rotation_degrees: f32, scale: f32) -> DynamicImage {
-    let source = image.to_rgba8();
-    transform_rgba_image(&source, rotation_degrees, scale)
-}
-
-pub(crate) fn transform_rgba_image(
-    source: &RgbaImage,
-    rotation_degrees: f32,
-    scale: f32,
-) -> DynamicImage {
-    let Some(transform) =
-        AffineTransform::new(source.width(), source.height(), rotation_degrees, scale)
-    else {
-        return DynamicImage::ImageRgba8(source.clone());
-    };
-    let Some(output) = materialize_transform(source, &transform) else {
-        return DynamicImage::ImageRgba8(source.clone());
-    };
-    DynamicImage::ImageRgba8(output)
-}
-
+#[cfg(test)]
 pub(crate) fn materialize_transform(
     source: &RgbaImage,
     transform: &AffineTransform,
@@ -1127,6 +1065,8 @@ pub(crate) fn materialize_transform(
         .flatten()
 }
 
+/// 以像素置换实现 90°、180°、270°，每 64 行及完成时检查中止。
+/// Permutes pixels for 90°, 180° or 270° and checks for interruption every 64 rows and at completion.
 pub(crate) fn materialize_exact_orientation_checked<E, F>(
     source: &RgbaImage,
     rotation_degrees: f32,
@@ -1177,6 +1117,8 @@ where
     Ok(Some(output))
 }
 
+/// 超预算时返回空值，越界采样保留黑色。每 64 行及完成时检查中止。
+/// Returns None over budget and leaves out-of-bounds samples black. Checks interruption every 64 rows and at completion.
 pub(crate) fn materialize_transform_checked<E, F>(
     source: &RgbaImage,
     transform: &AffineTransform,
@@ -1210,81 +1152,24 @@ where
     Ok(Some(output))
 }
 
-pub fn registration_candidates(image: &DynamicImage) -> Vec<RegistrationCandidate> {
-    const ANGLES: [f32; 20] = [
-        -5.0, -3.0, -2.5, -2.0, -1.0, -0.5, -0.25, -0.1, 0.0, 0.1, 0.25, 0.5, 1.0, 2.0, 2.5, 3.0,
-        5.0, 90.0, -90.0, 180.0,
-    ];
-    const SCALES: [f32; 13] = [
-        0.5,
-        0.625,
-        0.75,
-        0.8,
-        0.875,
-        0.95,
-        1.0,
-        1.05,
-        1.125,
-        1.25,
-        1.333_333_4,
-        1.5,
-        1.75,
-    ];
-    let mut candidates = Vec::new();
-    let source = image.to_rgba8();
-    for angle in ANGLES {
-        for scale in SCALES {
-            if angle == 0.0 && (scale - 1.0).abs() < f32::EPSILON {
-                continue;
-            }
-            let Some(transform) =
-                AffineTransform::new(source.width(), source.height(), angle, scale)
-            else {
-                continue;
-            };
-            let Some(output) = materialize_transform(&source, &transform) else {
-                continue;
-            };
-            candidates.push(RegistrationCandidate {
-                image: DynamicImage::ImageRgba8(output),
-                registration: SyncRegistration {
-                    rotation_degrees: angle,
-                    scale,
-                    translation_x: 0,
-                    translation_y: 0,
-                    score: 0.0,
-                    shear_x: 0.0,
-                    mirrored: false,
-                },
-            });
-        }
-    }
-    candidates
-}
-
 fn nearest_sample(image: &RgbaImage, x: f32, y: f32) -> Option<Rgba<u8>> {
-    if x < 0.0
-        || y < 0.0
-        || x > image.width().saturating_sub(1) as f32
-        || y > image.height().saturating_sub(1) as f32
-    {
+    let max_x = image.width().saturating_sub(1) as f32;
+    let max_y = image.height().saturating_sub(1) as f32;
+    if !(x >= 0.0 && y >= 0.0 && x <= max_x && y <= max_y) {
         return None;
     }
     Some(
         *image.get_pixel(
-            x.round().clamp(0.0, image.width().saturating_sub(1) as f32) as u32,
-            y.round()
-                .clamp(0.0, image.height().saturating_sub(1) as f32) as u32,
+            x.round().clamp(0.0, max_x) as u32,
+            y.round().clamp(0.0, max_y) as u32,
         ),
     )
 }
 
 fn bilinear_sample(image: &RgbaImage, x: f32, y: f32) -> Option<Rgba<u8>> {
-    if x < 0.0
-        || y < 0.0
-        || x > image.width().saturating_sub(1) as f32
-        || y > image.height().saturating_sub(1) as f32
-    {
+    let max_x = image.width().saturating_sub(1) as f32;
+    let max_y = image.height().saturating_sub(1) as f32;
+    if !(x >= 0.0 && y >= 0.0 && x <= max_x && y <= max_y) {
         return None;
     }
     let x0 = x.floor() as u32;

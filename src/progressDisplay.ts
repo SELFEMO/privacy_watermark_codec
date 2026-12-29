@@ -1,13 +1,15 @@
 import { translator, type Language, type MessageKey, type Translator } from "./messages";
-import type { TaskProgressEvent } from "./types";
+import type { TaskDisplayProgress } from "./types";
 
+// 失败或取消时保留上次进度，最高显示 99%，避免把终止误读成全量完成。
+// Keep the last progress value on failure or cancellation and cap it at 99% to distinguish a stop from completion.
 export function clampFailurePercent(
   prev: number | undefined,
   incoming: number | undefined,
   outcome: string,
 ): number {
   if (outcome === "failed" || outcome === "cancelled") {
-    return Math.round(Math.max(0, Math.min(prev ?? incoming ?? 0, 99)));
+    return Math.round(Math.max(0, Math.min(Math.max(prev ?? 0, incoming ?? 0), 99)));
   }
   return Math.round(Math.max(0, Math.min(incoming ?? 0, 100)));
 }
@@ -17,6 +19,8 @@ function containsChinese(text: string): boolean {
 }
 
 const english = translator("en");
+// 按顺序先匹配带参数的完整消息，再处理短前缀，保留路径和数字等运行时信息。
+// Match full messages with parameters before shorter prefixes to preserve paths and numeric details.
 const replacements: Array<[RegExp, string]> = [
   [/正在准备批量编码任务/g, "Preparing batch encoding task"],
   [/正在写入批次密钥文件/g, "Writing batch key file"],
@@ -55,7 +59,9 @@ const replacements: Array<[RegExp, string]> = [
   [/已运行\s*(\d+)\s*秒/g, "elapsed $1s"],
   [/已生成\s*(\d+)\s*帧/g, "$1 frame(s) generated"],
   [/任务已取消/g, "Task cancelled"],
-  [/编码输出目录不存在或不是绝对路径/g, "The output folder does not exist or its path is not absolute."],
+  [/输出文件夹必须使用绝对路径/g, "The output folder must use an absolute path."],
+  [/仅支持本地编码输出目录/g, "Choose a local folder for encoded files."],
+  [/编码输出路径必须是目录，不能是符号链接/g, "Choose an output directory without a symbolic link."],
   [/打开编码输出目录失败：(.+)/g, "Could not open the output folder ($1)."],
   [/后台任务异常终止[:：]\s*/g, "Background task terminated unexpectedly: "],
   [/请至少选择一个待解码媒体文件/g, "Select at least one media file to decode"],
@@ -65,8 +71,10 @@ const replacements: Array<[RegExp, string]> = [
   [/不支持的文件类型[:：]\s*/g, "Unsupported file type: "],
   [/未知来源隐私水印扫描当前仅支持图片[:：]\s*/g, "Unknown-source watermark scanning currently supports images only: "],
   [/水印文本不能为空/g, "Watermark text cannot be empty"],
-  [/嵌入强度必须位于\s*3\s*到\s*20\s*之间/g, "Embedding strength must be between 3 and 20"],
-  [/当前参数得到的 PSNR 为\s*([0-9.]+)\s*dB，低于\s*([0-9.]+)\s*dB。请降低嵌入强度或缩短文本/g, "The current settings produced PSNR $1 dB, below $2 dB. Lower the embedding strength or shorten the text."],
+  [/第\s*(\d+)\s*帧水印嵌入失败[:：]\s*/g, "Could not embed the watermark in frame $1: "],
+  [/(?:参数无效[:：]\s*)?(?:水印强度必须在|嵌入强度必须位于)\s*3\s*到\s*20\s*之间/g, "Embedding strength must be between 3 and 20."],
+  [/(?:参数无效[:：]\s*)?当前参数得到的 PSNR 为\s*([0-9.]+)\s*dB，必须高于\s*([0-9.]+)\s*dB。请降低嵌入强度或缩短文本/g, "The current settings produced a PSNR of $1 dB. It must exceed $2 dB. Lower the embedding strength or shorten the text."],
+  [/成品第\s*(\d+)\s*帧的 RGB PSNR 为\s*([0-9.]+)\s*dB，必须严格大于\s*([0-9.]+)\s*dB/g, "Output frame $1 has an RGB PSNR of $2 dB. It must exceed $3 dB."],
   [/FFmpeg 命令执行失败（退出码\s*([^）]+)）[:：]\s*/g, "FFmpeg command failed (exit code $1): "],
   [/无法启动\s*([\s\S]*?)[:：]\s*Permission denied \(os error 13\)/g, "Unable to start $1: permission denied. Run npm run ffmpeg:manifest or chmod +x the bundled FFmpeg files."],
   [/无法执行\s*([\s\S]*?)[:：]\s*Permission denied \(os error 13\)/g, "Unable to execute $1: permission denied. Run npm run ffmpeg:manifest or chmod +x the bundled FFmpeg files."],
@@ -80,17 +88,19 @@ const replacements: Array<[RegExp, string]> = [
   [/执行结果失败[:：]\s*/g, "result failed: "],
 ];
 
-export function formatProgressMessage(language: Language, progress: TaskProgressEvent | null): string {
+export function formatProgressMessage(language: Language, progress: TaskDisplayProgress | null): string {
   if (!progress?.message) return "";
   if (language === "zh") return progress.message;
 
   return englishProgressMessage(progress) || localizeRuntimeMessage(language, progress.message, progress.phase);
 }
 
-function englishProgressMessage(progress: TaskProgressEvent): string {
+function englishProgressMessage(progress: TaskDisplayProgress): string {
   const current = progress.current ?? 0;
   const total = progress.total ?? 0;
   const counter = total ? `${current}/${total}` : "";
+  const frameCounter = progress.unitKind === "frame" && progress.unitTotal
+    ? `${progress.unitCurrent}/${progress.unitTotal}` : "";
   const message = progress.message;
   switch (progress.phase) {
     case "preparing":
@@ -107,6 +117,7 @@ function englishProgressMessage(progress: TaskProgressEvent): string {
     case "registering-video-frames": {
       const video = progress.phase === "registering-video-frames";
       if (video) {
+        if (progress.unitKind === "frame") return `Recovering video frames: ${progress.unitCurrent}/${progress.unitTotal}`;
         const videoVerify = message.match(/完整验证第\s*(\d+)\s*帧第\s*(\d+)\/(\d+)\s*张校正图，旋转\s*([+\-0-9.]+)°，缩放\s*×([0-9.]+)/);
         if (videoVerify) {
           return `Scoring finished, fully verifying frame ${videoVerify[1]}, corrected image ${videoVerify[2]}/${videoVerify[3]}, rotation ${videoVerify[4]}°, scale ×${videoVerify[5]}`;
@@ -140,9 +151,11 @@ function englishProgressMessage(progress: TaskProgressEvent): string {
       return `Extracting video frames${stagePart}${generatedPart}${elapsedPart}`;
     }
     case "processing-video-frames":
-      return counter ? `Embedding video-frame watermark: ${counter}` : "Embedding video-frame watermark";
+      return frameCounter ? `Embedding video-frame watermark: ${frameCounter}` : "Embedding video-frame watermark";
     case "checking-video-frames":
-      return counter ? `Decoding and inspecting video frames: ${counter}` : "Decoding and inspecting video frames";
+      return frameCounter ? `Decoding and inspecting video frames: ${frameCounter}` : "Decoding and inspecting video frames";
+    case "verifying-video":
+      return frameCounter ? `${english("progressVerifyingVideo")}: ${frameCounter}` : english("progressVerifyingVideo");
     case "summarizing-video":
       return "Summarizing video inspection results";
     case "writing-evidence":
@@ -162,13 +175,15 @@ function englishProgressMessage(progress: TaskProgressEvent): string {
   }
 }
 
+// 英文译文中可以保留中文路径。没有模板命中时才显示阶段名，缺少阶段则返回空串。
+// Translated text may contain Chinese paths. Only unmatched messages fall back to the phase label or an empty string.
 export function localizeRuntimeMessage(language: Language, message: string, phase?: string): string {
   if (!message || language === "zh" || !containsChinese(message)) return message;
   let localized = message;
   for (const [pattern, replacement] of replacements) {
     localized = localized.replace(pattern, replacement);
   }
-  if (!containsChinese(localized)) return localized;
+  if (localized !== message) return localized;
   return phase ? progressPhaseLabel(english, phase) : "";
 }
 
@@ -187,6 +202,7 @@ const phaseLabels: Record<string, MessageKey> = {
   "checking-video-frames": "progressCheckingFrames",
   "registering-video-frames": "progressRegisteringVideoFrames",
   "muxing-video": "progressMuxingVideo",
+  "verifying-video": "progressVerifyingVideo",
   "summarizing-video": "progressSummarizingVideo",
   "writing-evidence": "progressWritingEvidence",
   "completed-file": "progressCompletedFile",

@@ -1,3 +1,5 @@
+// 命令名对应 Rust 注册表，事件名对应后端发送端。请求和响应沿用 Serde 的 camelCase 字段。
+// Match command names to the Rust registry and event names to their emitters. Request and response fields follow Serde camelCase.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -33,8 +35,10 @@ export function cancelTask(request: CancelTaskRequest) {
   return invoke<void>("cancel_task", { request });
 }
 
+// 只识别后端的取消措辞，含 cancel 的文件名仍可能对应真实错误。
+// Match the backend cancellation phrases so a file name containing “cancel” cannot hide an error.
 export function isCancellationMessage(message: string): boolean {
-  return message.includes("任务已取消") || message.toLowerCase().includes("cancel");
+  return /(?:^|[:：]\s*)(?:任务已取消|task cancelled)$/i.test(message.trim());
 }
 
 export function openEncodeOutput(outputRoot: string) {

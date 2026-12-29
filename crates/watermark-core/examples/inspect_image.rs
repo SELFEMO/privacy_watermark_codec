@@ -1,3 +1,7 @@
+//! 用 `inspect_image IMAGE KEY [direct|probe|SECONDS]` 诊断单图，默认恢复 10 秒，也可禁用配准、只探测公开头或指定秒数。
+//! Use `inspect_image IMAGE KEY [direct|probe|SECONDS]` for default 10-second recovery, direct extraction, header probing or a custom budget.
+//! 探测模式跳过密钥读取，诊断不打印密钥或正文。
+//! Probe mode skips key loading. Diagnostics omit keys and watermark text.
 use std::{
     env,
     path::Path,
@@ -41,6 +45,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             allow_registration: !direct,
         },
         RecoveryOptions {
+            // 超过 10 秒的请求需要深入模式，否则标准模式会截短预算。
+            // Requests over 10 seconds need Deep mode to exceed the Standard cap.
             mode: if budget > 10 {
                 RecoveryMode::Deep
             } else {
@@ -48,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             max_duration: Some(Duration::from_secs(budget)),
             cancellation: None,
+            outer_parallel: false,
         },
         |progress| {
             events += 1;

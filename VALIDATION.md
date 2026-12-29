@@ -1,6 +1,6 @@
 # 桌面应用构建与验证记录
 
-最新验收见 [v2.0.2 验证记录](#v202-验证记录)。`main` 已将应用版本更新为 2.0.2，正式下载仍为 [v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1)。
+各节记录分别绑定至对应提交、版本与测试环境。最近一次平台验证记录见 [v2.0.2 验证记录](#v202-验证记录)，最新正式版下载见 [GitHub Releases](https://github.com/SELFEMO/privacy_watermark_codec/releases/latest)。
 
 2026-12-25 的本地构建与离线验证见 [Linux 双架构与 AppImage](#linux-2026-12-25) 和 [Windows NSIS 双架构](#windows-nsis-2026-12-25)。历史打包与启动验收见 [Linux x64 Homebrew Cask 2.0.1](#linux-x64-homebrew-cask-201)、[Windows 1.0.3](#windows-103) 和 [macOS 1.0.3](#macos-103)。各节结论仅适用于对应的构建、样本和环境。
 
@@ -485,3 +485,14 @@ b79323b50bdaea7a09047585ceda34dd264ff9b63cc8a139c83acdfd2e367bae
 ```
 
 该归档对应自编译媒体工具。已发布的 v2.0.1 使用第三方构建，见[历史来源记录](src-tauri/vendor/ffmpeg/history/v2.0.1/README.md)。AppImage 额外携带的 GTK 与 GStreamer 等组件应按实际随包清单单独核对。
+
+## Windows 2.0.1 早期双架构静态验证（含 `ffplay`）
+
+下表摘自[原中文 README](https://github.com/SELFEMO/privacy_watermark_codec/blob/95b1d319d43eada79b0999b00df2753171eb162e/README.zh-CN.md#L403-L408)，对应的[英文记录](https://github.com/SELFEMO/privacy_watermark_codec/blob/95b1d319d43eada79b0999b00df2753171eb162e/README.md#L404-L409)记载了同一批 Windows NSIS 构建的验证范围。
+
+| 平台 | 早期构建 | 含 `ffplay` 的安装包验证记录 |
+| --- | --- | --- |
+| Windows x64 | 2.0.1 NSIS 在 Windows 11 x64 上构建通过 | 开发版主窗口显示正常。静态检查确认包内主程序及 `ffmpeg`、`ffprobe`、`ffplay` 均为 x64。本次未运行 2.0.1 安装包。早期版本曾通过安装、编码和解码验证。 |
+| Windows ARM64 | 2.0.1 NSIS 在 Windows 11 x64 上交叉构建通过 | 静态检查确认包内主程序及 `ffmpeg`、`ffprobe`、`ffplay` 均为 ARM64。尚未在 ARM64 真机上验证安装和启动。 |
+
+[2026-12-25 验证的 Windows NSIS 本地构建](#windows-nsis-2026-12-25)同样标为 2.0.1，但随包媒体工具仅有项目自编译的 `ffmpeg` 和 `ffprobe` 8.1.4，不含 `ffplay`。已发布的 v2.0.1 安装包保持不变。两批验证结论分别适用于各自的构建。

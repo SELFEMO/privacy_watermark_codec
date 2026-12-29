@@ -1,6 +1,6 @@
 # 项目结构与实现总览
 
-**`main` 版本 v2.0.2（待发布）** · [版本提交 `90b1a31`](https://github.com/SELFEMO/privacy_watermark_codec/commit/90b1a31db054966673ab39d1e95436ad8d13b2fb) · [已发布的 v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1)
+[![Release](https://img.shields.io/github/v/release/SELFEMO/privacy_watermark_codec?label=Release)](https://github.com/SELFEMO/privacy_watermark_codec/releases/latest)
 
 ## 应用结构
 
@@ -61,7 +61,7 @@ macOS 原生窗口标题随当前页面和界面语言更新。各平台可从�
 
 ## 自编译媒体工具与离线使用
 
-[正式版 v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1) 使用第三方工具，来源与待核实项见[历史记录](src-tauri/vendor/ffmpeg/history/v2.0.1/README.md)。v2.0.2 在 Windows、macOS 和 Linux 的 x64、ARM64 六个目标上只随包提供自编译的 `ffmpeg` 与 `ffprobe` 8.1.4。仓库保留旧原件，安装包不带 `ffplay`。
+[正式版 v2.0.1](https://github.com/SELFEMO/privacy_watermark_codec/releases/tag/release-v2.0.1) 使用第三方工具，来源与待核实项见[历史记录](src-tauri/vendor/ffmpeg/history/v2.0.1/README.md)。当前版本在 Windows、macOS 和 Linux 的 x64、ARM64 六个目标上只随包提供自编译的 `ffmpeg` 与 `ffprobe` 8.1.4。仓库保留旧原件，安装包不带 `ffplay`。
 
 | 环节 | 资源与职责 |
 | --- | --- |
@@ -77,7 +77,7 @@ macOS 原生窗口标题随当前页面和界面语言更新。各平台可从�
 
 桌面应用和核心库采用 [Apache-2.0](LICENSE)。Windows 将正文放在安装根目录的 `LICENSE`，macOS 使用 `Contents/Resources/LICENSE`。Linux DEB 使用 `/usr/share/doc/privacy-watermark-codec/copyright`，RPM 和 AppImage 使用包内的 `/usr/share/licenses/privacy-watermark-codec/LICENSE`。
 
-自编译媒体工具采用 GPL-3.0-or-later，第三方条款见[许可证与源码索引](src-tauri/vendor/ffmpeg/README.md)。[对应源码包](src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz)通过 Git LFS 保存，应用运行时无需解压它。发布时需将归档单独附到同一版本的 Release 草稿，在说明中写出准确文件名，再执行 `npm run ffmpeg:check-release -- release-v2.0.2`。该[检查](scripts/ffmpeg/check-release.mjs)核对本地材料、目标标签记录与草稿附件，不会发布版本。AppImage 额外携带的组件另按实际内容核对。
+自编译媒体工具采用 GPL-3.0-or-later，第三方条款见[许可证与源码索引](src-tauri/vendor/ffmpeg/README.md)。[对应源码包](src-tauri/vendor/ffmpeg/source/ffmpeg-corresponding-source-8.1.4.tar.xz)通过 Git LFS 保存，应用运行时无需解压它。发布时需将归档单独附到同一版本的 Release 草稿，在说明中写出准确文件名，再执行 `npm run ffmpeg:check-release -- release-vX.Y.Z`，其中 `X.Y.Z` 须与 [`src-tauri/tauri.conf.json`](src-tauri/tauri.conf.json) 中的 `version` 一致。该[检查](scripts/ffmpeg/check-release.mjs)核对本地材料、目标标签记录与草稿附件，不会发布版本。AppImage 额外携带的组件另按实际内容核对。
 
 ## macOS 打包与分发
 
@@ -91,4 +91,4 @@ macOS 原生窗口标题随当前页面和界面语言更新。各平台可从�
 
 支持的角度与尺度搜索范围不等于所有内容都能恢复；重采样、裁切和压缩可能永久消除信息。水平剪切只针对有直线补边证据的模型，不表示通用透视或非刚性变换恢复。指纹完整性与水印认证是不同结论，正文可成功提取而内容已修改。
 
-当前 [v2.0.2 验证记录](VALIDATION.md#v202-验证记录)区分 Windows 和 Linux x64 真机验证、macOS 双架构安装包校验，以及六个目标的媒体工具检查。[历史记录](VALIDATION.md)保留此前的媒体样本、恢复边界和各版安装包摘要。
+各版本的真机验证、安装包校验、媒体工具检查及历史样本记录见 [VALIDATION.md](VALIDATION.md)。验收结论仅适用于相应的提交、版本和测试环境。

@@ -1,54 +1,22 @@
 import { spawnSync } from "node:child_process";
 import { lookup } from "node:dns/promises";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, lstatSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { appImageTargetPlatform, commandExists } from "./desktop-workflow.mjs";
 import { appImageRawHelperSpecs, appImageReleaseToolSpecs, candidateDownloadUrls, githubReleaseUrl, probeDownloadUrl } from "./appimage-tools.mjs";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const targetRoot = join(projectRoot, "target");
 const rawHelperUrls = appImageRawHelperSpecs().map((spec) => spec.url);
-const args = process.argv.slice(2);
-
-function optionValue(name) {
-  const index = args.indexOf(name);
-  return index >= 0 ? args[index + 1] : null;
-}
-
-function targetPlatformFromTriple(targetTriple) {
-  if (!targetTriple) return null;
-  if (!targetTriple.includes("linux")) {
-    throw new Error(`AppImage diagnostics only supports Linux targets: ${targetTriple}`);
-  }
-  return targetTriple.startsWith("aarch64") ? "linux_arm64" : "linux_x64";
-}
-
-function targetPlatformFromArchAlias(alias) {
-  if (!alias) return null;
-  const normalized = alias.toLowerCase();
-  if (["x64", "amd64", "x86_64"].includes(normalized)) return "linux_x64";
-  if (["arm64", "aarch64"].includes(normalized)) return "linux_arm64";
-  throw new Error(`Unsupported Linux AppImage architecture alias: ${alias}`);
-}
-
-function currentLinuxTargetPlatform() {
-  return process.arch === "arm64" ? "linux_arm64" : "linux_x64";
-}
 
 // 诊断和构建脚本共用相同 target 推导，确保预检的是即将下载和运行的 helper 架构。
 // Diagnostics reuse the same target inference as the build script so the preflight checks the helper architecture that will actually be downloaded and run.
-const targetPlatform = targetPlatformFromTriple(optionValue("--target"))
-  || targetPlatformFromArchAlias(optionValue("--arch"))
-  || currentLinuxTargetPlatform();
+const targetPlatform = appImageTargetPlatform(process.argv.slice(2));
 
 function printStatus(label, ok, detail = "", severity = null) {
   const mark = severity || (ok ? "OK" : "WARN");
   console.log(`[${mark}] ${label}${detail ? ` - ${detail}` : ""}`);
-}
-
-function commandExists(command) {
-  const result = spawnSync("sh", ["-lc", `command -v ${command}`], { encoding: "utf8" });
-  return result.status === 0 ? result.stdout.trim() : null;
 }
 
 function runText(command, args) {
@@ -59,9 +27,11 @@ function runText(command, args) {
   };
 }
 
+// 递归查找 target/.tauri 下的 linuxdeploy 和 AppRun 文件，排序后只展示前 20 项。
+// Search target/.tauri recursively for linuxdeploy and AppRun files and show only the first 20 sorted matches.
 function listCachedTauriTools() {
   const tauriToolsDir = join(targetRoot, ".tauri");
-  if (!existsSync(tauriToolsDir)) return [];
+  if (!lstatSync(tauriToolsDir, { throwIfNoEntry: false })?.isDirectory()) return [];
 
   const results = [];
   const stack = [tauriToolsDir];
@@ -69,10 +39,10 @@ function listCachedTauriTools() {
     const current = stack.pop();
     for (const entry of readdirSync(current)) {
       const path = join(current, entry);
-      const stats = statSync(path);
+      const stats = lstatSync(path);
       if (stats.isDirectory()) {
         stack.push(path);
-      } else if (/linuxdeploy|AppRun/i.test(entry)) {
+      } else if (stats.isFile() && /linuxdeploy|AppRun/i.test(entry)) {
         results.push(path);
       }
     }
@@ -90,6 +60,8 @@ async function probeCandidate(label, url) {
   return result.ok;
 }
 
+// 依次检查宿主 ELF 工具、DNS、256 KiB 分段下载、FUSE、Tauri CLI 和缓存，区分宿主依赖与下载问题。
+// Check host ELF tools, DNS, 256 KiB range probes, FUSE, Tauri CLI and cache in order to distinguish host issues from download failures.
 async function main() {
   console.log("Checking Linux AppImage build prerequisites...");
 

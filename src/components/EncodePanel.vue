@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { pickerHint, translator, type Language } from "../messages";
+import { localizeRuntimeMessage } from "../progressDisplay";
 import { basename, isVideoPath, RESULT_PAGE_SIZE, unicodeScalarCount, type EncodeResult } from "../taskState";
 import type { DropTarget, EncodeItemResult, MediaForms } from "../types";
 import ImportedFiles from "./ImportedFiles.vue";
@@ -42,14 +43,20 @@ function updateWatermarkText(event: Event) {
   props.form.text = value;
 }
 
+// 图片显示整图 PSNR。视频显示帧数，若有实测值则标出最差帧序号和 PSNR。
+// Show whole-image PSNR for a photo. For video, show the frame count and the worst frame number and PSNR when available.
 function encodeItemStatus(item: EncodeItemResult): string {
   if (item.succeeded === false) {
-    return item.error || t.value("progressFailed");
+    if (!item.error) return t.value("progressFailed");
+    return localizeRuntimeMessage(props.language, item.error) || item.error;
   }
   if (item.mediaType === "image") {
     return `PSNR ${item.psnr?.toFixed(2) ?? "-"} dB`;
   }
-  return `${item.frameCount ?? 0} ${props.language === "zh" ? "帧" : "frames"}${item.worstFramePsnrDb != null ? ` · ${props.language === "zh" ? "最差帧" : "Worst frame"} #${item.worstFrameIndex}: PSNR ${item.worstFramePsnrDb.toFixed(2)} dB` : ""}`;
+  const frames = t.value("frameCount", { count: item.frameCount ?? 0 });
+  return item.worstFramePsnrDb != null
+    ? `${frames} · ${t.value("worstFrame")} #${item.worstFrameIndex}: PSNR ${item.worstFramePsnrDb.toFixed(2)} dB`
+    : frames;
 }
 </script>
 
@@ -112,9 +119,9 @@ function encodeItemStatus(item: EncodeItemResult): string {
           </template>
           <p v-else>{{ t("noMediaOutput") }}</p>
           <p v-if="result.manifestPath">{{ t("evidenceManifest") }}: {{ result.manifestPath }}</p>
-          <p v-if="result.manifestError" class="field-warning">{{ language === 'zh' ? `证据清单写入失败：${result.manifestError}` : 'Evidence manifest could not be written.' }}</p>
+          <p v-if="result.manifestError" class="field-warning">{{ t("manifestWriteFailed", { error: result.manifestError }) }}</p>
           <p v-if="result.hasKey" class="field-warning key-warning"><svg class="warning-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2Q8 5 3 5v6q0 6 9 11 9-5 9-11V5q-5 0-9-3Z"/><path d="m12 8 3 3-3 3-3-3Z" fill="currentColor" stroke="none"/></svg>{{ t("keyFileWarning") }}</p>
-          <ResultPager v-model:page="page" :total="result.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" />
+          <ResultPager v-model:page="page" :total="result.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('resultPages')" />
           <div class="result-items">
             <article v-for="item in visibleItems" :key="item.outputPath || item.inputPath">
               <strong>{{ basename(item.outputPath || item.inputPath) }}</strong>

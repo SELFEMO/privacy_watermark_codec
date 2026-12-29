@@ -13,6 +13,8 @@
   <meta property="og:image" content="https://selfemo.github.io/privacy_watermark_codec/assets/watermark-demo.webp">
   <meta name="twitter:card" content="summary_large_image">
   <script>
+    // 在首屏样式生效前同步应用已保存的主题或系统偏好，避免先闪现另一套配色。
+    // Apply the saved or system theme synchronously before first paint to avoid a flash of the wrong colors.
     function preference(key) {
       try { return localStorage.getItem('pwc-doc-' + key) } catch { return null }
     }
@@ -272,7 +274,7 @@
       .steps li + li::before { display:none }
       .section { padding-block:48px }
       h2 { font-size:28px }
-      .feature-grid article { padding-top:16px }
+      .feature-grid article { padding-top:16px; grid-row:auto; grid-template-rows:auto }
       .feature-grid article > .ic { margin-bottom:0 }
       .faq { padding-top:48px }
       footer nav { display:grid; grid-template-columns:repeat(2,1fr); width:100%; gap:0 16px }
@@ -846,6 +848,8 @@
     const $ = selector => document.querySelector(selector)
     const all = selector => document.querySelectorAll(selector)
     const repo = 'https://github.com/SELFEMO/privacy_watermark_codec'
+    // 链接中的 ?lang 优先，其次是本地偏好和浏览器语言。切换语言时保留演示步骤与对比视图。
+    // Prefer ?lang, then the saved choice, then the browser language. Keep the demo step and comparison view across translations.
     const queryLanguage = new URLSearchParams(location.search).get('lang')
     let language = (queryLanguage || preference('language') || navigator.language).toLowerCase().startsWith('zh') ? 'zh' : 'en'
     const t = key => translations[language][key]
@@ -879,9 +883,11 @@
       $('.compare').hidden = !inspecting
       $('.boat').hidden = !inspecting || !edited
       all('[data-action]').forEach(button => button.setAttribute('aria-pressed', button.dataset.action === step))
-      all('[data-view]').forEach(button => button.setAttribute('aria-pressed', button.dataset.view === badge))
+      all('[data-view]').forEach(button => button.setAttribute('aria-pressed', button.dataset.view === (edited ? 'edited' : 'original')))
     }
 
+    // 进入检查步骤时先展示编辑图，切换原图和编辑图只影响对比视图。
+    // Inspection starts with the edited image. Switching between the original and the edit changes only the comparison view.
     function setStep(action) {
       step = action
       edited = step === 'inspect'
@@ -912,7 +918,8 @@
       const platform = hints?.platform || navigator.platform || ua
       const os = /mac|darwin/i.test(platform) ? 'macos' : /win/i.test(platform) ? 'windows' : /linux|x11/i.test(platform) ? 'linux' : ''
       if (!os) return
-      // Many Apple silicon browsers also report MacIntel.
+      // Apple 芯片设备也可能报告 MacIntel。优先使用可用的架构提示，无法确定时展示两种安装包。
+      // Apple silicon browsers can report MacIntel. Prefer architecture hints and show both installers when unsure.
       let arch = /arm64|aarch64/i.test(ua) ? 'arm64' : os !== 'macos' && /win64|x86_64|amd64/i.test(ua) ? 'x64' : 'all'
       if (hints?.getHighEntropyValues) {
         try {
@@ -929,6 +936,8 @@
       }
     }
 
+    // 仅列出本仓库已上传且格式受支持的安装包。系统和架构筛选保持用户手动选择的优先级。
+    // List uploaded installers in supported formats from this repository. Manual OS and architecture choices take priority.
     function installer(asset) {
       const format = asset.name.split('.').pop().toLowerCase()
       const os = Object.keys(formats).find(key => formats[key].includes(format))
@@ -1012,6 +1021,8 @@
       try {
         const response = await fetch('https://api.github.com/repos/SELFEMO/privacy_watermark_codec/releases/latest', { signal: controller.signal })
         if (!response.ok) throw new Error(String(response.status))
+        // 只接受正式版本标签，用固定仓库地址构造发布页，并将源码附件与同一标签及文件名精确匹配。
+        // Build the release link from the fixed repository and a stable tag. Match the source asset against that exact tag and file name.
         const data = await response.json()
         if (!/^release-v\d+\.\d+\.\d+$/.test(data.tag_name) || data.prerelease || data.draft) throw new Error('No published release')
         const source = data.assets.find(asset =>
@@ -1019,7 +1030,7 @@
           asset.browser_download_url === repo + '/releases/download/' + data.tag_name + '/' + asset.name)
         release = {
           tag_name: data.tag_name,
-          html_url: data.html_url,
+          html_url: repo + '/releases/tag/' + data.tag_name,
           installers: data.assets.map(installer).filter(Boolean)
         }
         if (source) {
@@ -1048,6 +1059,8 @@
       renderRelease()
     }
 
+    // 复制反馈和菜单状态只作用于当前页面。主题和语言会保存，网页链接已有 ?lang 时同步更新该参数。
+    // Clipboard feedback and menu state stay on this page. Persist theme and language, updating an existing ?lang on web URLs.
     all('button.copy').forEach(button => {
       const feedback = document.getElementById(button.getAttribute('aria-controls'))
       let timer

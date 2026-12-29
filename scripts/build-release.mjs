@@ -1,10 +1,11 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, lstatSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startAppImageToolsMirror } from "./appimage-tools.mjs";
+import { commandExists, currentPlatformKey, optionValue, targetPlatformFromTriple } from "./desktop-workflow.mjs";
 import { cleanProject } from "./clean.mjs";
 import { applyRustToolchainToProcessEnv } from "./rust-env.mjs";
 
@@ -12,18 +13,15 @@ const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const configPath = join(projectRoot, "src-tauri", "tauri.conf.json");
 const config = JSON.parse(readFileSync(configPath, "utf8"));
 const releaseOutputDir = join(projectRoot, "release");
+// 魔数（含换行）、逐字节 XOR 密钥和文件后缀必须与 Rust 端 AppImage 解码器一致。
+// Keep the magic header including its newline, bytewise XOR key and suffix in sync with the Rust AppImage decoder.
 const encodedFfmpegMagic = Buffer.from("PWC_FFMPEG_XOR_V1\n", "utf8");
 const encodedFfmpegXorKey = 0xA5;
 const appImageFfmpegEncodedSuffix = ".pwcbin";
 const args = process.argv.slice(2);
 
-function optionValue(name) {
-  const index = args.indexOf(name);
-  return index >= 0 ? args[index + 1] : null;
-}
-
-const explicitTargetTriple = optionValue("--target");
-const archAlias = optionValue("--arch");
+const explicitTargetTriple = optionValue(args, "--target");
+const archAlias = optionValue(args, "--arch");
 
 function targetTripleFromArchAlias(alias) {
   if (!alias) return null;
@@ -59,38 +57,21 @@ function defaultBundleForPlatform() {
   return "app";
 }
 
-function targetPlatformFromTriple(targetTriple) {
-  if (!targetTriple) {
-    if (process.platform === "win32") return process.arch === "arm64" ? "windows_arm64" : "windows_x64";
-    if (process.platform === "darwin") return process.arch === "arm64" ? "macos_arm64" : "macos_x64";
-    return process.arch === "arm64" ? "linux_arm64" : "linux_x64";
-  }
-  if (targetTriple.includes("apple-darwin")) return targetTriple.startsWith("aarch64") ? "macos_arm64" : "macos_x64";
-  if (targetTriple.includes("windows")) return targetTriple.startsWith("aarch64") ? "windows_arm64" : "windows_x64";
-  if (targetTriple.includes("linux")) return targetTriple.startsWith("aarch64") ? "linux_arm64" : "linux_x64";
-  return null;
-}
-
 function bundleNamesFromText(value) {
-  if (value === "all") return ["nsis", "msi", "app", "dmg", "appimage", "deb", "rpm"];
+  if (value === "all") return { win32: ["nsis", "msi"], darwin: ["app", "dmg"], linux: ["deb", "rpm", "appimage"] }[process.platform];
   return value.split(",").map((item) => item.trim()).filter(Boolean);
 }
 
 const bundle = requestedBundle || defaultBundleForPlatform();
 const targetTriple = requestedTargetTriple || (process.platform === "linux" ? targetTripleFromArchAlias(process.arch) : null);
-const targetPlatform = targetPlatformFromTriple(targetTriple);
+const targetPlatform = targetTriple ? targetPlatformFromTriple(targetTriple) : currentPlatformKey();
 if (!targetPlatform) throw new Error(`Unsupported release target: ${targetTriple}`);
+const orderedBundleNames = buildOrderBundleNames();
+if (orderedBundleNames.includes("appimage")
+    && (process.platform !== "linux" || targetPlatform !== currentPlatformKey())) {
+  throw new Error("AppImage requires a Linux host matching the target architecture: " + targetPlatform);
+}
 const manifestDir = `target/.tauri/ffmpeg/${targetPlatform}`;
-
-function sanitize(text) {
-  // 构建日志中的体积、耗时和包文件名本身就是排错依据；这里不再删除数字，避免把 Vite/RPM/Tauri 输出清空成误导信息。
-  // Build sizes, timings, and package file names are diagnostics, so numbers are no longer stripped from Vite/RPM/Tauri output.
-  return text;
-}
-
-function quoteForShell(value) {
-  return `"${String(value).replace(/"/g, '\\"')}"`;
-}
 
 function writeLogFile(logPath, text, append = false) {
   mkdirSync(dirname(logPath), { recursive: true });
@@ -98,16 +79,8 @@ function writeLogFile(logPath, text, append = false) {
   else writeFileSync(logPath, text, "utf8");
 }
 
-function commandExists(command) {
-  const result = spawnSync("sh", ["-lc", `command -v ${command}`], { encoding: "utf8" });
-  return result.status === 0 ? result.stdout.trim() : null;
-}
-
-
-function run(command, args, filterOutput = false, extraEnv = {}, options = {}) {
+function run(command, args, extraEnv = {}, options = {}) {
   return new Promise((resolveRun, rejectRun) => {
-    const useShell = process.platform === "win32";
-    const finalCommand = useShell ? quoteForShell(command) : command;
     const env = { ...process.env, NO_COLOR: "1" };
     for (const [key, value] of Object.entries(extraEnv)) {
       if (value === null) delete env[key];
@@ -121,9 +94,9 @@ function run(command, args, filterOutput = false, extraEnv = {}, options = {}) {
 `);
     }
 
-    const child = spawn(finalCommand, args, {
+    const child = spawn(command, args, {
       cwd: projectRoot,
-      shell: useShell,
+      shell: false,
       windowsHide: true,
       // 额外环境变量只注入当前子进程，避免把 Linux AppImage 的兼容开关污染到其它 npm/cargo 步骤。
       // Extra environment variables are scoped to this child process so Linux AppImage compatibility flags do not leak into other npm/cargo steps.
@@ -132,8 +105,7 @@ function run(command, args, filterOutput = false, extraEnv = {}, options = {}) {
     });
 
     const writeChunk = (stream, chunk) => {
-      const text = chunk.toString();
-      const output = filterOutput ? sanitize(text) : text;
+      const output = chunk.toString();
       stream.write(output);
       if (options.logPath) writeLogFile(options.logPath, output, true);
     };
@@ -163,7 +135,7 @@ function bundleNamesFromRequest() {
 
 function buildOrderBundleNames() {
   const names = bundleNamesFromRequest();
-  if (process.platform === "darwin" && names.includes("dmg")) return ["app,dmg"];
+  if (process.platform === "darwin" && names.includes("dmg") && (bundle === "all" || !names.includes("appimage"))) return ["app,dmg"];
   if (process.platform !== "linux") return names;
   const installers = names.filter((name) => name !== "appimage");
   const builds = installers.length ? [installers.join(",")] : [];
@@ -187,6 +159,8 @@ function tauriBuildArgs(bundleName) {
 }
 
 function environmentForBundle(bundleName) {
+  // x64 交叉构建非 AppImage 包时，链接器和目标专用 PKG_CONFIG_*_aarch64_unknown_linux_gnu 共用 temp/linux-arm64 下的独立 sysroot。
+  // For x64 cross-builds outside AppImage, the linker and target-specific PKG_CONFIG_*_aarch64_unknown_linux_gnu settings share the isolated sysroot under temp/linux-arm64.
   if (process.platform === "linux" && process.arch === "x64" && targetTriple === "aarch64-unknown-linux-gnu" && bundleName !== "appimage") {
     const root = join(projectRoot, "temp", "linux-arm64");
     const sysroot = join(root, "sysroot");
@@ -245,6 +219,8 @@ function appImagePrerequisiteFailureReason(bundleName) {
   return `Missing AppImage build prerequisite command(s): ${missing.join(", ")}. On Ubuntu/Debian, install them with: sudo apt install patchelf binutils file patch`;
 }
 
+// 加魔数并异或静态 FFmpeg ELF，避免 linuxdeploy 调用 patchelf 改写文件，运行时再还原。
+// Wrap static FFmpeg ELFs with a magic header and XOR payload so linuxdeploy skips patchelf edits before runtime restoration.
 function encodeFfmpegBinaryBytes(bytes) {
   const encoded = Buffer.alloc(encodedFfmpegMagic.length + bytes.length);
   encodedFfmpegMagic.copy(encoded, 0);
@@ -286,10 +262,9 @@ ${readAppImageFailureLog(error)}`;
 }
 
 function linuxScriptTargetSuffix() {
-  const platform = targetPlatform || targetPlatformFromTriple(null);
   // 命令提示必须跟随实际构建目标，而不是固定写 x64，否则 arm64 失败时会把用户引回错误架构。
   // Command hints must follow the actual build target instead of hard-coding x64, otherwise arm64 failures send users back to the wrong architecture.
-  return platform === "linux_arm64" ? ":arm64" : ":x64";
+  return targetPlatform === "linux_arm64" ? ":arm64" : ":x64";
 }
 
 function printAppImageFailureHelp(error) {
@@ -320,19 +295,12 @@ function bundleDirectories(bundleName) {
     // 显式目标不能回退到宿主目录，否则可能收集到其他架构的旧包。
     // Explicit targets must not fall back to the host directory and collect stale packages.
   }
-  return [...new Set(directories)].filter((directory) => existsSync(directory));
+  return [...new Set(directories)].filter((directory) => lstatSync(directory, { throwIfNoEntry: false })?.isDirectory());
 }
 
 function normalizedReleaseTarget() {
-  const platform = targetPlatform || targetPlatformFromTriple(null);
-  if (!platform) {
-    throw new Error("Cannot determine release platform for copied package names.");
-  }
-
-  const [osName, archName] = platform.split("_");
-  const normalizedPlatform = osName === "darwin" ? "macos" : osName;
-  const normalizedArch = archName === "amd64" ? "x64" : archName;
-  return { platform: normalizedPlatform, arch: normalizedArch };
+  const [platform, arch] = targetPlatform.split("_");
+  return { platform, arch };
 }
 
 function releaseArtifactRules(bundleName) {
@@ -360,14 +328,14 @@ function bundleSnapshot(bundleName) {
   // 目录包内容变化未必改变根目录时间，因此递归记录元数据。
   // Directory package contents can change without changing the root mtime, so record metadata recursively.
   const stamp = (path) => {
-    const stats = statSync(path);
+    const stats = lstatSync(path);
     return `${stats.mtimeMs}:${stats.size}:${stats.ctimeMs}` + (stats.isDirectory() ? readdirSync(path).sort().map((name) => `${name}:${stamp(join(path, name))}`).join('|') : '');
   };
   const entries = new Map();
   for (const directory of bundleDirectories(bundleName)) for (const file of readdirSync(directory)) {
     const source = join(directory, file);
-    const stats = statSync(source);
-    if (releaseArtifactRules(bundleName).some((rule) => rule.directory === stats.isDirectory() && file.endsWith(rule.extension))) entries.set(source, stamp(source));
+    const stats = lstatSync(source);
+    if (releaseArtifactRules(bundleName).some((rule) => (rule.directory ? stats.isDirectory() : stats.isFile()) && file.endsWith(rule.extension))) entries.set(source, stamp(source));
   }
   return entries;
 }
@@ -414,6 +382,8 @@ function copyReleaseArtifacts(bundleNames = bundleNamesFromRequest(), snapshots 
   }
 }
 
+// 深度验签后按清单核对 FFmpeg 签名和 SHA-256，再用 lipo -verify_arch 检查所有发现的 Mach-O 文件。
+// After deep codesign verification, check FFmpeg signatures and manifest SHA-256 values, then run lipo -verify_arch on every discovered Mach-O file.
 async function verifyMacApp(app) {
   await run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
   await run("codesign", ["-dv", "--verbose=4", app]);
@@ -439,6 +409,8 @@ async function verifyMacApp(app) {
   for (const path of binaries) await run("lipo", [path, "-verify_arch", cpu]);
 }
 
+// 挂载可写 RAW 镜像供 Finder 排版并启用 .VolumeIcon.icns，压缩成 UDZO 后只读挂载复验应用。
+// Mount the writable RAW image for Finder layout and .VolumeIcon.icns activation, then compress to UDZO and remount read-only to recheck the app.
 async function packageMacApp(work, includeDmg) {
   const { productName, bundle: { macOS: { dmg } } } = config;
   const name = `${productName}.app`;
@@ -447,6 +419,7 @@ async function packageMacApp(work, includeDmg) {
   await verifyMacApp(app);
   if (!includeDmg) return;
 
+  // 再次调用 Tauri 构建 dmg 会重建刚刚验证过的应用。
   // A second Tauri invocation for "dmg" would rebuild the app we just verified.
   const source = join(work, "source");
   const writable = join(work, "installer.dmg");
@@ -466,28 +439,36 @@ async function packageMacApp(work, includeDmg) {
   await run("diskutil", ["image", "attach", "--nobrowse", "--mountPoint", mount, writable]);
   try {
     const { windowSize, appPosition, applicationFolderPosition } = dmg;
-    await run("osascript", ["-e", `tell application "Finder"
-      tell disk "${productName}"
-        open
-        tell container window
-          set current view to icon view
-          set toolbar visible to false
-          set statusbar visible to false
-          set bounds to {10, 60, ${10 + windowSize.width}, ${60 + windowSize.height}}
+    await run("osascript", ["-e", `on run argv
+      set pwcVolume to item 1 of argv
+      set pwcName to item 2 of argv
+      set pwcBounds to {10, 60, (item 3 of argv as integer), (item 4 of argv as integer)}
+      set pwcAppPosition to {(item 5 of argv as integer), (item 6 of argv as integer)}
+      set pwcLinkPosition to {(item 7 of argv as integer), (item 8 of argv as integer)}
+      tell application "Finder"
+        tell disk pwcVolume
+          open
+          tell container window
+            set current view to icon view
+            set toolbar visible to false
+            set statusbar visible to false
+            set bounds to pwcBounds
+          end tell
+          set opts to icon view options of container window
+          set arrangement of opts to not arranged
+          set icon size of opts to 128
+          set text size of opts to 16
+          set background picture of opts to file ".background:background.png"
+          set position of item pwcName to pwcAppPosition
+          set position of item "Applications" to pwcLinkPosition
+          set extension hidden of item pwcName to true
+          close
+          update without registering applications
+          delay 2
         end tell
-        set opts to icon view options of container window
-        set arrangement of opts to not arranged
-        set icon size of opts to 128
-        set text size of opts to 16
-        set background picture of opts to file ".background:background.png"
-        set position of item "${name}" to {${appPosition.x}, ${appPosition.y}}
-        set position of item "Applications" to {${applicationFolderPosition.x}, ${applicationFolderPosition.y}}
-        set extension hidden of item "${name}" to true
-        close
-        update without registering applications
-        delay 2
       end tell
-    end tell`]);
+    end run`, "--", productName, name, String(10 + windowSize.width), String(60 + windowSize.height),
+      String(appPosition.x), String(appPosition.y), String(applicationFolderPosition.x), String(applicationFolderPosition.y)]);
     // 访达保存布局后再启用卷图标。卷内改名不需要另写一份图标。
     // Apply the volume icon after Finder saves the layout, without copying its data again.
     renameSync(join(mount, ".background/volume.icns"), join(mount, ".VolumeIcon.icns"));
@@ -508,9 +489,7 @@ async function packageMacApp(work, includeDmg) {
 const nodePath = process.execPath;
 const manifestScript = join(projectRoot, "scripts", "generate-ffmpeg-manifest.mjs");
 const preflightScript = join(projectRoot, "scripts", "preflight-tauri.mjs");
-const tauriBin = process.platform === "win32"
-  ? join(projectRoot, "node_modules", ".bin", "tauri.cmd")
-  : join(projectRoot, "node_modules", ".bin", "tauri");
+const tauriBin = join(projectRoot, "node_modules", "@tauri-apps", "cli", "tauri.js");
 
 const manifestArgs = [manifestScript, "--strict"];
 const npmVersion = JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf8")).version;
@@ -554,7 +533,6 @@ try {
       resources[`vendor/ffmpeg/${source}`] = `vendor/ffmpeg/${file}`;
     }
   }
-  const orderedBundleNames = buildOrderBundleNames();
   const successfulBundles = [];
   const bundleSnapshots = new Map();
   const ignoredFailures = [];
@@ -597,6 +575,8 @@ try {
       if (appImage) {
         const arch = process.arch === "arm64" ? "arm64" : "amd64";
         const gtk = spawnSync("dpkg-query", ["-W", "-f=${Version}", `libgtk-3-0t64:${arch}`], { encoding: "utf8" });
+        // 仅在宿主 GTK 为 Ubuntu 3.24.52-0ubuntu1 且目标同架构时，为 AppImage 替换 libgtk-3.so.0。
+        // Substitute libgtk-3.so.0 in the AppImage only for native builds on hosts with Ubuntu GTK 3.24.52-0ubuntu1.
         if (targetPlatform === `linux_${process.arch}` && gtk.stdout === "3.24.52-0ubuntu1") {
           const library = join(projectRoot, "target", ".tauri", "gtk-3.24.52-e6372d29", process.arch, "libgtk-3.so.0");
           if (!existsSync(library)) await run("bash", ["scripts/prepare-appimage-gtk.sh", library]);
@@ -628,7 +608,7 @@ try {
         writeFileSync(join(projectRoot, resourceConfig), JSON.stringify({ bundle: bundleConfig }));
         buildArgs.push("--config", resourceConfig);
       }
-      await run(tauriBin, buildArgs, true, bundleEnv, {
+      await run(nodePath, [tauriBin, ...buildArgs], bundleEnv, {
         logPath: appImageBundleLogPath(bundleName),
       });
       if (macWork) await packageMacApp(macWork, outputs.includes("dmg"));

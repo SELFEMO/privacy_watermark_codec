@@ -20,6 +20,8 @@ const ffmpegBinaries = computed<FfmpegBinaryInfo[]>(() => {
   );
 });
 
+// 优先显示加载或资源错误，再区分尚未检查、缺少工具、校验或执行失败。两项工具均可用才显示正常。
+// Show loading and resource errors first, then pending checks, missing tools and hash or execution failures. Both tools must pass for a ready status.
 const ffmpegStatus = computed(() => {
   if (props.ffmpegLoading) {
     return { label: t.value("refreshing"), className: "idle", detail: "" };

@@ -1,5 +1,4 @@
 import { createServer } from "node:http";
-import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, chmodSync, createReadStream, readFileSync, copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,9 +16,13 @@ function normalizedTimeout(value, fallback) {
 }
 
 export function appImageToolArch(targetPlatform) {
-  return targetPlatform && targetPlatform.endsWith("arm64") ? "aarch64" : "x86_64";
+  if (targetPlatform === "linux_arm64") return "aarch64";
+  if (targetPlatform === "linux_x64") return "x86_64";
+  throw new Error("Unsupported AppImage target: " + targetPlatform);
 }
 
+// 按 Tauri 和 linuxdeploy 的发布标签选择目标二进制，含可变的 continuous 标签。这里只检查最小大小，未锁定 SHA-256。
+// Select target binaries by Tauri and linuxdeploy release tags, including the moving continuous tag. Only minimum sizes are checked, with no SHA-256 pins.
 export function appImageReleaseToolSpecs(targetPlatform) {
   const arch = appImageToolArch(targetPlatform);
   return [
@@ -47,6 +50,8 @@ export function appImageReleaseToolSpecs(targetPlatform) {
   ];
 }
 
+// GTK 和 GStreamer 脚本固定到提交及 SHA-256，升级原件时须同步核对 scripts/linuxdeploy.patch 的上下文。
+// Pin GTK and GStreamer scripts by commit and SHA-256. Recheck the context of scripts/linuxdeploy.patch when updating either original.
 export function appImageRawHelperSpecs() {
   return [
     {
@@ -92,14 +97,17 @@ export function candidateDownloadUrls(spec, env = process.env) {
   return [...new Set(urls)];
 }
 
-function requestForUrl(url) {
-  return url.startsWith("http://") ? httpRequest : httpsRequest;
+function requestForUrl(url, options, onResponse) {
+  const target = new URL(url);
+  if (target.protocol !== "https:") throw new Error("AppImage helper URLs must use HTTPS");
+  return httpsRequest(target, options, onResponse);
 }
 
+// 首次请求和每跳都限定 HTTPS，调用方最多允许 8 次带 Location 的 3xx 重定向。
+// Require HTTPS on every request, including up to eight 3xx redirects with a Location header.
 function pipeRequestToFile(url, destination, timeoutMs, redirectsLeft) {
   return new Promise((resolveDownload, rejectDownload) => {
-    const requestFn = requestForUrl(url);
-    const request = requestFn(url, {
+    const request = requestForUrl(url, {
       headers: {
         "User-Agent": "privacy-watermark-codec-appimage-helper",
       },
@@ -108,8 +116,8 @@ function pipeRequestToFile(url, destination, timeoutMs, redirectsLeft) {
       const status = response.statusCode || 0;
       if (status >= 300 && status < 400 && response.headers.location && redirectsLeft > 0) {
         response.resume();
-        const nextUrl = new URL(response.headers.location, url).toString();
         try {
+          const nextUrl = new URL(response.headers.location, url);
           await pipeRequestToFile(nextUrl, destination, timeoutMs, redirectsLeft - 1);
           resolveDownload();
         } catch (error) {
@@ -140,6 +148,8 @@ function pipeRequestToFile(url, destination, timeoutMs, redirectsLeft) {
   });
 }
 
+// 依次尝试模板镜像、基础地址镜像和 GitHub，.download 达到最小大小后才原子改名。
+// Try the template mirror, base mirror and GitHub in order. Atomically rename .download only after it meets the size threshold.
 async function downloadOne(spec, destination, timeoutMs, log = console.log) {
   mkdirSync(dirname(destination), { recursive: true });
   const temp = `${destination}.download`;
@@ -181,6 +191,8 @@ async function downloadRawHelperScript(spec, destination, timeoutMs, log = conso
   }
 }
 
+// 每次核对原件 SHA-256 后重新复制到 target/.tauri，确保 scripts/linuxdeploy.patch 始终应用于未修改的副本。
+// Verify each original SHA-256 and recopy to target/.tauri on every run so scripts/linuxdeploy.patch always starts from clean copies.
 export async function ensureAppImageRawHelperScripts({ projectRoot, log = console.log } = {}) {
   if (!projectRoot) throw new Error("projectRoot is required");
   const timeoutMs = normalizedTimeout(process.env.PWC_APPIMAGE_DOWNLOAD_TIMEOUT_MS, DEFAULT_DOWNLOAD_TIMEOUT_MS);
@@ -236,6 +248,8 @@ function serverPathForSpec(spec) {
   return `/${spec.owner}/${spec.repo}/releases/download/${spec.version}/${spec.asset}`;
 }
 
+// 临时镜像仅在 127.0.0.1 随机端口提供已缓存路径，用 TAURI_BUNDLER_TOOLS_GITHUB_MIRROR_TEMPLATE 将 Tauri 请求指向该端口。
+// Serve only mapped cache paths on an ephemeral 127.0.0.1 port. Direct Tauri there through TAURI_BUNDLER_TOOLS_GITHUB_MIRROR_TEMPLATE.
 export async function startAppImageToolsMirror({ projectRoot, targetPlatform, log = console.log } = {}) {
   await ensureAppImageRawHelperScripts({ projectRoot, log });
   if (process.env.PWC_APPIMAGE_USE_TAURI_DOWNLOADER === "1") return null;
@@ -243,19 +257,29 @@ export async function startAppImageToolsMirror({ projectRoot, targetPlatform, lo
   const byPath = new Map(tools.map((tool) => [serverPathForSpec(tool.spec), tool.filePath]));
 
   const server = createServer((request, response) => {
-    const url = new URL(request.url || "/", "http://127.0.0.1");
-    const filePath = byPath.get(decodeURIComponent(url.pathname));
+    let filePath;
+    try {
+      filePath = byPath.get(decodeURIComponent(request.url.split("?", 1)[0]));
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error;
+      response.writeHead(400).end("invalid path");
+      return;
+    }
     if (!filePath) {
       response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
       response.end("not found");
       return;
     }
-    const size = statSync(filePath).size;
+    const size = statSync(filePath, { throwIfNoEntry: false })?.size;
+    if (size === undefined) {
+      response.writeHead(404).end("not found");
+      return;
+    }
     response.writeHead(200, {
       "Content-Type": "application/octet-stream",
       "Content-Length": String(size),
     });
-    createReadStream(filePath).pipe(response);
+    createReadStream(filePath).on("error", (error) => response.destroy(error)).pipe(response);
   });
 
   await new Promise((resolveListen, rejectListen) => {
@@ -280,7 +304,7 @@ export async function startAppImageToolsMirror({ projectRoot, targetPlatform, lo
   };
 }
 
-export function probeDownloadUrl(url, { timeoutMs = DEFAULT_PROBE_TIMEOUT_MS, bytes = PROBE_BYTES } = {}) {
+export function probeDownloadUrl(url, { timeoutMs = DEFAULT_PROBE_TIMEOUT_MS, bytes = PROBE_BYTES, redirectsLeft = 8 } = {}) {
   return new Promise((resolveProbe) => {
     let settled = false;
     const finish = (result) => {
@@ -288,8 +312,7 @@ export function probeDownloadUrl(url, { timeoutMs = DEFAULT_PROBE_TIMEOUT_MS, by
       settled = true;
       resolveProbe(result);
     };
-    const requestFn = requestForUrl(url);
-    const request = requestFn(url, {
+    const request = requestForUrl(url, {
       headers: {
         "Range": `bytes=0-${Math.max(0, bytes - 1)}`,
         "User-Agent": "privacy-watermark-codec-appimage-probe",
@@ -297,9 +320,14 @@ export function probeDownloadUrl(url, { timeoutMs = DEFAULT_PROBE_TIMEOUT_MS, by
       timeout: timeoutMs,
     }, (response) => {
       const status = response.statusCode || 0;
-      if (status >= 300 && status < 400 && response.headers.location) {
+      if (status >= 300 && status < 400 && response.headers.location && redirectsLeft > 0) {
         response.resume();
-        probeDownloadUrl(new URL(response.headers.location, url).toString(), { timeoutMs, bytes }).then(finish);
+        try {
+          const nextUrl = new URL(response.headers.location, url);
+          finish(probeDownloadUrl(nextUrl, { timeoutMs, bytes, redirectsLeft: redirectsLeft - 1 }));
+        } catch (error) {
+          finish({ ok: false, status: error.message, bytes: 0 });
+        }
         return;
       }
       if (status < 200 || status >= 300) {
@@ -328,5 +356,5 @@ export function probeDownloadUrl(url, { timeoutMs = DEFAULT_PROBE_TIMEOUT_MS, by
     });
     request.on("error", (error) => finish({ ok: false, status: error.message, bytes: 0 }));
     request.end();
-  });
+  }).catch((error) => ({ ok: false, status: error.message, bytes: 0 }));
 }

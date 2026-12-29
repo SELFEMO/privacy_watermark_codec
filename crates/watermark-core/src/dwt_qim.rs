@@ -1,11 +1,22 @@
+//! 奇偶 QIM 使用一级 Haar 高频载波读取旧媒体，三级金字塔的粗尺度细节用于几何恢复。
+//! Parity QIM uses first-level Haar details for older media and coarse three-level pyramid details for geometric recovery.
 use image::RgbaImage;
 
+use crate::dct::{apply_luma_delta, read_luma_block, rgba_luma};
 use crate::sync::AffineTransform;
 
 const BLOCK: usize = 8;
+/// 配置 0 保留一级高频系数位置。
+/// Profile 0 preserves the first-level high-frequency pair.
 pub const QIM_PROFILE_LEGACY: u8 = 0;
+/// 配置 1 在最粗尺度量化方向差。
+/// Profile 1 quantizes the coarsest directional difference.
 pub const QIM_PROFILE_PYRAMID: u8 = 1;
+/// 配置 2 复用金字塔载波，交织由正文路由处理。
+/// Profile 2 reuses the pyramid carrier with interleaving handled in body routing.
 pub const QIM_PROFILE_INTERLEAVED: u8 = 2;
+/// 配置 3 使用金字塔载波并配合同步导频。
+/// Profile 3 pairs the pyramid carrier with a synchronization pilot.
 pub const QIM_PROFILE_SYNC: u8 = 3;
 const LEGACY_COEFF_A: (usize, usize) = (5, 1);
 const LEGACY_COEFF_B: (usize, usize) = (1, 5);
@@ -13,16 +24,32 @@ const PYRAMID_COEFF_A: (usize, usize) = (1, 0);
 const PYRAMID_COEFF_B: (usize, usize) = (0, 1);
 const PYRAMID_STEP_MULTIPLIER: f32 = 0.58;
 
+/// 每种物理载波只探测一次，完整头中的配置决定正文路由。
+/// Probe each physical carrier once. The recovered profile selects the body route.
+pub(crate) const HEADER_CARRIERS: [u8; 2] = [QIM_PROFILE_PYRAMID, QIM_PROFILE_LEGACY];
+
+/// 仅配置 1 到 3 共用金字塔载波，解析公开头时拒绝未知配置。
+/// Only profiles 1 through 3 share the pyramid carrier. Public header parsing rejects unknown profiles.
+pub(crate) fn uses_pyramid_carrier(profile: u8) -> bool {
+    matches!(profile, QIM_PROFILE_PYRAMID | QIM_PROFILE_INTERLEAVED | QIM_PROFILE_SYNC)
+}
+
+/// 奇偶判决附带范围为 `[0.05, 1.0]` 的投票权重，靠近量化中心时权重较大。
+/// Parity decisions carry a vote weight in `[0.05, 1.0]` that increases near quantization centers.
 #[derive(Debug, Clone, Copy)]
 pub struct BitObservation {
     pub bit: bool,
     pub confidence: f32,
 }
 
+/// 按块坐标读取完整的 8×8 旧版载波。
+/// Reads a complete legacy 8×8 block at block coordinates.
 pub fn read_bit(image: &RgbaImage, block_x: u32, block_y: u32, step: f32) -> BitObservation {
     read_bit_with_profile(image, block_x, block_y, step, QIM_PROFILE_LEGACY)
 }
 
+/// 调用方保证整块在图内。金字塔步长乘 0.58 后至少为 1。
+/// The caller supplies an in-bounds block. Pyramid steps scale by 0.58 with a minimum of 1.
 pub fn read_bit_with_profile(
     image: &RgbaImage,
     block_x: u32,
@@ -66,15 +93,17 @@ pub(crate) fn read_difference_at_pixel(
     directional_difference(
         |x, y| {
             let pixel = image.get_pixel(pixel_x + x as u32, pixel_y + y as u32);
-            0.299 * pixel[0] as f32 + 0.587 * pixel[1] as f32 + 0.114 * pixel[2] as f32
+            rgba_luma(pixel)
         },
         profile,
     )
 }
 
+// 逐级两两平均保持完整 Haar 的浮点运算顺序，避免临界位翻转。
+// Pairwise means follow the full Haar operation order to preserve bit decisions near thresholds.
 fn directional_difference(mut sample: impl FnMut(usize, usize) -> f32, profile: u8) -> f32 {
     let mut quadrants = [[0.0_f32; 2]; 2];
-    if profile >= QIM_PROFILE_PYRAMID {
+    if uses_pyramid_carrier(profile) {
         for (qy, row) in quadrants.iter_mut().enumerate() {
             for (qx, mean) in row.iter_mut().enumerate() {
                 let mut averages = [[0.0_f32; 2]; 2];
@@ -108,6 +137,8 @@ fn directional_difference(mut sample: impl FnMut(usize, usize) -> f32, profile: 
     horizontal - vertical
 }
 
+// 旧版即使只用中心系数也采样全部 64 点，任一点越出源图即放弃该块。
+// Even legacy observations sample all 64 pixels to reject any block crossing the source boundary.
 pub(crate) fn read_transformed_bit(
     image: &RgbaImage,
     transform: &AffineTransform,
@@ -134,10 +165,14 @@ pub(crate) fn read_transformed_bit(
     Some(observe_luma_block(block, step, profile))
 }
 
+/// 在图内完整的 8×8 块上用旧版步长写入奇偶位。
+/// Writes parity with the legacy step into a complete in-bounds 8×8 block.
 pub fn write_bit(image: &mut RgbaImage, block_x: u32, block_y: u32, bit: bool, step: f32) {
     write_bit_with_profile(image, block_x, block_y, bit, step, QIM_PROFILE_LEGACY);
 }
 
+/// 完整块的系数差移至最近的目标奇偶格点，读写共用步长规则。
+/// Moves a complete block’s coefficient difference to the nearest target parity using the reader’s step rule.
 pub fn write_bit_with_profile(
     image: &mut RgbaImage,
     block_x: u32,
@@ -193,7 +228,10 @@ pub(crate) fn observe_difference(difference: f32, step: f32, profile: u8) -> Bit
 }
 
 fn effective_step(step: f32, profile: u8) -> f32 {
-    if profile >= QIM_PROFILE_PYRAMID {
+    if !step.is_finite() || step <= 0.0 {
+        return 1.0;
+    }
+    if uses_pyramid_carrier(profile) {
         // 0.58 而不是更大的乘数，是因为公开头仍用固定 HEADER_STEP、自动降强度只降正文；过大的金字塔步长会让典型照片卡在 40 dB 门槛之下无法保存。
         // 0.58 rather than a larger multiplier because the public header still uses a fixed HEADER_STEP while auto-backoff only reduces body strength; a larger pyramid step leaves typical photos below the 40 dB save gate.
         (step * PYRAMID_STEP_MULTIPLIER).max(1.0)
@@ -203,7 +241,7 @@ fn effective_step(step: f32, profile: u8) -> f32 {
 }
 
 fn coefficient_pair(profile: u8) -> ((usize, usize), (usize, usize)) {
-    if profile >= QIM_PROFILE_PYRAMID {
+    if uses_pyramid_carrier(profile) {
         // 最粗尺度的水平与垂直细节在缩放、插值和轻微旋转后仍保留稳定方向能量，因此比原一级高频载波更适合几何恢复。
         // Coarsest-scale horizontal and vertical details retain stable directional energy after resizing, interpolation, and small rotations, making them better suited to geometric recovery than the original one-level high-frequency carrier.
         (PYRAMID_COEFF_A, PYRAMID_COEFF_B)
@@ -213,7 +251,7 @@ fn coefficient_pair(profile: u8) -> ((usize, usize), (usize, usize)) {
 }
 
 fn forward_profile(values: [[f32; BLOCK]; BLOCK], profile: u8) -> [[f32; BLOCK]; BLOCK] {
-    if profile >= QIM_PROFILE_PYRAMID {
+    if uses_pyramid_carrier(profile) {
         forward_haar_pyramid(values)
     } else {
         forward_haar_level(values)
@@ -221,24 +259,11 @@ fn forward_profile(values: [[f32; BLOCK]; BLOCK], profile: u8) -> [[f32; BLOCK];
 }
 
 fn inverse_profile(values: [[f32; BLOCK]; BLOCK], profile: u8) -> [[f32; BLOCK]; BLOCK] {
-    if profile >= QIM_PROFILE_PYRAMID {
+    if uses_pyramid_carrier(profile) {
         inverse_haar_pyramid(values)
     } else {
         inverse_haar_level(values)
     }
-}
-
-fn read_luma_block(image: &RgbaImage, block_x: u32, block_y: u32) -> [[f32; BLOCK]; BLOCK] {
-    let mut block = [[0.0_f32; BLOCK]; BLOCK];
-    let start_x = block_x * BLOCK as u32;
-    let start_y = block_y * BLOCK as u32;
-    for (y, row) in block.iter_mut().enumerate() {
-        for (x, value) in row.iter_mut().enumerate() {
-            let pixel = image.get_pixel(start_x + x as u32, start_y + y as u32);
-            *value = 0.299 * pixel[0] as f32 + 0.587 * pixel[1] as f32 + 0.114 * pixel[2] as f32;
-        }
-    }
-    block
 }
 
 fn forward_haar_level(mut values: [[f32; BLOCK]; BLOCK]) -> [[f32; BLOCK]; BLOCK] {
@@ -269,6 +294,8 @@ fn inverse_haar_pyramid(mut values: [[f32; BLOCK]; BLOCK]) -> [[f32; BLOCK]; BLO
     values
 }
 
+// 先行后列，将相邻 a、b 分为均值 (a+b)/2 和细节 (a−b)/2。
+// Process rows then columns, splitting neighbors into mean (a+b)/2 and detail (a−b)/2.
 fn forward_haar_region(values: &mut [[f32; BLOCK]; BLOCK], size: usize) {
     let half = size / 2;
     let mut row_pass = *values;
@@ -290,6 +317,8 @@ fn forward_haar_region(values: &mut [[f32; BLOCK]; BLOCK], size: usize) {
     }
 }
 
+// 先列后行，以均值加减细节恢复原相邻样本。
+// Reconstruct neighbors as mean plus and minus detail, processing columns before rows.
 fn inverse_haar_region(values: &mut [[f32; BLOCK]; BLOCK], size: usize) {
     let half = size / 2;
     let mut column_pass = *values;
@@ -307,26 +336,6 @@ fn inverse_haar_region(values: &mut [[f32; BLOCK]; BLOCK], size: usize) {
             let detail = column_pass[y][pair + half];
             values[y][pair * 2] = average + detail;
             values[y][pair * 2 + 1] = average - detail;
-        }
-    }
-}
-
-fn apply_luma_delta(
-    image: &mut RgbaImage,
-    block_x: u32,
-    block_y: u32,
-    original: &[[f32; BLOCK]; BLOCK],
-    modified: &[[f32; BLOCK]; BLOCK],
-) {
-    let start_x = block_x * BLOCK as u32;
-    let start_y = block_y * BLOCK as u32;
-    for y in 0..BLOCK {
-        for x in 0..BLOCK {
-            let pixel = image.get_pixel_mut(start_x + x as u32, start_y + y as u32);
-            let delta = modified[y][x] - original[y][x];
-            for channel in 0..3 {
-                pixel[channel] = (pixel[channel] as f32 + delta).round().clamp(0.0, 255.0) as u8;
-            }
         }
     }
 }

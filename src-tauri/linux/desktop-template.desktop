@@ -1,3 +1,5 @@
+# NoDisplay 隐藏 Tauri 生成的次级入口以免菜单重复，StartupWMClass 仍匹配旧窗口类 privacy-watermark-codec。
+# NoDisplay hides the Tauri-generated secondary entry to prevent duplicate menu icons while StartupWMClass still matches the legacy privacy-watermark-codec class.
 [Desktop Entry]
 Type=Application
 Name={{name}} WM_CLASS Fallback

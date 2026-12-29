@@ -1,15 +1,18 @@
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
 use chrono::Local;
+use tauri::Manager;
 use tracing::{error, info};
 use watermark_core::{
-    embed_image_file_with_auto_strength, extract_image_file_with_recovery, scan_image_file_with_cancellation,
-    CoreError, EmbedOptions, ExtractOptions, IntegrityStatus, KeyFile, KeyMode, KeySource,
+    embed_image_file_with_auto_strength, keyfile::DecodeKeys, scan_image_file_with_cancellation,
+    CoreError, EmbedOptions, ExtractOptions, IntegrityStatus, KeyFile, KeyMode,
     PrivacyScanStatus, RecoveryOptions, WatermarkKey,
 };
 
@@ -20,33 +23,62 @@ use crate::{
     models::{
         CancelTaskRequest, DecodeItemEvent, DecodeItemResult, DecodeRequest, DecodeResponse,
         EncodeItemResult, EncodeRequest, EncodeResponse, ImagePixels, MediaType, ProgressUnitKind,
-        ScanItemResult, ScanRequest, ScanResponse, TaskOutcome, TaskProgressEvent,
-        TaskProgressKind, VerifyEvidenceRequest,
+        ScanItemResult, ScanRequest, ScanResponse, TaskOutcome,
+        TaskProgressKind, VerifyEvidenceRequest, VideoDecodeMetrics,
     },
     progress::{
-        batch_percent, clamp_percent, decode_geometry_file_fraction, emit_decode_item,
-        emit_progress_detailed, emit_task_progress, ProgressDetail,
+        batch_percent, decode_geometry_file_fraction, emit_decode_item,
+        emit_progress_detailed, ProgressDetail,
     },
     release::current_release_metadata,
-    video::{decode_video, encode_video, VideoProcessingOptions, VideoProgressContext},
+    video::{decode_video, encode_video, VideoDecodeError, VideoProcessingOptions, VideoProgressContext},
 };
 
+/// 先注册取消令牌，再将编码批次交给阻塞线程，排队期间也可取消。
+/// Register cancellation before dispatching the encoding batch to a blocking worker so queued work remains cancellable.
 #[tauri::command]
 pub async fn encode_media(
     app: tauri::AppHandle,
     cancellation: tauri::State<'_, CancellationRegistry>,
     request: EncodeRequest,
 ) -> Result<EncodeResponse, String> {
-    let registry = cancellation.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || encode_media_blocking(app, request, registry))
+    let token = CancellationToken::new(request.task_id.as_deref(), cancellation.inner().clone());
+    tauri::async_runtime::spawn_blocking(move || encode_media_blocking(app, request, token))
         .await
         .map_err(|error| format!("后台任务异常终止：{error}"))?
 }
 
+pub type OutputRoots = Mutex<HashSet<PathBuf>>;
+
+fn validate_output_directory(path: &Path, allow_missing: bool) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err("输出文件夹必须使用绝对路径".into());
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next() {
+        if !matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)) {
+            return Err("仅支持本地编码输出目录".into());
+        }
+    }
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Err(error) if allow_missing && error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+        Ok(_) => Err("编码输出路径必须是目录，不能是符号链接".into()),
+    }
+}
+
+/// 只允许 Finder、资源管理器或 xdg-open 打开本次会话登记的输出目录。
+/// Open only session-registered output directories through Finder, Explorer or xdg-open.
 #[tauri::command]
-pub async fn open_encode_output(output_root: PathBuf) -> Result<(), String> {
-    if !output_root.is_absolute() || !output_root.is_dir() {
-        return Err("编码输出目录不存在或不是绝对路径".into());
+pub async fn open_encode_output(
+    output_root: PathBuf,
+    roots: tauri::State<'_, OutputRoots>,
+) -> Result<(), String> {
+    validate_output_directory(&output_root, false)?;
+    let output_root = output_root.canonicalize().map_err(|error| error.to_string())?;
+    if !roots.lock().unwrap().contains(&output_root) {
+        return Err("该目录不属于本次会话的编码输出".into());
     }
 
     #[cfg(target_os = "macos")]
@@ -54,10 +86,21 @@ pub async fn open_encode_output(output_root: PathBuf) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     command.args(["-a", "Finder"]);
     #[cfg(target_os = "windows")]
-    let mut command = Command::new("explorer.exe");
+    let mut command = {
+        let system_root = PathBuf::from(std::env::var_os("SystemRoot").ok_or("缺少 SystemRoot")?);
+        if !system_root.is_absolute() { return Err("SystemRoot 不是绝对路径".into()); }
+        Command::new(system_root.join("explorer.exe"))
+    };
     #[cfg(target_os = "linux")]
     let mut command = Command::new("xdg-open");
 
+    #[cfg(target_os = "windows")]
+    let output_root = {
+        let path = output_root.to_str().ok_or("无效的本地输出路径")?;
+        let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+        if !Path::new(path).is_absolute() { return Err("无效的本地输出路径".into()); }
+        path
+    };
     command.arg(output_root);
     #[cfg(target_os = "windows")]
     command.spawn().map_err(|error| error.to_string())?;
@@ -74,32 +117,38 @@ pub async fn open_encode_output(output_root: PathBuf) -> Result<(), String> {
     Ok(())
 }
 
+/// 在阻塞线程执行解码，命令返回已处理项的有序快照。
+/// Decode on a blocking worker and return an ordered snapshot of processed items.
 #[tauri::command]
 pub async fn decode_media(
     app: tauri::AppHandle,
     cancellation: tauri::State<'_, CancellationRegistry>,
     request: DecodeRequest,
 ) -> Result<DecodeResponse, String> {
-    let registry = cancellation.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || decode_media_blocking(app, request, registry))
+    let token = CancellationToken::new(request.task_id.as_deref(), cancellation.inner().clone());
+    tauri::async_runtime::spawn_blocking(move || decode_media_blocking(app, request, token))
         .await
         .map_err(|error| format!("后台任务异常终止：{error}"))?
 }
 
+/// 将图片扫描交给可取消的阻塞任务，避免占用命令分发线程。
+/// Dispatch image scans to a cancellable blocking task to keep the command thread available.
 #[tauri::command]
 pub async fn scan_privacy_watermark(
     app: tauri::AppHandle,
     cancellation: tauri::State<'_, CancellationRegistry>,
     request: ScanRequest,
 ) -> Result<ScanResponse, String> {
-    let registry = cancellation.inner().clone();
+    let token = CancellationToken::new(request.task_id.as_deref(), cancellation.inner().clone());
     tauri::async_runtime::spawn_blocking(move || {
-        scan_privacy_watermark_blocking(app, request, registry)
+        scan_privacy_watermark_blocking(app, request, token)
     })
     .await
     .map_err(|error| format!("后台任务异常终止：{error}"))?
 }
 
+/// 同步设置取消标记，任务在下一个检查点自行停止。
+/// Set the flag synchronously so the task can stop at its next checkpoint.
 #[tauri::command]
 pub fn cancel_task(
     cancellation: tauri::State<'_, CancellationRegistry>,
@@ -109,54 +158,59 @@ pub fn cancel_task(
     Ok(())
 }
 
+/// 文件读取、口令派生和证据摘要核验均在阻塞线程执行。
+/// Run file reads, password derivation and evidence digest checks on a blocking worker.
 #[tauri::command]
-pub fn verify_evidence_manifest_cmd(
+pub async fn verify_evidence_manifest_cmd(
     request: VerifyEvidenceRequest,
 ) -> Result<crate::evidence::EvidenceVerifyResult, String> {
-    let path = PathBuf::from(&request.manifest_path);
-    let key = request
-        .key_file
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .map(|file| KeyFile::read(Path::new(file)).and_then(|key| key.to_watermark_key()))
-        .transpose()
-        .map_err(|error| error.to_string())?;
-    verify_evidence_manifest(
-        &path,
-        key.as_ref(),
-        request.custom_password.as_deref().filter(|value| !value.is_empty()),
-        request.selected_file_path.as_deref().filter(|value| !value.is_empty()).map(Path::new),
-    ).map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(&request.manifest_path);
+        let key = request
+            .key_file
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .map(|file| KeyFile::read_key(file))
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        verify_evidence_manifest(
+            &path,
+            key.as_ref(),
+            request.custom_password.as_deref().filter(|value| !value.is_empty()),
+            request.selected_file_path.as_deref().filter(|value| !value.is_empty()).map(Path::new),
+        )
+        .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("后台任务异常终止：{error}"))?
 }
 
+// 独立模式逐项预留目录并随媒体提交清单，共享和自定义模式共用批次目录并在提交后汇总清单。
+// Independent items reserve separate directories and commit manifests with media. Shared and custom modes write a batch manifest after item commits.
 fn encode_media_blocking(
     app: tauri::AppHandle,
     request: EncodeRequest,
-    cancellation: CancellationRegistry,
+    cancellation: CancellationToken,
 ) -> Result<EncodeResponse, String> {
     validate_encode_request(&request)?;
-    let output_base = PathBuf::from(&request.output_dir);
+    let output_base = PathBuf::from(request.output_dir.trim());
     fs::create_dir_all(&output_base).map_err(|error| error.to_string())?;
 
-    let task_id = request.task_id.clone();
+    let task_id = cancellation.task_id().map(str::to_owned);
     let total_files = request.input_paths.len();
-    let cancellation = CancellationToken::new(task_id.clone(), cancellation);
     info!(
         files = total_files,
         ?request.key_mode,
         output = %output_base.display(),
         "收到批量编码任务"
     );
-    emit_progress(
+    emit_progress_detailed(
         &app,
         task_id.clone(),
         TaskProgressKind::Encode,
         "preparing",
         "正在准备批量编码任务",
-        0,
-        total_files,
-        0.0,
-        None,
+        ProgressDetail::batch(total_files, 0.0),
     );
     cancellation.check()?;
 
@@ -191,16 +245,13 @@ fn encode_media_blocking(
     if let Some(key) = &shared_key {
         let should_write = request.key_mode != KeyMode::Custom || request.write_key_file;
         if should_write {
-            emit_progress(
+            emit_progress_detailed(
                 &app,
                 task_id.clone(),
                 TaskProgressKind::Encode,
                 "writing-key",
                 "正在写入批次密钥文件",
-                0,
-                total_files,
-                1.0,
-                None,
+                ProgressDetail::batch(total_files, 0.0),
             );
             let file_name = if request.key_mode == KeyMode::Shared {
                 "shared.key"
@@ -246,16 +297,13 @@ fn encode_media_blocking(
             continue;
         };
         let stem = safe_stem(&input);
-        emit_file_progress(
+        emit_progress_detailed(
             &app,
             task_id.clone(),
             TaskProgressKind::Encode,
             "preparing-file",
             format!("正在准备编码第 {}/{} 个文件", file_index + 1, total_files),
-            file_index,
-            total_files,
-            0.0,
-            &input,
+            ProgressDetail::file(file_index, total_files, 0.0, &input, None),
         );
         if cancellation.is_cancelled() { cancelled = true; break; }
 
@@ -292,16 +340,13 @@ fn encode_media_blocking(
 
             let (psnr, frame_count, worst_frame_index, worst_frame_psnr_db) = match media_type {
                 MediaType::Image => {
-                    emit_file_progress(
+                    emit_progress_detailed(
                         &app,
                         task_id.clone(),
                         TaskProgressKind::Encode,
                         "processing-image",
                         format!("正在嵌入图片水印：{}", input.display()),
-                        file_index,
-                        total_files,
-                        0.45,
-                        &input,
+                        ProgressDetail::file(file_index, total_files, 0.45, &input, None),
                     );
                     cancellation.check()?;
                     let report = embed_image_file_with_auto_strength(
@@ -370,16 +415,13 @@ fn encode_media_blocking(
                 worst_frame_psnr_db,
             };
 
-            emit_file_progress(
+            emit_progress_detailed(
                 &app,
                 task_id.clone(),
                 TaskProgressKind::Encode,
                 "writing-evidence",
                 format!("正在写入证据清单：{}", output.display()),
-                file_index,
-                total_files,
-                0.92,
-                &input,
+                ProgressDetail::file(file_index, total_files, 0.97, &input, None),
             );
 
             let manifest_path = if request.key_mode == KeyMode::Independent {
@@ -400,8 +442,6 @@ fn encode_media_blocking(
             // 中间文件位于专用目录，全部生成后才提交；失败时回滚本项。
             // Stage every item in its own directory and roll it back on failure.
             let (written_key_path, manifest_path) = if request.key_mode == KeyMode::Independent {
-                // 预留目标后以一次目录重命名提交媒体、密钥和清单。
-                // Reserve the destination and commit media, key and manifest with one directory rename.
                 commit_independent_directory(&mut guard)?;
                 (written_key_path.map(|path| final_dir.join(path.file_name().unwrap())),
                  manifest_path.map(|path| final_dir.join(path.file_name().unwrap())))
@@ -432,25 +472,24 @@ fn encode_media_blocking(
             Ok(item) => {
                 files_succeeded += 1;
                 items.push(item);
-                emit_file_progress_with_counts(
+                emit_progress_detailed(
                     &app,
                     task_id.clone(),
                     TaskProgressKind::Encode,
                     "completed-file",
                     format!("第 {}/{} 个文件编码完成", file_index + 1, total_files),
-                    file_index,
-                    total_files,
-                    1.0,
-                    &input,
-                    files_succeeded,
-                    files_failed,
+                    ProgressDetail::file(file_index, total_files, 1.0, &input, Some((files_succeeded, files_failed))),
                 );
             }
             Err(error) => {
+                if cancellation.is_cancelled() {
+                    cancelled = true;
+                    break;
+                }
                 error!(input = %input.display(), %error, "文件编码失败，已继续处理后续文件");
                 files_failed += 1;
                 items.push(failed_encode_item(&input, media_type, error));
-                emit_file_progress_with_counts(
+                emit_progress_detailed(
                     &app,
                     task_id.clone(),
                     TaskProgressKind::Encode,
@@ -460,12 +499,7 @@ fn encode_media_blocking(
                         file_index + 1,
                         total_files
                     ),
-                    file_index,
-                    total_files,
-                    1.0,
-                    &input,
-                    files_succeeded,
-                    files_failed,
+                    ProgressDetail::file(file_index, total_files, 1.0, &input, Some((files_succeeded, files_failed))),
                 );
             }
         }
@@ -502,6 +536,8 @@ fn encode_media_blocking(
 
     if files_succeeded > 0 {
         output_root_guard.disarm();
+        let root = output_root.canonicalize().map_err(|error| error.to_string())?;
+        app.state::<OutputRoots>().lock().unwrap().insert(root);
     }
 
     cancelled |= cancellation.is_cancelled();
@@ -523,14 +559,14 @@ fn encode_media_blocking(
         ProgressDetail {
             current: items.len(),
             total: total_files,
-            percent: if cancelled { (items.len() as f64 / total_files as f64) * 100.0 } else { 100.0 },
+            percent: if cancelled { batch_percent(items.len(), total_files, 0.0).min(99.0) } else { 100.0 },
             current_path: None,
             outcome: if cancelled { TaskOutcome::Cancelled } else if files_failed > 0 || manifest_error.is_some() {
                 TaskOutcome::CompletedWithErrors
             } else {
                 TaskOutcome::Completed
             },
-            file_fraction: Some(1.0),
+            file_fraction: (!cancelled).then_some(1.0),
             files_succeeded: Some(files_succeeded),
             files_failed: Some(files_failed),
             unit_kind: Some(ProgressUnitKind::File),
@@ -554,28 +590,26 @@ fn encode_media_blocking(
     })
 }
 
+// 仅扫描图片，不支持的媒体和单项读取错误按文件记录，继续处理其余路径。
+// Scan only images. Record unsupported media and read errors per file and continue with remaining paths.
 fn scan_privacy_watermark_blocking(
     app: tauri::AppHandle,
     request: ScanRequest,
-    cancellation: CancellationRegistry,
+    cancellation: CancellationToken,
 ) -> Result<ScanResponse, String> {
     if request.input_paths.is_empty() {
         return Err("请至少选择一张待检测图片".into());
     }
-    let task_id = request.task_id.clone();
+    let task_id = cancellation.task_id().map(str::to_owned);
     let total_files = request.input_paths.len();
-    let cancellation = CancellationToken::new(task_id.clone(), cancellation);
     info!(files = total_files, "收到未知来源图片隐私水印扫描任务");
-    emit_progress(
+    emit_progress_detailed(
         &app,
         task_id.clone(),
         TaskProgressKind::Scan,
         "preparing",
         "正在准备未知来源图片扫描",
-        0,
-        total_files,
-        0.0,
-        None,
+        ProgressDetail::batch(total_files, 0.0),
     );
 
     let mut items = Vec::with_capacity(request.input_paths.len());
@@ -586,16 +620,13 @@ fn scan_privacy_watermark_blocking(
             break;
         }
         let input = PathBuf::from(input_string);
-        emit_file_progress(
+        emit_progress_detailed(
             &app,
             task_id.clone(),
             TaskProgressKind::Scan,
             "scanning-image",
             format!("正在扫描第 {}/{} 张图片", file_index + 1, total_files),
-            file_index,
-            total_files,
-            0.50,
-            &input,
+            ProgressDetail::file(file_index, total_files, 0.50, &input, None),
         );
         let item = if !input.is_file() {
             files_failed += 1;
@@ -636,16 +667,13 @@ fn scan_privacy_watermark_blocking(
             }
         };
         items.push(item);
-        emit_file_progress(
+        emit_progress_detailed(
             &app,
             task_id.clone(),
             TaskProgressKind::Scan,
             "completed-file",
             format!("第 {}/{} 张图片扫描完成", file_index + 1, total_files),
-            file_index,
-            total_files,
-            1.0,
-            &input,
+            ProgressDetail::file(file_index, total_files, 1.0, &input, None),
         );
     }
 
@@ -688,39 +716,85 @@ fn scan_privacy_watermark_blocking(
     Ok(ScanResponse { items, cancelled })
 }
 
+// 把核心搜索阶段标识转换为界面标签，未知阶段统一显示配准提示。
+// Map core search stages to UI labels and use a general registration label for unknown stages.
+fn geometry_stage_label(stage: &str) -> &'static str {
+    match stage {
+        "identity" => "原始方向快速检测",
+        "orientation" => "直角旋转与镜像检测",
+        "rotation-padding-hint" => "白边角度预估",
+        "spectral-hint" => "频谱配准",
+        "pilot-hint" => "导频配准",
+        "rotation-range-narrow" => "旋转范围归一",
+        "resize-coarse" => "缩放粗搜索",
+        "resize-refine" => "缩放精细搜索",
+        "resize-fine" => "缩放高精度搜索",
+        "verify" => "完整校正图验证",
+        _ => "图片几何配准",
+    }
+}
+
+// 同阶段几何进度按 100 毫秒节流，单项结果按最终响应顺序即时发送。
+// Throttle geometry updates within a stage to 100 ms and stream completed items immediately in final response order.
 fn decode_media_blocking(
     app: tauri::AppHandle,
     request: DecodeRequest,
-    cancellation: CancellationRegistry,
+    cancellation: CancellationToken,
 ) -> Result<DecodeResponse, String> {
     if request.input_paths.is_empty() {
         return Err("请至少选择一个待解码媒体文件".into());
     }
-    let key_source = build_key_source(&request)?;
     let video_options = video_options_from_request(request.frame_parallelism);
     let recovery_mode = request.recovery_mode.unwrap_or_default();
-    let task_id = request.task_id.clone();
+    let task_id = cancellation.task_id().map(str::to_owned);
     let total_files = request.input_paths.len();
-    let cancellation = CancellationToken::new(task_id.clone(), cancellation);
     info!(files = total_files, "收到批量解码任务");
-    emit_progress(
+    emit_progress_detailed(
         &app,
         task_id.clone(),
         TaskProgressKind::Decode,
         "preparing",
         "正在准备批量解码检测任务",
-        0,
-        total_files,
-        0.0,
-        None,
+        ProgressDetail::batch(total_files, 0.0),
     );
-    cancellation.check()?;
-
-    let mut items = Vec::with_capacity(request.input_paths.len());
+    let finish = |items: Vec<DecodeItemResult>, files_succeeded: usize, cancelled: bool| {
+        let files_failed = items.len() - files_succeeded;
+        let (phase, message, outcome) = if cancelled {
+            ("cancelled", "解码已取消，已完成的结果已保留", TaskOutcome::Cancelled)
+        } else if files_failed > 0 {
+            ("completed_with_errors", "批量解码检测任务结束，部分文件失败", TaskOutcome::CompletedWithErrors)
+        } else {
+            ("completed", "批量解码检测任务完成", TaskOutcome::Completed)
+        };
+        let percent = batch_percent(items.len(), total_files, 0.0);
+        emit_progress_detailed(
+            &app,
+            task_id.clone(),
+            TaskProgressKind::Decode,
+            phase,
+            message,
+            ProgressDetail {
+                current: items.len(),
+                outcome,
+                files_succeeded: Some(files_succeeded),
+                files_failed: Some(files_failed),
+                unit_kind: Some(ProgressUnitKind::File),
+                ..ProgressDetail::batch(total_files, if cancelled { percent.min(99.0) } else { percent })
+            },
+        );
+        info!(completed = items.len(), succeeded = files_succeeded, cancelled, "批量解码任务结束");
+        DecodeResponse { items, cancelled }
+    };
+    let key_source = build_key_source(&request, &cancellation);
+    if cancellation.is_cancelled() {
+        return Ok(finish(Vec::new(), 0, true));
+    }
+    let key_source = key_source?;
+    let mut items = Vec::with_capacity(total_files);
     let mut files_succeeded = 0usize;
     let mut files_failed = 0usize;
     for (file_index, input_string) in request.input_paths.iter().enumerate() {
-        cancellation.check()?;
+        if cancellation.is_cancelled() { break; }
         let input = PathBuf::from(input_string);
         let detected_media_type = detect_media_type(&input);
         let input_error = if !input.is_file() {
@@ -733,18 +807,15 @@ fn decode_media_blocking(
         let media_type = detected_media_type.unwrap_or(MediaType::Image);
         let mut error_code = input_error.as_ref().map(|_| "invalid_input".to_owned());
         let mut image_pixels = None;
-        emit_file_progress(
+        emit_progress_detailed(
             &app,
             task_id.clone(),
             TaskProgressKind::Decode,
             "preparing-file",
             format!("正在准备检测第 {}/{} 个文件", file_index + 1, total_files),
-            file_index,
-            total_files,
-            0.0,
-            &input,
+            ProgressDetail::file(file_index, total_files, 0.0, &input, None),
         );
-        cancellation.check()?;
+        if cancellation.is_cancelled() { break; }
 
         // 单个失效路径仍产生独立失败结果，避免批次其余文件失去处理机会。
         // An invalid path gets its own failure result so remaining batch files still receive processing.
@@ -753,28 +824,25 @@ fn decode_media_blocking(
         } else {
             let decoded = match media_type {
                 MediaType::Image => {
-                    emit_file_progress(
+                    emit_progress_detailed(
                         &app,
                         task_id.clone(),
                         TaskProgressKind::Decode,
                         "decoding-image",
                         format!("正在解码并检测图片：{}", input.display()),
-                        file_index,
-                        total_files,
-                        0.50,
-                        &input,
+                        ProgressDetail::file(file_index, total_files, 0.50, &input, None),
                     );
-                    cancellation.check()?;
+                    if cancellation.is_cancelled() { break; }
                     let mut last_emit = Instant::now() - Duration::from_secs(1);
                     let mut last_stage = "";
-                    extract_image_file_with_recovery(
+                    key_source.extract(
                     &input,
-                    &key_source,
                     ExtractOptions::default(),
                     RecoveryOptions {
                         mode: recovery_mode,
                         cancellation: Some(cancellation.callback()),
                         max_duration: None,
+                        outer_parallel: false,
                     },
                     |search| {
                         cancellation.check().map_err(|_| CoreError::Cancelled)?;
@@ -793,39 +861,7 @@ fn decode_media_blocking(
                         );
                         let percent = batch_percent(file_index, total_files, file_fraction);
                         let is_verify = search.stage == "verify";
-                        let stage_label = match search.stage {
-                            "identity" => "原始方向快速检测",
-                            "horizontal-flip" => "水平镜像检测",
-                            "center-zoom" => "中心放大裁切检测",
-                            "resize-priority" => "常见缩放快速检测",
-                            "rotation-padding-hint" => "白边角度预估",
-                            "rotation-padding-forced" => "白边提示强制验证",
-                            "rotation-fill-forced" => "无白边铺满裁切强制验证",
-                            "rotation-padding-angle" => "白边角度精化",
-                            "rotation-padding-scale" => "白边缩放联合校正",
-                            "rotation-padding-fine" => "白边高精度校正",
-                            "rotation-fixed-priority" => "固定画布旋转检测",
-                            "rotation-fit-priority" => "扩展画布旋转检测",
-                            "rotation-tight-priority" => "裁边旋转检测",
-                            "rotation-priority" => "常见旋转快速检测",
-                            "rotation-layout-near" => "近角度布局搜索",
-                            "rotation-layout-far" => "远角度布局搜索",
-                            "rotation-layout-fallback" => "备用画布布局搜索",
-                            "rotation-resize-priority" => "旋转缩放快速精化",
-                            "rotation-resize-refine" => "旋转缩放联合精化",
-                            "rotation-resize-fine" => "旋转缩放高精度校正",
-                            "rotation-coarse" => "旋转粗搜索",
-                            "rotation-refine" => "旋转精细搜索",
-                            "rotation-fine" => "旋转高精度搜索",
-                            "resize-coarse" => "缩放粗搜索",
-                            "resize-refine" => "缩放精细搜索",
-                            "resize-fine" => "缩放高精度搜索",
-                            "orientation" => "直角方向兜底检测",
-                            "rotation-range-narrow" => "旋转范围归一",
-                            "combined" => "旋转与缩放联合验证",
-                            "verify" => "完整校正图验证",
-                            _ => "图片几何配准",
-                        };
+                        let stage_label = geometry_stage_label(search.stage);
                         let worker_hint = if search.workers > 1 {
                             format!("，CPU {} 线程", search.workers)
                         } else {
@@ -894,20 +930,7 @@ fn decode_media_blocking(
                     integrity: report.integrity,
                     fingerprint_distance: Some(report.fingerprint_distance),
                     corrected_codewords: report.corrected_codewords,
-                    frame_count: None,
-                    expected_frame_count: None,
-                    valid_frames: None,
-                    modified_frames: None,
-                    missing_frames: None,
-                    inserted_frames: None,
-                    deleted_frames: None,
-                    duplicate_frames: None,
-                    out_of_order_frames: None,
-                    replaced_frames: None,
-                    unreadable_frames: None,
-                    transformed_frames: None,
-                    all_frames_authenticated: None,
-                    uncertain_frames: None,
+                    video: VideoDecodeMetrics::default(),
                     timeline_anomalies: Vec::new(),
                     tamper_regions: report.tamper_regions,
                     sync_registration: Some(report.sync_registration),
@@ -946,36 +969,38 @@ fn decode_media_blocking(
                     integrity: report.integrity,
                     fingerprint_distance: None,
                     corrected_codewords: report.corrected_codewords,
-                    frame_count: Some(report.frame_count),
-                    expected_frame_count: report.expected_frame_count,
-                    valid_frames: Some(report.valid_frames),
-                    modified_frames: Some(report.modified_frames),
-                    missing_frames: Some(report.missing_frames),
-                    inserted_frames: Some(report.inserted_frames),
-                    deleted_frames: Some(report.deleted_frames),
-                    duplicate_frames: Some(report.duplicate_frames),
-                    out_of_order_frames: Some(report.out_of_order_frames),
-                    replaced_frames: Some(report.replaced_frames),
-                    unreadable_frames: Some(report.unreadable_frames),
-                    transformed_frames: Some(report.transformed_frames),
-                    all_frames_authenticated: Some(report.all_frames_authenticated),
-                    uncertain_frames: Some(report.uncertain_frames),
+                    video: VideoDecodeMetrics {
+                        frame_count: Some(report.frame_count),
+                        expected_frame_count: report.expected_frame_count,
+                        valid_frames: Some(report.valid_frames),
+                        modified_frames: Some(report.modified_frames),
+                        missing_frames: Some(report.missing_frames),
+                        inserted_frames: Some(report.inserted_frames),
+                        deleted_frames: Some(report.deleted_frames),
+                        duplicate_frames: Some(report.duplicate_frames),
+                        out_of_order_frames: Some(report.out_of_order_frames),
+                        replaced_frames: Some(report.replaced_frames),
+                        unreadable_frames: Some(report.unreadable_frames),
+                        transformed_frames: Some(report.transformed_frames),
+                        all_frames_authenticated: Some(report.all_frames_authenticated),
+                        uncertain_frames: Some(report.uncertain_frames),
+                        recovery_timed_out: Some(report.recovery_timed_out),
+                    },
                     timeline_anomalies: report.timeline_anomalies,
                     tamper_regions: report.tamper_regions,
                     sync_registration: report.sync_registration,
                 })
-                .map_err(|error| {
-                    if error == CoreError::RecoveryTimeout.to_string() {
-                        error_code = Some("recovery_timeout".into());
-                    } else if error == CoreError::Cancelled.to_string() {
-                        error_code = Some("cancelled".into());
+                .map_err(|error| match error {
+                    VideoDecodeError::RecoveryTimeout => {
+                        error_code = Some(decode_error_code(&CoreError::RecoveryTimeout).into());
+                        CoreError::RecoveryTimeout.to_string()
                     }
-                    error
+                    VideoDecodeError::Processing(message) => message,
                 }),
             };
             if let Err(error) = &decoded {
-                if error_code.as_deref() == Some("cancelled") {
-                    return Err(error.clone());
+                if cancellation.is_cancelled() {
+                    break;
                 }
                 error!(input = %input.display(), ?media_type, %error, "媒体解码失败");
             }
@@ -988,10 +1013,10 @@ fn decode_media_blocking(
         // Recovered text without authentication of every video frame is not a fully successful file.
         let succeeded = item_result
             .as_ref()
-            .is_ok_and(|item| item.all_frames_authenticated != Some(false));
+            .is_ok_and(|item| item.video.all_frames_authenticated != Some(false));
         let partially_recovered = item_result
             .as_ref()
-            .is_ok_and(|item| item.all_frames_authenticated == Some(false));
+            .is_ok_and(|item| item.video.all_frames_authenticated == Some(false));
         let result = item_result.unwrap_or_else(|error| {
             let mut item = failed_decode_item(&input, media_type, error);
             item.error_code = error_code.or_else(|| Some("other".into()));
@@ -1017,7 +1042,8 @@ fn decode_media_blocking(
         }
         // 成功或 HeaderNotFound 都必须立刻把当前文件打到 100%，否则评分封顶后的验证阶段会让界面一直停在 90%–98%。
         // Success and HeaderNotFound both jump the current file to 100% immediately, otherwise the post-scoring verify phase would leave the UI parked between 90% and 98%.
-        let mut done = TaskProgressEvent::running(
+        emit_progress_detailed(
+            &app,
             task_id.clone(),
             TaskProgressKind::Decode,
             "completed-file",
@@ -1032,51 +1058,13 @@ fn decode_media_blocking(
                     total_files
                 )
             },
-            (file_index + 1).min(total_files.max(1)),
-            total_files.max(1),
-            batch_percent(file_index, total_files, 1.0),
-            Some(input.display().to_string()),
+            ProgressDetail::file(file_index, total_files, 1.0, &input, Some((files_succeeded, files_failed))),
         );
-        done.file_fraction = Some(1.0);
-        done.files_succeeded = Some(files_succeeded);
-        done.files_failed = Some(files_failed);
-        done.unit_kind = Some(ProgressUnitKind::File);
-        emit_task_progress(&app, done);
-        // 已完成文件先发送结果再检查取消，是为了让用户在按下取消的瞬间仍保留刚刚完成的有效结论，而不会因任务终止丢失该条目。
-        // A completed file is emitted before the cancellation check so a valid result that finishes as the user cancels is retained instead of being discarded with the task termination.
-        cancellation.check()?;
     }
 
-    let mut finished = TaskProgressEvent::running(
-        task_id,
-        TaskProgressKind::Decode,
-        if files_failed > 0 {
-            "completed_with_errors"
-        } else {
-            "completed"
-        },
-        if files_failed > 0 {
-            "批量解码检测任务结束，部分文件失败"
-        } else {
-            "批量解码检测任务完成"
-        },
-        total_files,
-        total_files,
-        100.0,
-        None,
-    );
-    finished.outcome = Some(if files_failed > 0 {
-        TaskOutcome::CompletedWithErrors
-    } else {
-        TaskOutcome::Completed
-    });
-    finished.files_succeeded = Some(files_succeeded);
-    finished.files_failed = Some(files_failed);
-    finished.unit_kind = Some(ProgressUnitKind::File);
-    emit_task_progress(&app, finished);
-    let succeeded = files_succeeded;
-    info!(completed = items.len(), succeeded, "批量解码任务完成");
-    Ok(DecodeResponse { items })
+    // 先保留已完成项，再按任务令牌确认取消。中断的当前项不发送失败事件。
+    // Keep finished items before checking the token. An interrupted item produces no failure event.
+    Ok(finish(items, files_succeeded, cancellation.is_cancelled()))
 }
 
 fn failed_encode_item(input: &Path, media_type: MediaType, error: String) -> EncodeItemResult {
@@ -1139,31 +1127,42 @@ fn failed_decode_item(input: &Path, media_type: MediaType, error: String) -> Dec
         integrity: IntegrityStatus::Uncertain,
         fingerprint_distance: None,
         corrected_codewords: 0,
-        frame_count: None,
-        expected_frame_count: None,
-        valid_frames: None,
-        modified_frames: None,
-        missing_frames: None,
-        inserted_frames: None,
-        deleted_frames: None,
-        duplicate_frames: None,
-        out_of_order_frames: None,
-        replaced_frames: None,
-        unreadable_frames: None,
-        transformed_frames: None,
-        all_frames_authenticated: None,
-        uncertain_frames: None,
+        video: VideoDecodeMetrics::default(),
         timeline_anomalies: Vec::new(),
         tamper_regions: Vec::new(),
         sync_registration: None,
     }
 }
 
+// 保护新建批次目录，解除保护前退出只尝试清理空目录。
+// Guard a new batch directory and attempt empty-directory cleanup on exit until disarmed.
 struct EmptyDirectoryGuard {
     path: PathBuf,
     active: bool,
 }
 
+impl EmptyDirectoryGuard {
+    fn new(path: PathBuf, active: bool) -> Self {
+        Self { path, active }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for EmptyDirectoryGuard {
+    fn drop(&mut self) {
+        if self.active {
+            // 只尝试删除空目录，避免任务失败时误删已经成功生成的媒体、密钥或证据文件。
+            // Only empty directories are removed so a failed task never deletes media, key, or evidence files that were already produced.
+            let _ = fs::remove_dir(&self.path);
+        }
+    }
+}
+
+// 以创建操作本身预留名称，避免检查与创建之间被其他任务抢占。
+// Reserve the name through creation itself to avoid a race between checking and creating.
 fn create_unique_directory(parent: &Path, name: &str) -> Result<PathBuf, String> {
     for index in 0usize.. {
         let candidate = parent.join(if index == 0 { name.to_owned() } else { format!("{name}_{index}") });
@@ -1176,25 +1175,33 @@ fn create_unique_directory(parent: &Path, name: &str) -> Result<PathBuf, String>
     unreachable!()
 }
 
+// 提交前持有暂存目录，独立模式还记录已移出的路径以便逐项回滚。
+// Own staging until commit. Independent items also track moved paths for rollback.
 struct ItemTransaction {
     staging: PathBuf,
     final_dir: PathBuf,
     independent: bool,
-    reserved: bool,
+    moved: Vec<PathBuf>,
     committed: bool,
 }
 
 impl ItemTransaction {
     fn new(staging: PathBuf, final_dir: PathBuf, independent: bool) -> Self {
-        Self { staging, final_dir, independent, reserved: independent, committed: false }
+        Self { staging, final_dir, independent, moved: Vec::new(), committed: false }
     }
     fn disarm(&mut self) { self.committed = true; }
 }
 
+// 逐个重命名到已预留目录，每次成功后登记目标，最后移除空暂存目录。
+// Rename each file into the reserved directory, record each successful move, then remove the empty staging directory.
 fn commit_independent_directory(guard: &mut ItemTransaction) -> Result<(), String> {
-    fs::remove_dir(&guard.final_dir).map_err(|error| error.to_string())?;
-    guard.reserved = false;
-    fs::rename(&guard.staging, &guard.final_dir).map_err(|error| error.to_string())
+    for entry in fs::read_dir(&guard.staging).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let target = guard.final_dir.join(entry.file_name());
+        fs::rename(entry.path(), &target).map_err(|error| error.to_string())?;
+        guard.moved.push(target);
+    }
+    fs::remove_dir(&guard.staging).map_err(|error| error.to_string())
 }
 
 impl Drop for ItemTransaction {
@@ -1202,7 +1209,8 @@ impl Drop for ItemTransaction {
         if !self.committed {
             let _ = fs::remove_dir_all(&self.staging);
             if self.independent {
-                if self.reserved { let _ = fs::remove_dir(&self.final_dir); }
+                for path in &self.moved { let _ = fs::remove_file(path); }
+                let _ = fs::remove_dir(&self.final_dir);
             }
         }
     }
@@ -1246,123 +1254,18 @@ mod transaction_tests {
     }
 }
 
-impl EmptyDirectoryGuard {
-    fn new(path: PathBuf, active: bool) -> Self {
-        Self { path, active }
-    }
-
-    fn disarm(&mut self) {
-        self.active = false;
-    }
-}
-
-impl Drop for EmptyDirectoryGuard {
-    fn drop(&mut self) {
-        if self.active {
-            // 只尝试删除空目录，避免任务失败时误删已经成功生成的媒体、密钥或证据文件。
-            // Only empty directories are removed so a failed task never deletes media, key, or evidence files that were already produced.
-            let _ = fs::remove_dir(&self.path);
-        }
-    }
-}
-
-fn emit_progress(
-    app: &tauri::AppHandle,
-    task_id: Option<String>,
-    task: TaskProgressKind,
-    phase: &str,
-    message: impl Into<String>,
-    current: usize,
-    total: usize,
-    percent: f64,
-    current_path: Option<String>,
-) {
-    let mut event = TaskProgressEvent::running(
-        task_id,
-        task,
-        phase,
-        message,
-        current,
-        total,
-        clamp_percent(percent),
-        current_path,
-    );
-    event.outcome = Some(match phase {
-        "completed" => TaskOutcome::Completed,
-        "completed_with_errors" => TaskOutcome::CompletedWithErrors,
-        "failed" => TaskOutcome::Failed,
-        "cancelled" => TaskOutcome::Cancelled,
-        _ => TaskOutcome::Running,
-    });
-    emit_task_progress(app, event);
-}
-
-fn emit_file_progress(
-    app: &tauri::AppHandle,
-    task_id: Option<String>,
-    task: TaskProgressKind,
-    phase: &str,
-    message: impl Into<String>,
-    file_index: usize,
-    file_total: usize,
-    file_fraction: f64,
-    path: &Path,
-) {
-    let total = file_total.max(1);
-    let mut event = TaskProgressEvent::running(
-        task_id,
-        task,
-        phase,
-        message,
-        (file_index + 1).min(total),
-        total,
-        batch_percent(file_index, file_total, file_fraction),
-        Some(path.display().to_string()),
-    );
-    event.file_fraction = Some(file_fraction.clamp(0.0, 1.0));
-    event.unit_kind = Some(ProgressUnitKind::File);
-    // 批处理进度按“文件序号 + 当前文件内部阶段”折算，图片和视频都能共享同一条进度条。
-    // Batch progress is normalized as file index plus per-file stage so images and videos can share one progress bar.
-    emit_task_progress(app, event);
-}
-
-fn emit_file_progress_with_counts(
-    app: &tauri::AppHandle,
-    task_id: Option<String>,
-    task: TaskProgressKind,
-    phase: &str,
-    message: impl Into<String>,
-    file_index: usize,
-    file_total: usize,
-    file_fraction: f64,
-    path: &Path,
-    files_succeeded: usize,
-    files_failed: usize,
-) {
-    let total = file_total.max(1);
-    let mut event = TaskProgressEvent::running(
-        task_id,
-        task,
-        phase,
-        message,
-        (file_index + 1).min(total),
-        total,
-        batch_percent(file_index, file_total, file_fraction),
-        Some(path.display().to_string()),
-    );
-    event.file_fraction = Some(file_fraction.clamp(0.0, 1.0));
-    event.files_succeeded = Some(files_succeeded);
-    event.files_failed = Some(files_failed);
-    event.unit_kind = Some(ProgressUnitKind::File);
-    emit_task_progress(app, event);
-}
-
+// 创建输出前检查输入、绝对路径、有限强度范围、正文长度与自定义口令要求。
+// Check inputs, absolute paths, finite strength range, text length and custom password requirements before writing.
 fn validate_encode_request(request: &EncodeRequest) -> Result<(), String> {
     if request.input_paths.is_empty() {
         return Err("请至少选择一个输入文件".into());
     }
     if request.output_dir.trim().is_empty() {
         return Err("请选择输出文件夹".into());
+    }
+    validate_output_directory(Path::new(request.output_dir.trim()), true)?;
+    if !request.strength.is_finite() || !(3.0..=20.0).contains(&request.strength) {
+        return Err("水印强度必须在 3 到 20 之间".into());
     }
     if request.text.trim().is_empty() {
         return Err("水印文本不能为空".into());
@@ -1379,7 +1282,10 @@ fn validate_encode_request(request: &EncodeRequest) -> Result<(), String> {
     Ok(())
 }
 
-fn build_key_source(request: &DecodeRequest) -> Result<KeySource, String> {
+// 合并单个与多个密钥路径并排序去重，仅在没有文件时使用口令。
+// Merge, sort and deduplicate single and multiple key paths. Use a password only without files.
+fn build_key_source<'a>(request: &'a DecodeRequest, cancellation: &CancellationToken) -> Result<DecodeKeys<'a>, String> {
+    cancellation.check()?;
     let mut paths = request.key_files.clone().unwrap_or_default();
     if let Some(path) = request
         .key_file
@@ -1393,31 +1299,26 @@ fn build_key_source(request: &DecodeRequest) -> Result<KeySource, String> {
     paths.dedup();
 
     if !paths.is_empty() {
-        let mut key_files = Vec::with_capacity(paths.len());
-        for path in paths {
-            key_files.push(
-                KeyFile::read(Path::new(&path))
-                    .map_err(|error| format!("读取密钥文件失败（{path}）：{error}"))?,
-            );
-        }
-        // 多个独立密钥一次载入后由核心按公开头 salt 自动匹配，既支持乱序批量导入，也避免为每张图片重复扫描所有密钥文件。
-        // Loading independent keys once and matching them by public-header salt supports unordered batch imports and avoids rereading every key file for every image.
-        return Ok(if key_files.len() == 1 {
-            KeySource::KeyFile(key_files.remove(0))
-        } else {
-            KeySource::KeyFiles(key_files)
-        });
+        // 读取时建一次盐索引，全部图片及两轮视频解码都借用它。
+        // Index salts once at load time for all images and both video passes.
+        return paths.into_iter().map(|path| {
+            cancellation.check()?;
+            KeyFile::read_key(&path)
+                .map_err(|error| format!("读取密钥文件失败（{path}）：{error}"))
+        }).collect();
     }
     if let Some(password) = request
         .custom_password
         .as_deref()
         .filter(|value| !value.is_empty())
     {
-        return Ok(KeySource::CustomPassword(password.to_owned()));
+        return Ok(DecodeKeys::from_password(password));
     }
     Err("请选择一个或多个 .key 文件，或输入自定义密码".into())
 }
 
+// 未指定时按单帧串行处理，实际并行上限由视频层决定。
+// Default to one frame at a time and let the video layer cap parallelism.
 fn video_options_from_request(frame_parallelism: Option<usize>) -> VideoProcessingOptions {
     VideoProcessingOptions {
         frame_parallelism: frame_parallelism.unwrap_or(1),

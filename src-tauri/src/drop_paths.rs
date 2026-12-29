@@ -1,14 +1,23 @@
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 
+/// 限制每次返回的唯一文件数，控制 IPC 响应大小。
+/// Limit unique files per drop to bound IPC response size.
 const MAX_RESOLVED_FILES: usize = 10_000;
+/// 顶层路径与目录项共享扫描预算，即使全部被过滤也有上限。
+/// Top-level paths and entries share a scan budget even when all are filtered out.
+const MAX_SCANNED_ENTRIES: usize = 100_000;
+/// 拖入根目录的深度为零，超限目录跳过。
+/// Dropped roots start at depth zero. Skip deeper directories beyond the limit.
 const MAX_DIRECTORY_DEPTH: usize = 32;
 
+/// 调用方指定允许的扩展名和目录展开方式。
+/// The caller supplies allowed extensions and chooses whether to expand directories.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolveDropPathsRequest {
@@ -17,6 +26,8 @@ pub struct ResolveDropPathsRequest {
     pub expand_directories: bool,
 }
 
+/// 分开返回文件与目录，区分忽略项和预算截断。
+/// Return files and directories separately, distinguishing ignored entries from truncation.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DropPathResolution {
@@ -26,6 +37,8 @@ pub struct DropPathResolution {
     pub truncated: bool,
 }
 
+/// 在阻塞线程中执行一次有界拖放解析。
+/// Resolve a bounded drop request on a blocking worker.
 #[tauri::command]
 pub async fn resolve_drop_paths(
     request: ResolveDropPathsRequest,
@@ -37,6 +50,8 @@ pub async fn resolve_drop_paths(
         .map_err(|error| format!("导入文件夹失败：{error}"))
 }
 
+// 扩展名去掉前导点并转为 ASCII 小写，全部路径共用去重集合。
+// Strip leading dots and lowercase ASCII extensions. Deduplicate across all input paths.
 fn resolve_drop_paths_blocking(request: ResolveDropPathsRequest) -> DropPathResolution {
     let allowed_extensions = request
         .allowed_extensions
@@ -52,8 +67,14 @@ fn resolve_drop_paths_blocking(request: ResolveDropPathsRequest) -> DropPathReso
     };
     let mut seen_files = HashSet::new();
     let mut seen_directories = HashSet::new();
+    let mut remaining = MAX_SCANNED_ENTRIES;
 
     for raw_path in request.paths {
+        if remaining == 0 {
+            resolution.truncated = true;
+            break;
+        }
+        remaining -= 1;
         let path = PathBuf::from(raw_path);
         let Ok(metadata) = fs::symlink_metadata(&path) else {
             resolution.ignored_count += 1;
@@ -74,13 +95,14 @@ fn resolve_drop_paths_blocking(request: ResolveDropPathsRequest) -> DropPathReso
                     &allowed_extensions,
                     &mut resolution,
                     &mut seen_files,
+                    &mut remaining,
                 );
             } else {
                 push_unique_path(&path, &mut resolution.directories, &mut seen_directories);
             }
         } else if metadata.is_file() {
             if extension_is_allowed(&path, &allowed_extensions) {
-                push_unique_path(&path, &mut resolution.files, &mut seen_files);
+                push_file(&path, &mut resolution, &mut seen_files);
             } else {
                 resolution.ignored_count += 1;
             }
@@ -96,19 +118,26 @@ fn resolve_drop_paths_blocking(request: ResolveDropPathsRequest) -> DropPathReso
     resolution
 }
 
+fn push_file(path: &Path, resolution: &mut DropPathResolution, seen: &mut HashSet<String>) {
+    push_unique_path(path, &mut resolution.files, seen);
+    if resolution.files.len() > MAX_RESOLVED_FILES {
+        resolution.files.pop();
+        resolution.truncated = true;
+    }
+}
+
+// 广度优先遍历，按路径排序已读取的目录项，跳过符号链接并在预算耗尽时截断。
+// Traverse breadth first, sort collected entries by path, skip symlinks and truncate at the budget.
 fn collect_supported_files(
     root: &Path,
     allowed_extensions: &HashSet<String>,
     resolution: &mut DropPathResolution,
     seen_files: &mut HashSet<String>,
+    remaining: &mut usize,
 ) {
-    let mut pending = vec![(root.to_path_buf(), 0usize)];
+    let mut pending = VecDeque::from([(root.to_path_buf(), 0usize)]);
 
-    while let Some((directory, depth)) = pending.pop() {
-        if resolution.files.len() >= MAX_RESOLVED_FILES {
-            resolution.truncated = true;
-            return;
-        }
+    while let Some((directory, depth)) = pending.pop_front() {
         if depth > MAX_DIRECTORY_DEPTH {
             resolution.ignored_count += 1;
             continue;
@@ -118,15 +147,20 @@ fn collect_supported_files(
             resolution.ignored_count += 1;
             continue;
         };
-        let mut entries = read_dir.filter_map(Result::ok).collect::<Vec<_>>();
+        let mut entries = Vec::new();
+        for entry in read_dir {
+            if *remaining == 0 {
+                resolution.truncated = true;
+                break;
+            }
+            *remaining -= 1;
+            if let Ok(entry) = entry {
+                entries.push(entry);
+            }
+        }
         entries.sort_by_key(|entry| entry.path());
 
         for entry in entries {
-            if resolution.files.len() >= MAX_RESOLVED_FILES {
-                resolution.truncated = true;
-                return;
-            }
-
             let path = entry.path();
             let Ok(file_type) = entry.file_type() else {
                 resolution.ignored_count += 1;
@@ -135,16 +169,24 @@ fn collect_supported_files(
             if file_type.is_symlink() {
                 resolution.ignored_count += 1;
             } else if file_type.is_dir() {
-                pending.push((path, depth + 1));
+                pending.push_back((path, depth + 1));
             } else if file_type.is_file() && extension_is_allowed(&path, allowed_extensions) {
-                push_unique_path(&path, &mut resolution.files, seen_files);
+                push_file(&path, resolution, seen_files);
+                if resolution.files.len() == MAX_RESOLVED_FILES && resolution.truncated {
+                    return;
+                }
             } else {
                 resolution.ignored_count += 1;
             }
         }
+        if resolution.truncated {
+            return;
+        }
     }
 }
 
+// 空白名单拒绝所有文件，缺失扩展名也无法匹配。
+// An empty allowlist rejects all files. Missing extensions cannot match.
 fn extension_is_allowed(path: &Path, allowed_extensions: &HashSet<String>) -> bool {
     if allowed_extensions.is_empty() {
         return false;
@@ -155,6 +197,8 @@ fn extension_is_allowed(path: &Path, allowed_extensions: &HashSet<String>) -> bo
         .unwrap_or(false)
 }
 
+// 按平台规则比较路径，保留首次出现的拼写和顺序。
+// Compare paths by platform rules and retain the first spelling and position.
 fn push_unique_path(path: &Path, destination: &mut Vec<String>, seen: &mut HashSet<String>) {
     let display_path = path.to_string_lossy().into_owned();
     // Windows 路径大小写不敏感，拖入同一文件的不同大小写形式时按同一项处理；其它平台保留原生大小写语义。

@@ -1,3 +1,5 @@
+// IPC 字段与 src-tauri/src/models.rs 的 camelCase 序列化保持一致，区分省略字段与显式 null。
+// Mirror camelCase IPC fields from src-tauri/src/models.rs and distinguish omitted fields from explicit nulls.
 export type KeyMode = "independent" | "shared" | "custom";
 
 export type DropTarget = "encode-inputs" | "output-directory" | "decode-inputs" | "key-file" | "scan-inputs";
@@ -120,6 +122,7 @@ export interface DecodeItemResult {
   validFrames: number | null;
   allFramesAuthenticated: boolean | null;
   uncertainFrames: number | null;
+  recoveryTimedOut?: boolean;
   modifiedFrames: number | null;
   missingFrames: number | null;
   insertedFrames: number | null;
@@ -136,6 +139,7 @@ export interface DecodeItemResult {
 
 export interface DecodeResponse {
   items: DecodeItemResult[];
+  cancelled: boolean;
 }
 
 export interface DecodeItemEvent {
@@ -182,10 +186,14 @@ export interface CancelTaskRequest {
 }
 
 export type TaskProgressKind = "encode" | "decode" | "scan";
-export type TaskOutcome = "running" | "completed" | "completed_with_errors" | "failed" | "cancelled";
+export type TaskProgressOutcome = "running" | "completed" | "completed_with_errors" | "cancelled";
+export type TaskDisplayStatus = TaskProgressOutcome | "failed";
 export type ProgressUnitKind = "file" | "frame" | "geometry";
 
-export interface TaskProgressEvent {
+export type TaskProgressEvent = TaskProgress<TaskProgressOutcome>;
+export type TaskDisplayProgress = TaskProgress<TaskDisplayStatus>;
+
+interface TaskProgress<Status extends TaskDisplayStatus> {
   taskId?: string | null;
   task: TaskProgressKind;
   phase: string;
@@ -195,7 +203,9 @@ export interface TaskProgressEvent {
   total: number;
   percent: number;
   currentPath?: string | null;
-  outcome?: TaskOutcome;
+  // 部分失败是后端批次终态，命令失败 failed 仅由界面生成。
+  // Partial completion is a batch event. Only the UI generates failed for a command error.
+  outcome?: Status;
   fileFraction?: number;
   filesSucceeded?: number;
   filesFailed?: number;

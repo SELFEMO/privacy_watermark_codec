@@ -1,3 +1,7 @@
+//! 用 `sync_probe INPUT OUTPUT_DIRECTORY` 从强度 8 逐级试到 3，首次通过质量门槛即停止。
+//! Run `sync_probe INPUT OUTPUT_DIRECTORY` to try strengths from 8 down to 3, stopping at the first quality pass.
+//! 嵌入函数的第四个参数 true 启用同步导频。
+//! Passing true as the fourth embedding argument enables the synchronization pilot.
 use std::{env, fs, path::PathBuf};
 use watermark_core::{embed_image_file_with_sync, EmbedOptions, KeyMode, WatermarkKey};
 

@@ -51,7 +51,19 @@ const messages = {
     encodeDone: "编码完成",
     output: "输出",
     evidenceManifest: "证据清单",
-    otherFiles: "其余文件",
+    manifestWriteFailed: "证据清单写入失败：{error}",
+    frameCount: "{count} 帧",
+    worstFrame: "最差帧",
+    partiallyRecovered: "部分恢复",
+    videoRecoveryTimedOut: "部分视频帧恢复超时。仅凭超时无法判定视频被篡改。",
+    uncertainFrames: "不确定帧",
+    scanHeaderFound: "发现公开水印头。尚未使用密钥验证内容。",
+    scanHeaderMissing: "未发现公开水印头。这不能证明不存在水印。",
+    publicHeader: "公开水印头",
+    keywordClue: "关键词线索",
+    payloadBytes: "载荷字节",
+    routeStep: "步长",
+    stableDiffusionParameters: "Stable Diffusion 参数块",
     selectDecodeMedia: "选择待检测媒体",
     selectDecodeMediaDesc: "批量解码可用共享密钥、同一密码或多个独立密钥。",
     chooseWatermarked: "选择带水印的媒体",
@@ -93,9 +105,6 @@ const messages = {
     expectedFrames: "声明总帧",
     tamperRegions: "疑似篡改分区",
     syncRegistration: "同步配准",
-    moreResults: "还有 {count} 个结果已完成。",
-    decodeResultCount: "已显示全部 {count} 个结果。",
-    decodeStreamingCount: "已完成 {count}/{total}，结果会在每个文件处理结束后立即显示。",
     decodeFailed: "此文件未能完成解码",
     waitingDecode: "等待解码结果。",
     importUnknown: "导入未知图片",
@@ -182,8 +191,6 @@ const messages = {
     clearKeyFile: "清除全部密钥",
     currentImport: "本次导入",
     clearImportedFiles: "清除导入",
-    progressCurrentFile: "当前文件",
-    progressCounter: "数量",
     progressQueued: "任务已进入处理队列",
     progressPreparing: "正在准备任务",
     progressPreparingFile: "正在准备当前文件",
@@ -198,6 +205,7 @@ const messages = {
     progressCheckingFrames: "正在逐帧检测视频",
     progressRegisteringVideoFrames: "正在恢复视频帧几何同步",
     progressMuxingVideo: "正在封装输出视频",
+    progressVerifyingVideo: "正在验证成品视频水印和 RGB PSNR",
     progressSummarizingVideo: "正在汇总视频结果",
     progressWritingEvidence: "正在写入证据清单",
     progressCompletedFile: "当前文件已完成",
@@ -235,8 +243,6 @@ const messages = {
     nextPage: "下一页",
     resultPages: "结果分页",
     importingFiles: "正在读取导入文件…",
-    runningTask: "当前任务",
-    returnToTask: "查看任务",
     recoveryHint: "默认几何恢复最多 10 秒；未识别的图片可单独尝试深入恢复。",
     deepRecovery: "深入恢复（最多 60 秒）",
     deepRecoveryRunning: "正在深入恢复…",
@@ -305,7 +311,19 @@ const messages = {
     encodeDone: "Encoding complete",
     output: "Output",
     evidenceManifest: "Evidence manifest",
-    otherFiles: "Other files",
+    manifestWriteFailed: "Could not write the evidence manifest. {error}",
+    frameCount: "{count} frames",
+    worstFrame: "Worst frame",
+    partiallyRecovered: "Partially recovered",
+    videoRecoveryTimedOut: "Recovery timed out for some frames. A timeout alone does not prove tampering.",
+    uncertainFrames: "Uncertain frames",
+    scanHeaderFound: "Public watermark header found. Content has not been authenticated with a key.",
+    scanHeaderMissing: "No public watermark header found. A watermark may still be present.",
+    publicHeader: "Public watermark header",
+    keywordClue: "Keyword clue",
+    payloadBytes: "Payload bytes",
+    routeStep: "Route step",
+    stableDiffusionParameters: "Stable Diffusion parameter block",
     selectDecodeMedia: "Select media to inspect",
     selectDecodeMediaDesc: "Use a shared key, a common password, or separate keys for a batch.",
     chooseWatermarked: "Choose watermarked media",
@@ -347,9 +365,6 @@ const messages = {
     expectedFrames: "Declared total frames",
     tamperRegions: "Suspicious regions",
     syncRegistration: "Sync registration",
-    moreResults: "{count} more result(s) completed.",
-    decodeResultCount: "Showing all {count} result(s).",
-    decodeStreamingCount: "Completed {count}/{total}. Each result appears as soon as its file finishes.",
     decodeFailed: "This file could not be decoded",
     waitingDecode: "Waiting for decode result.",
     importUnknown: "Import unknown images",
@@ -436,8 +451,6 @@ const messages = {
     clearKeyFile: "Clear all keys",
     currentImport: "Current import",
     clearImportedFiles: "Clear import",
-    progressCurrentFile: "Current file",
-    progressCounter: "Count",
     progressQueued: "Task queued",
     progressPreparing: "Preparing task",
     progressPreparingFile: "Preparing current file",
@@ -452,6 +465,7 @@ const messages = {
     progressCheckingFrames: "Checking video frames",
     progressRegisteringVideoFrames: "Recovering video-frame geometry",
     progressMuxingVideo: "Muxing output video",
+    progressVerifyingVideo: "Verifying output video watermarks and RGB PSNR",
     progressSummarizingVideo: "Summarizing video result",
     progressWritingEvidence: "Writing evidence manifest",
     progressCompletedFile: "Current file completed",
@@ -489,8 +503,6 @@ const messages = {
     nextPage: "Next",
     resultPages: "Result pages",
     importingFiles: "Reading imported files…",
-    runningTask: "Active task",
-    returnToTask: "View task",
     recoveryHint: "Standard geometry recovery runs for up to 10 seconds. Unrecognized images can be retried individually with deep recovery.",
     deepRecovery: "Deep recovery (up to 60 seconds)",
     deepRecoveryRunning: "Running deep recovery…",
@@ -512,6 +524,8 @@ const messages = {
   },
 } as const;
 
+// 依次取当前语言、中文和键名，再用调用方的参数替换同名 {name} 占位符。
+// Look up the active language, then Chinese, then the key itself. Substitute the supplied values for matching {name} placeholders.
 export function translator(language: Language) {
   const current = messages[language];
   return (key: MessageKey, params?: Record<string, string | number>): string => {
@@ -526,6 +540,8 @@ export function translator(language: Language) {
 
 export type Translator = ReturnType<typeof translator>;
 
+// 空列表显示当前入口支持的格式，选中后提示追加文件并保留已选数量。
+// An empty picker describes supported inputs. After selection it shows the count and how to append files.
 export function pickerHint(t: Translator, paths: string[], emptyHint: MessageKey): string {
   return paths.length
     ? `${t("selectedFiles", { count: paths.length })} · ${t("dropAppendHint")}`

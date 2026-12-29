@@ -13,8 +13,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: homebrew-cask
+  cancel-in-progress: false
+
 jobs:
   update-cask:
+    # 只接受默认分支手动触发或发布稳定版 release-v* 的事件，拒绝草稿和预发布版本。
+    # Allow manual runs on the default branch or published stable release-v* events. Exclude drafts and prereleases.
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
       (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease &&
@@ -23,13 +29,13 @@ jobs:
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: .github/homebrew
           persist-credentials: false
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           repository: SELFEMO/homebrew-tap
           ref: main
@@ -38,6 +44,8 @@ jobs:
           sparse-checkout: Casks/privacy-watermark-codec.rb
           sparse-checkout-cone-mode: false
 
+      # 渲染前拒绝降级，同一版本已固定的四项 SHA-256 不得替换。
+      # Reject downgrades before rendering and preserve the four pinned SHA-256 digests for the same version.
       - name: Check the tagged version and render the four asset digests
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,7 +79,7 @@ jobs:
 
           const template = readFileSync(`.github/homebrew/${config.mainBinaryName}.rb.in`, 'utf8')
           const pinned = delta === 0 && !/^  sha256 :no_check$/m.test(current)
-          const rendered = template.replace('@version@', version).replace(/(\w+):(\s+)"@([\w.-]+)@"/g, (_, key, space, suffix) => {
+          const rendered = template.replaceAll('@version@', version).replace(/(\w+):(\s+)"@([\w.-]+)@"/g, (_, key, space, suffix) => {
             const name = `${config.mainBinaryName}-${suffix}`
             const asset = release.assets.find(a => a.name === name)
             if (!asset) throw new Error(`${name}: missing from ${tag}`)
@@ -83,9 +91,12 @@ jobs:
             }
             return `${key}:${space}"${hash}"`
           })
+          if (/@[\w.-]+@/.test(rendered)) throw new Error('Unresolved Cask placeholder')
           writeFileSync(`tap/${file}`, rendered)
           NODE
 
+      # 只提交此应用的 Cask，避免把 Tap 中其他文件的修改一并发布。
+      # Limit the commit to this Cask so unrelated Tap edits stay out of the update.
       - name: Push only this application's Cask
         working-directory: tap
         run: |

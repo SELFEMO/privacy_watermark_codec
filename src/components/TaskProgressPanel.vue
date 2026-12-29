@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { translator, type Language } from "../messages";
 import { formatProgressMessage, unitKindLabel } from "../progressDisplay";
+import { basename } from "../taskState";
 import type { TaskDisplay } from "../useMediaTasks";
 
 const props = defineProps<{
@@ -22,7 +23,7 @@ const unitLabel = computed(() => unitKindLabel(t.value, progress.value?.unitKind
   <section v-if="progress" class="global-task-bar" :aria-label="display.label">
     <div class="global-task-heading">
       <strong>{{ display.label }}</strong>
-      <span>{{ display.elapsedSeconds }}s</span>
+      <span>{{ t("taskElapsed", { seconds: display.elapsedSeconds }) }}</span>
       <button v-if="busy" type="button" class="secondary-button" :disabled="cancelling" @click="emit('cancel')">
         {{ cancelling ? t("cancellingTask") : t("cancelTask") }}
       </button>
@@ -34,7 +35,7 @@ const unitLabel = computed(() => unitKindLabel(t.value, progress.value?.unitKind
       </div>
       <p class="progress-phase" role="status">{{ display.status }}</p>
       <p class="progress-meta">
-        <span v-if="progress.currentPath" :title="progress.currentPath">{{ progress.currentPath.split(/[\\/]/).pop() }}</span>
+        <span v-if="progress.currentPath" :title="progress.currentPath">{{ basename(progress.currentPath) }}</span>
         <span v-if="progress.total">{{ t("progressFiles") }} {{ progress.current }}/{{ progress.total }}</span>
         <span v-if="progress.filesSucceeded != null">{{ t("progressSucceeded") }} {{ progress.filesSucceeded }}</span>
         <span v-if="progress.filesFailed != null">{{ t(progress.task === "decode" ? "progressNotFullySucceeded" : "progressFailedCount") }} {{ progress.filesFailed }}</span>

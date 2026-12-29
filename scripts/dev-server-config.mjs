@@ -1,4 +1,4 @@
-import { createServer } from "node:net";
+import { createServer, isIPv6 } from "node:net";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -8,21 +8,26 @@ const PORT_SEARCH_LIMIT = 128;
 const GENERATED_CONFIG_DIRECTORY = ".tauri";
 const GENERATED_CONFIG_NAME = "tauri.dev.generated.json";
 
-function parsePort(rawValue, fallback) {
+function parsePort(rawValue, fallback, label) {
   if (rawValue === undefined || rawValue === null || rawValue === "") return fallback;
   const value = Number(rawValue);
   if (!Number.isInteger(value) || value < 1 || value > 65535) {
-    throw new Error(`Invalid development server port: ${rawValue}`);
+    throw new Error(`Invalid development server ${label}: ${rawValue}`);
   }
   return value;
 }
 
 function normalizeHost(rawValue) {
-  const value = String(rawValue || DEFAULT_HOST).trim();
+  const value = String(rawValue ?? DEFAULT_HOST);
   if (!value) throw new Error("Development server host cannot be empty.");
+  const literal = value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value;
+  if (!literal.includes("%") && isIPv6(literal)) return literal;
+  if (!/^[\p{L}\p{N}._-]+$/u.test(value)) throw new Error("Invalid development server host.");
   return value;
 }
 
+// 独占试绑后立即释放 TCP 端口，仅 EADDRINUSE 和 EACCES 允许继续搜索。
+// Release the exclusive TCP bind after probing. Only EADDRINUSE and EACCES permit further searching.
 function probePort(host, port) {
   return new Promise((resolveProbe, rejectProbe) => {
     const server = createServer();
@@ -48,10 +53,12 @@ function probePort(host, port) {
   });
 }
 
+// 从首选端口递增试探，达到次数或端口上限后交给系统分配临时端口。
+// Probe sequentially from the preferred port until the attempt or port limit, then request an ephemeral port.
 export async function selectDevelopmentEndpoint(options = {}) {
   const host = normalizeHost(options.host ?? process.env.PWC_DEV_HOST);
-  const preferredPort = parsePort(options.preferredPort ?? process.env.PWC_DEV_PORT, DEFAULT_PORT);
-  const attempts = parsePort(options.searchLimit, PORT_SEARCH_LIMIT);
+  const preferredPort = parsePort(options.preferredPort ?? process.env.PWC_DEV_PORT, DEFAULT_PORT, "port");
+  const attempts = parsePort(options.searchLimit, PORT_SEARCH_LIMIT, "searchLimit");
   let firstFailureReason = null;
 
   for (let offset = 0; offset < attempts; offset += 1) {
@@ -89,12 +96,15 @@ export async function selectDevelopmentEndpoint(options = {}) {
   );
 }
 
+// 本次开发会话只覆盖 devUrl，IPv6 地址仅在 URL 中加方括号，退出时删除 .tauri/tauri.dev.generated.json。
+// Override only devUrl for this session, bracketing IPv6 literals only in the URL. Remove .tauri/tauri.dev.generated.json on exit.
 export function writeDevelopmentTauriConfig(projectRoot, endpoint) {
   const configDirectory = resolve(projectRoot, GENERATED_CONFIG_DIRECTORY);
   const configPath = join(configDirectory, GENERATED_CONFIG_NAME);
   mkdirSync(configDirectory, { recursive: true });
 
-  const devUrl = `http://${endpoint.host}:${endpoint.port}`;
+  const host = isIPv6(endpoint.host) ? `[${endpoint.host}]` : endpoint.host;
+  const devUrl = `http://${host}:${endpoint.port}`;
   const config = {
     build: {
       devUrl,

@@ -3,15 +3,12 @@ use crate::models::{
 };
 use tauri::{AppHandle, Emitter};
 
+/// 批次与文件内进度共用此事件名。
+/// Batch and within-file progress share this event name.
 pub const TASK_PROGRESS_EVENT: &str = "pwc-task-progress";
+/// 每项解码结果独立发送，供界面逐项展示。
+/// Deliver decoded items separately for incremental display.
 pub const DECODE_ITEM_EVENT: &str = "pwc-decode-item";
-
-pub fn emit_task_progress(app: &AppHandle, event: TaskProgressEvent) {
-    // 进度事件只携带任务阶段和路径摘要，不包含密钥或水印正文，避免界面反馈泄露敏感内容。
-    // Progress events carry only task stage and path summaries, not keys or watermark text, to avoid leaking sensitive data through UI feedback.
-    let _ = app.emit(TASK_PROGRESS_EVENT, event);
-}
-
 
 pub fn emit_decode_item(app: &AppHandle, event: DecodeItemEvent) {
     // 每个媒体完成后立即发送独立结果，是为了让长批次在后台继续时仍可逐项查看结论，而最终响应继续作为完整快照兜底。
@@ -19,17 +16,27 @@ pub fn emit_decode_item(app: &AppHandle, event: DecodeItemEvent) {
     let _ = app.emit(DECODE_ITEM_EVENT, event);
 }
 
+/// 百分比限定在 0 至 100，非有限值按零处理。
+/// Bound percentages to 0 through 100 and map non-finite values to zero.
 pub fn clamp_percent(value: f64) -> f64 {
-    value.clamp(0.0, 100.0)
+    if value.is_finite() { value.clamp(0.0, 100.0) } else { 0.0 }
 }
 
+fn clamp_fraction(value: f64) -> f64 {
+    if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// 文件索引从零开始，当前文件按完成比例折算。
+/// Use a zero-based file index and count partial completion proportionally.
 pub fn batch_percent(file_index: usize, file_total: usize, file_fraction: f64) -> f64 {
     let total = file_total.max(1) as f64;
     // 批次条只按文件序号叠加当前文件内完成比例，避免把几何候选数或视频帧数当成文件计数。
     // The batch bar uses file index plus the current file's fraction so geometry candidates or video frames never masquerade as file counts.
-    clamp_percent(((file_index as f64 + file_fraction.clamp(0.0, 1.0)) / total) * 100.0)
+    clamp_percent(((file_index as f64 + clamp_fraction(file_fraction)) / total) * 100.0)
 }
 
+/// 进度快照分开保存批次文件计数和当前阶段的单元计数。
+/// A progress snapshot keeps batch file counts separate from phase-specific units.
 pub struct ProgressDetail {
     pub current: usize,
     pub total: usize,
@@ -45,6 +52,46 @@ pub struct ProgressDetail {
     pub unit_label: Option<String>,
 }
 
+impl ProgressDetail {
+    pub fn batch(total: usize, percent: f64) -> Self {
+        Self {
+            current: 0,
+            total,
+            percent,
+            current_path: None,
+            outcome: TaskOutcome::Running,
+            file_fraction: None,
+            files_succeeded: None,
+            files_failed: None,
+            unit_kind: None,
+            unit_current: None,
+            unit_total: None,
+            unit_label: None,
+        }
+    }
+
+    pub fn file(
+        index: usize,
+        total: usize,
+        fraction: f64,
+        path: &std::path::Path,
+        counts: Option<(usize, usize)>,
+    ) -> Self {
+        let (files_succeeded, files_failed) = counts.unzip();
+        Self {
+            current: index + 1,
+            current_path: Some(path.display().to_string()),
+            file_fraction: Some(fraction),
+            files_succeeded,
+            files_failed,
+            unit_kind: Some(ProgressUnitKind::File),
+            ..Self::batch(total, batch_percent(index, total, fraction))
+        }
+    }
+}
+
+/// 装配事件时统一限制百分比和单文件完成比例的范围。
+/// Bound the percentage and file fraction when assembling the event.
 pub fn progress_event_detailed(
     task_id: Option<String>,
     task: TaskProgressKind,
@@ -62,7 +109,7 @@ pub fn progress_event_detailed(
         percent: clamp_percent(detail.percent),
         current_path: detail.current_path,
         outcome: Some(detail.outcome),
-        file_fraction: detail.file_fraction,
+        file_fraction: detail.file_fraction.map(clamp_fraction),
         files_succeeded: detail.files_succeeded,
         files_failed: detail.files_failed,
         unit_kind: detail.unit_kind,
@@ -72,6 +119,8 @@ pub fn progress_event_detailed(
     }
 }
 
+/// 事件投递为尽力而为，发送失败不改变任务结果。
+/// Progress delivery is best effort and does not determine the task result.
 pub fn emit_progress_detailed(
     app: &AppHandle,
     task_id: Option<String>,
@@ -80,12 +129,14 @@ pub fn emit_progress_detailed(
     message: impl Into<String>,
     detail: ProgressDetail,
 ) {
-    emit_task_progress(
-        app,
-        progress_event_detailed(task_id, task, phase, message, detail),
-    );
+    // 进度仅携带任务阶段、计数与路径，不包含密钥或水印正文。
+    // Progress carries stages, counts and paths without keys or watermark text.
+    let event = progress_event_detailed(task_id, task, phase, message, detail);
+    let _ = app.emit(TASK_PROGRESS_EVENT, event);
 }
 
+/// 评分对应文件的 50% 至 90%，验证最多到 98%，为收尾留出余量。
+/// Scoring spans 50% to 90% of the file. Verification ends at 98% to leave room for completion.
 pub fn decode_geometry_file_fraction(
     stage: &str,
     current: usize,
@@ -94,13 +145,13 @@ pub fn decode_geometry_file_fraction(
 ) -> f64 {
     if stage == "verify" {
         let total = total.max(1) as f64;
-        let done = (current.saturating_sub(1) as f64 + f64::from(sub_progress.clamp(0.0, 1.0)))
+        let done = (current.saturating_sub(1) as f64 + clamp_fraction(f64::from(sub_progress)))
             .clamp(0.0, total);
         // 评分最多走到 90%，完整验证占用 90%–98%，才能把 1025/1025 和“还在插值/扫头”区分开。
         // Scoring stops at 90% and full verification uses 90%–98%, so 1025/1025 is no longer indistinguishable from a silent warp/header scan.
         0.90 + (done / total) * 0.08
     } else {
-        let fraction = current as f64 / total.max(1) as f64;
+        let fraction = clamp_fraction(current as f64 / total.max(1) as f64);
         0.50 + fraction * 0.40
     }
 }
@@ -123,6 +174,7 @@ mod tests {
         let file_fraction = decode_geometry_file_fraction("rotation-layout-near", 512, 1025, 0.0);
         assert!(file_fraction > 0.50 && file_fraction < 0.90);
         // 调用方必须把 512/1025 放进 unit*，而不是 current/total
+        // Callers must put 512/1025 in the unit fields and reserve current/total for files.
     }
 
     #[test]

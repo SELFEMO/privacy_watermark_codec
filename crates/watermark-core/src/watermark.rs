@@ -1,10 +1,16 @@
+//! PWW2 在 8×8 块上以 DWT-QIM 承载 BCH 编码的密文，保存前要求 RGB PSNR 严格高于 40 dB。
+//! PWW2 embeds BCH-coded ciphertext in 8×8 DWT-QIM blocks. Saving requires RGB PSNR strictly above 40 dB.
+//! 提取先用公开头定位网格，再用 AEAD 认证正文。多阶段配准与只读的 PWW1 DCT 路径共享请求预算。
+//! Public headers locate the grid and AEAD authenticates the payload. Registration and the read-only PWW1 DCT path share one budget.
+
 use std::{
     borrow::Cow,
     cell::Cell,
     cmp::Ordering,
+    collections::HashSet,
     path::Path,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering},
+        atomic::{AtomicUsize, Ordering as AtomicOrdering},
         mpsc, OnceLock,
     },
     thread,
@@ -24,7 +30,7 @@ use crate::{
         compare_partitions, difference_hash, hamming_distance, partition_fingerprints,
         PartitionFingerprint, TamperRegion,
     },
-    keyfile::{KeySource, WatermarkKey},
+    keyfile::{DecodeKeys, KeySource, WatermarkKey},
     payload::{
         bits_to_bytes, bytes_to_bits, create_encrypted_body, open_encrypted_body, robust_flags,
         InnerPayload, LegacyHeader, RobustHeader, TemporalPayload, LEGACY_HEADER_BITS,
@@ -54,16 +60,11 @@ const HEADER_REPAIR_MAX_FLIPS: usize = 4;
 const HEADER_SIGNATURE_MIN_SCORE: f32 = 0.78;
 const HEADER_ADAPTIVE_STEP_MIN_SCORE: f32 = 0.66;
 const HEADER_DAMAGE_EVIDENCE_MIN_SCORE: f32 = 0.82;
-#[allow(dead_code)]
-const HEADER_DAMAGE_IDENTITY_MIN_SCORE: f32 = 0.20;
-#[allow(dead_code)]
-const HEADER_DAMAGE_GEOMETRY_MIN_GAIN: f32 = 0.08;
-const GEOMETRY_MAX_ANGLE_DEGREES: f32 = 180.0;
 const GEOMETRY_PROGRESS_TOTAL: usize = 1024;
-#[allow(dead_code)]
-const GEOMETRY_DEEP_SEARCH_MIN_SCORE: f32 = 0.007;
 const GEOMETRY_MAX_WORKERS: usize = 8;
 
+/// 同一片段共用 16 字节标识和总帧数。正文中的帧序号从零开始，必须小于总帧数。
+/// A clip shares one 16-byte ID and frame count. The authenticated frame index is zero-based and below that count.
 #[derive(Debug, Clone)]
 pub struct TemporalContext {
     pub clip_id: [u8; 16],
@@ -71,20 +72,28 @@ pub struct TemporalContext {
     pub frame_count: u32,
 }
 
+/// 绑定一次嵌入的正文、密钥、媒体类别和可选帧身份。
+/// Bind the text and key to a media kind and optional frame identity for one embed.
 #[derive(Debug, Clone)]
 pub struct EmbedOptions {
     pub text: String,
     pub key: WatermarkKey,
+    /// 强度范围为 3.0 到 20.0。先舍入到十分位，公开头和正文使用同一个值。
+    /// Strength ranges from 3.0 to 20.0. The header and payload use the same value rounded to tenths.
     pub strength: f32,
     pub media_kind: String,
     pub temporal: Option<TemporalContext>,
 }
 
+/// 成功写入后的质量与冗余度。两个最小票数分别表示头位和正文位最少被多少个块承载。
+/// Quality and redundancy after a successful write. Each minimum counts the least replicated header or payload bit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmbedReport {
     pub output_path: String,
     pub width: u32,
     pub height: u32,
+    /// 仅比较 RGB，单位为 dB。像素完全一致时为正无穷。
+    /// RGB-only PSNR in dB. Identical samples yield positive infinity.
     pub psnr: f64,
     pub payload_bytes: usize,
     pub header_min_votes: usize,
@@ -92,6 +101,8 @@ pub struct EmbedReport {
     pub sync_score: f32,
 }
 
+/// 认证通过后按指纹与几何变化判为完整、不确定或已修改。认证失败通过错误返回。
+/// After authentication, fingerprints and geometry indicate intact, uncertain or modified content. Authentication failures return an error.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum IntegrityStatus {
@@ -100,11 +111,17 @@ pub enum IntegrityStatus {
     Modified,
 }
 
+/// 正文和原始尺寸来自认证载荷，当前尺寸来自输入文件。校正图仅用于比对。
+/// The authenticated payload supplies the text and original dimensions. Current dimensions describe the input before correction.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtractReport {
     pub text: String,
     pub integrity: IntegrityStatus,
+    /// 原图与还原画布的 64 位 dHash 之间的汉明距离。
+    /// Hamming distance between the original and restored 64-bit difference hashes.
     pub fingerprint_distance: u32,
+    /// 发生纠正的 BCH 码字数，每个码字最多计一次。
+    /// Number of BCH codewords corrected, counting each word once.
     pub corrected_codewords: usize,
     pub original_width: u32,
     pub original_height: u32,
@@ -115,6 +132,8 @@ pub struct ExtractReport {
     pub temporal: Option<TemporalPayload>,
 }
 
+/// 免密钥探测得到的公开元数据。CRC 只校验头结构，正文仍需凭据认证。
+/// Keyless metadata. The CRC checks header consistency and the payload still needs authentication with credentials.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicWatermarkHeader {
@@ -123,15 +142,21 @@ pub struct PublicWatermarkHeader {
     pub body_len: u32,
     pub route_step: u32,
     pub strength: f32,
+    /// 只有 PWW2 公开原始宽高，PWW1 的两个尺寸均为空。
+    /// Only PWW2 exposes original dimensions. Both fields are absent in PWW1.
     pub original_width: Option<u32>,
     pub original_height: Option<u32>,
 }
 
+/// 允许配准时可搜索镜像、旋转、缩放和错切。关闭时仅在输入方向尝试提取。
+/// Registration permits mirror, rotation, scale and shear searches. Disabling it restricts extraction to the input orientation.
 #[derive(Debug, Clone, Copy)]
 pub struct ExtractOptions {
     pub allow_registration: bool,
 }
 
+/// 描述当前搜索阶段、候选编号及并行度。评分使用有上限的计数，验证使用本轮实际候选数。
+/// Stage, candidate number and worker count. Scoring uses a capped counter and verification counts the actual jobs in this round.
 #[derive(Debug, Clone, Copy)]
 pub struct GeometrySearchProgress {
     pub current: usize,
@@ -140,9 +165,11 @@ pub struct GeometrySearchProgress {
     pub scale: f32,
     pub stage: &'static str,
     pub workers: usize,
-    // 评分阶段大量内部检查点只用于及时取消；验证阶段才把可见进度和子进度发给界面，避免 1025/1025 之后进度条假死。
-    // Scoring checkpoints mostly exist for timely cancellation; only the verify stage emits visible progress and sub-progress so the bar cannot freeze after 1025/1025.
+    /// 为假时仍需检查取消，界面可以跳过本次进度刷新。
+    /// A false value permits skipping a UI update while still checking cancellation.
     pub should_emit: bool,
+    /// 单个候选的校正进度在 0 到 1 之间。评分阶段固定为零。
+    /// Correction progress within one candidate ranges from 0 to 1 and stays zero during scoring.
     pub sub_progress: f32,
 }
 
@@ -221,13 +248,17 @@ struct OriginCandidate {
     block_y: i32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+// 标准变换随内容缩放，扩画布和固定画布分别撤销外扩与适配。紧裁和 AABB 从可见边界反解画布。
+// Standard scales the output, while expanded and fixed canvases undo padding or fitting. Tight and AABB layouts infer size from visible bounds.
 enum GeometryLayout {
     Standard,
     ExpandedCanvas,
     FixedCanvasFit,
     TightBounds,
     AabbPadded,
+    // 轴裁切保留指定轴的画布尺寸作为约束。中心放大则保持两轴不变，只反向缩放内容。
+    // Axis crops constrain the retained dimension. Center zoom keeps both dimensions and reverses content scaling alone.
     AabbHeightKept,
     AabbWidthKept,
     CenterZoom,
@@ -241,6 +272,8 @@ struct GeometryCandidate {
     score: f32,
 }
 
+// 每种布局分别求出输出宽高和反向采样映射，无法反解的参数不进入评分。
+// Each layout supplies an output size and an inverse sampling map. Skip parameters that cannot be inverted.
 fn affine_for_geometry(
     source: &RgbaImage,
     rotation_degrees: f32,
@@ -300,15 +333,15 @@ fn affine_for_geometry(
 enum GeometryWorkerMessage {
     Started(f32, f32),
     Finished(GeometryCandidate),
-    Done,
+    Failed(CoreError),
 }
 
 #[derive(Debug)]
-struct RobustDecoded {
+struct RobustDecoded<'a> {
     payload: InnerPayload,
     corrected_codewords: usize,
     registration: SyncRegistration,
-    normalized: DynamicImage,
+    normalized: Cow<'a, DynamicImage>,
 }
 
 #[derive(Debug)]
@@ -320,6 +353,8 @@ struct BodyVoteCandidate {
     region_mask: u8,
 }
 
+/// 写出无损 PWW2 PNG。每边 256 到 65,535 像素，总计不超过 6,400 万像素，RGB PSNR 必须高于 40 dB。
+/// Write a lossless PWW2 PNG with sides of 256 to 65,535 pixels, at most 64 million pixels overall and RGB PSNR above 40 dB.
 pub fn embed_image_file(
     input_path: impl AsRef<Path>,
     output_path: impl AsRef<Path>,
@@ -328,15 +363,27 @@ pub fn embed_image_file(
     embed_image_file_with_sync(input_path, output_path, options, false)
 }
 
+/// 按指定强度嵌入。启用同步时先叠加导频并在公开头记录同步配置，质量不足则不保存。
+/// Embed at the requested strength. Sync adds a pilot and records its profile in the header. A failed quality check prevents saving.
 pub fn embed_image_file_with_sync(
     input_path: impl AsRef<Path>,
     output_path: impl AsRef<Path>,
     options: &EmbedOptions,
     enable_sync: bool,
 ) -> Result<EmbedReport> {
+    embed_image_with_floor(
+        input_path.as_ref(), output_path.as_ref(), options, enable_sync, options.strength,
+    )
+}
+
+fn embed_image_with_floor(
+    input_path: &Path,
+    output_path: &Path,
+    options: &EmbedOptions,
+    enable_sync: bool,
+    minimum_strength: f32,
+) -> Result<EmbedReport> {
     validate_embed_options(options)?;
-    let input_path = input_path.as_ref();
-    let output_path = output_path.as_ref();
     // 解码前检查尺寸，避免为超限图片分配完整像素缓冲区。
     // Check dimensions before decoding to avoid allocating a full buffer for oversized images.
     let (width, height) = image::image_dimensions(input_path).map_err(|source| CoreError::ImageOpen {
@@ -348,15 +395,10 @@ pub fn embed_image_file_with_sync(
         path: input_path.to_path_buf(),
         source,
     })?;
-    if original.width() > u16::MAX as u32 || original.height() > u16::MAX as u32 {
-        return Err(CoreError::InvalidArgument(
-            "图像边长不能超过 65535 像素".into(),
-        ));
-    }
 
     let prepared = prepare_payload(&original, options)?;
     let temporal = prepared.payload.temporal.as_ref();
-    let header = RobustHeader {
+    let mut header = RobustHeader {
         salt: options.key.salt,
         body_len: prepared.body.len() as u32,
         original_width: original.width() as u16,
@@ -371,7 +413,6 @@ pub fn embed_image_file_with_sync(
             dwt_qim::QIM_PROFILE_INTERLEAVED
         },
     };
-    let header_bits = bytes_to_bits(&header.to_bytes());
     let header_min_votes = robust_header_min_votes(
         original.width() / BLOCK_SIZE,
         original.height() / BLOCK_SIZE,
@@ -384,26 +425,21 @@ pub fn embed_image_file_with_sync(
         });
     }
 
-    let original_rgba = original.to_rgba8();
-    let mut watermarked = original_rgba.clone();
-    if enable_sync {
-        crate::pilot::embed(&mut watermarked);
-    }
-    embed_robust_bits(
-        &mut watermarked,
-        &header_bits,
-        &prepared.body_bits,
-        prepared.route_step,
-        &options.key.salt,
-        options.strength,
-        header.qim_profile,
-    );
-    let psnr = calculate_psnr(&original_rgba, &watermarked);
-    if !psnr_meets_minimum(psnr) {
-        return Err(CoreError::InvalidArgument(format!(
-            "当前参数得到的 PSNR 为 {psnr:.2} dB，低于 {MIN_PSNR_DB:.0} dB。请降低嵌入强度或缩短文本"
-        )));
-    }
+    let original_rgba = original.into_rgba8();
+    let floor_x10 = (minimum_strength * 10.0).round() as u8;
+    let (watermarked, psnr) = loop {
+        match embed_prepared_rgba(&original_rgba, &prepared, &header) {
+            EmbedAttempt::Accepted(image, psnr) => break (image, psnr),
+            EmbedAttempt::LowPsnr(_) if header.strength_x10 > floor_x10 => {
+                header.strength_x10 = (header.strength_x10 - 10).max(floor_x10);
+            }
+            EmbedAttempt::LowPsnr(psnr) => {
+                return Err(CoreError::InvalidArgument(format!(
+                    "当前参数得到的 PSNR 为 {psnr:.2} dB，必须高于 {MIN_PSNR_DB:.0} dB。请降低嵌入强度或缩短文本"
+                )));
+            }
+        }
+    };
 
     DynamicImage::ImageRgba8(watermarked)
         .save_with_format(output_path, ImageFormat::Png)
@@ -421,8 +457,8 @@ pub fn embed_image_file_with_sync(
     );
     Ok(EmbedReport {
         output_path: output_path.display().to_string(),
-        width: original.width(),
-        height: original.height(),
+        width,
+        height,
         psnr,
         payload_bytes: prepared.body.len(),
         header_min_votes,
@@ -431,33 +467,53 @@ pub fn embed_image_file_with_sync(
     })
 }
 
+/// 仅在 PSNR 未达标时降强度。图片降至 3.0，视频帧降至 4.0，初值更低时不会调高。
+/// Reduce strength only after a failed PSNR check, down to 3.0 for images or 4.0 for video frames. Never raise a lower starting value.
 pub fn embed_image_file_with_auto_strength(
     input_path: impl AsRef<Path>,
     output_path: impl AsRef<Path>,
     options: &EmbedOptions,
 ) -> Result<EmbedReport> {
-    let input_path = input_path.as_ref();
-    let output_path = output_path.as_ref();
-    let mut strength = options.strength;
-    let minimum_strength = auto_strength_floor(&options.media_kind);
-    loop {
-        let mut attempt = options.clone();
-        attempt.strength = strength;
-        match embed_image_file(input_path, output_path, &attempt) {
-            Ok(report) => return Ok(report),
-            Err(error) if is_psnr_retryable(&error) && strength > minimum_strength => {
-                // 仅在 PSNR 失败时自动降强度，避免把容量或密钥错误误当作可重试的视觉质量问题。
-                // Strength is reduced only for PSNR failures so capacity or key errors are not misclassified as retryable visual-quality issues.
-                strength = (strength - 1.0).max(minimum_strength);
-            }
-            Err(error) => return Err(error),
-        }
+    embed_image_with_floor(
+        input_path.as_ref(), output_path.as_ref(), options, false, auto_strength_floor(&options.media_kind),
+    )
+}
+
+enum EmbedAttempt {
+    Accepted(RgbaImage, f64),
+    LowPsnr(f64),
+}
+
+// 每次从原始像素重新嵌入，重用指纹、密文和纠错位，避免重试叠加上一轮的失真。
+// Start each attempt from the same pixels and reuse fingerprints, ciphertext and coded bits so distortion does not accumulate.
+fn embed_prepared_rgba(original: &RgbaImage, prepared: &PreparedPayload, header: &RobustHeader) -> EmbedAttempt {
+    let mut watermarked = original.clone();
+    if header.qim_profile == dwt_qim::QIM_PROFILE_SYNC {
+        crate::pilot::embed(&mut watermarked);
+    }
+    embed_robust_bits(
+        &mut watermarked,
+        &bytes_to_bits(&header.to_bytes()),
+        &prepared.body_bits,
+        prepared.route_step,
+        &header.salt,
+        f32::from(header.strength_x10) / 10.0,
+        header.qim_profile,
+    );
+    let psnr = calculate_psnr(original, &watermarked);
+    if psnr_meets_minimum(psnr) {
+        EmbedAttempt::Accepted(watermarked, psnr)
+    } else {
+        EmbedAttempt::LowPsnr(psnr)
     }
 }
 
+/// 在标准恢复预算内探测公开头。返回空值仅表示本次未找到有效结构。
+/// Probe for a public header under the standard recovery budget. An empty result means this probe found no valid structure.
 pub fn probe_embedded_header_file(
     input_path: impl AsRef<Path>,
 ) -> Result<Option<PublicWatermarkHeader>> {
+    let _scope = RequestScope::enter(RecoveryOptions::default());
     let input_path = input_path.as_ref();
     let (width, height) = image::image_dimensions(input_path).map_err(|source| CoreError::ImageOpen {
         path: input_path.to_path_buf(),
@@ -471,6 +527,8 @@ pub fn probe_embedded_header_file(
     probe_embedded_header_image(&image)
 }
 
+/// 沿用调用方的请求作用域，依次检查旋转补边、原网格 PWW2 和旧版 PWW1。
+/// Reuse the caller’s scope to check padded rotation, native-grid PWW2 and finally PWW1.
 pub(crate) fn probe_embedded_header_image(image: &DynamicImage) -> Result<Option<PublicWatermarkHeader>> {
     recovery::checkpoint()?;
     if image.width() < MIN_EXTRACT_SIDE || image.height() < MIN_EXTRACT_SIDE {
@@ -481,14 +539,14 @@ pub(crate) fn probe_embedded_header_image(image: &DynamicImage) -> Result<Option
         .map(Cow::Borrowed)
         .unwrap_or_else(|| Cow::Owned(image.to_rgba8()));
     if let Some(header) = use_padded_rotation_header(&rgba, |_, _, candidate| {
-        Ok(Some(public_robust_header(&candidate.header)))
+        Ok(public_robust_header(&candidate.header))
     })? {
         return Ok(Some(header));
     }
-    let (header_candidates, _) = collect_robust_header_candidates(&rgba, 1, false, false);
+    let (header_candidates, _) = collect_robust_header_candidates(&rgba, 1, false);
     recovery::checkpoint()?;
-    if let Some(candidate) = header_candidates.into_iter().next() {
-        return Ok(Some(public_robust_header(&candidate.header)));
+    if let Some(header) = header_candidates.iter().find_map(|candidate| public_robust_header(&candidate.header)) {
+        return Ok(Some(header));
     }
     if let Ok(header) = collect_legacy_header(&rgba) {
         return Ok(Some(PublicWatermarkHeader {
@@ -505,11 +563,16 @@ pub(crate) fn probe_embedded_header_image(image: &DynamicImage) -> Result<Option
     Ok(None)
 }
 
-fn public_robust_header(header: &RobustHeader) -> PublicWatermarkHeader {
+// 头中的宽高未经认证。先按编码上限筛选，再用原始块数和盐计算公开路由步长。
+// Header dimensions are unauthenticated. Apply the embed limit before deriving the public stride from the original grid and salt.
+fn public_robust_header(header: &RobustHeader) -> Option<PublicWatermarkHeader> {
     let (width, height) = (u32::from(header.original_width), u32::from(header.original_height));
+    if exceeds_max_input_pixels(width, height) {
+        return None;
+    }
     let blocks = count_robust_body_blocks(width / BLOCK_SIZE, height / BLOCK_SIZE);
-    PublicWatermarkHeader {
-        algorithm: if header.qim_profile >= dwt_qim::QIM_PROFILE_PYRAMID {
+    Some(PublicWatermarkHeader {
+        algorithm: if dwt_qim::uses_pyramid_carrier(header.qim_profile) {
             "DWT-QIM-pyramid-BCH-balanced-spatial-voting".into()
         } else {
             "DWT-QIM-legacy-BCH-balanced-spatial-voting".into()
@@ -520,7 +583,7 @@ fn public_robust_header(header: &RobustHeader) -> PublicWatermarkHeader {
         strength: header.strength_x10 as f32 / 10.0,
         original_width: Some(width),
         original_height: Some(height),
-    }
+    })
 }
 
 fn use_padded_rotation_header<T>(
@@ -530,21 +593,17 @@ fn use_padded_rotation_header<T>(
     let Some(padding) = sync::measure_padded_rotation(source)? else {
         return Ok(None);
     };
-    let mut known = [None; ROBUST_HEADER_BITS];
-    for &(index, bit) in robust_known_header_bits() {
-        known[index] = Some(bit);
-    }
     let mut ranked = Vec::new();
-    // 两条无方向边轴只给出模四分之一圈的角度；用公开导频检验四种方向及边缘量化带来的像素相位偏差。
-    // Two unoriented edge axes determine the angle modulo a quarter turn; check all four orientations and edge-quantization phase shifts against the public pilot.
+    // 边缘拟合只能确定模 90° 的角度。四种朝向分别在两轴 ±1.5 像素内以半像素步进寻找导频峰。
+    // Edge fitting gives an angle modulo 90°. Test four orientations on a half-pixel grid spanning ±1.5 pixels per axis.
     for quarter in [0, 2, 1, -1] {
         let size = padding.size(quarter);
         for dy in -3..=3 {
             for dx in -3..=3 {
                 let offset = (dx as f32 * 0.5, dy as f32 * 0.5);
                 let transform = padding.transform(source, quarter, size, offset, 1.0);
-                for profile in [dwt_qim::QIM_PROFILE_PYRAMID, dwt_qim::QIM_PROFILE_LEGACY] {
-                    let score = padded_header_pilot_score(source, &transform, profile, &known)?;
+                for profile in dwt_qim::HEADER_CARRIERS {
+                    let score = padded_header_pilot_score(source, &transform, profile)?;
                     ranked.push((score, quarter, size, offset, profile, 1.0));
                 }
             }
@@ -559,15 +618,15 @@ fn use_padded_rotation_header<T>(
         let scale_step = 2.0 / size.0.max(size.1) as f32;
         for scale in [1.0 - scale_step, 1.0 + scale_step] {
             let transform = padding.transform(source, quarter, size, offset, scale);
-            let score = padded_header_pilot_score(source, &transform, profile, &known)?;
+            let score = padded_header_pilot_score(source, &transform, profile)?;
             neighbors.push((score, quarter, size, offset, profile, scale));
         }
     }
     ranked.extend(neighbors);
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
 
-    // 大图先从分散的块直接采票；完整变换和载荷认证只消费真正通过公开头 CRC 的映射。
-    // On large images, first vote directly from dispersed blocks; only mappings with a CRC-verified public header get a full warp and payload authentication.
+    // 先给前八项各 24,576 个采样点，再给前四项中尚未验证者各 147,456 个。仅通过 CRC 的头可引导画布还原。
+    // Sample up to 24,576 blocks for each of eight leaders, then 147,456 for unverified entries in the top four. A valid CRC gates canvas recovery.
     let mut verified = [false; 8];
     for (budget, limit) in [(24_576, 8), (147_456, 4)] {
         for (index, &(score, quarter, size, offset, profile, scale)) in ranked.iter().take(limit).enumerate() {
@@ -580,37 +639,43 @@ fn use_padded_rotation_header<T>(
                 continue;
             }
             let bits = votes.map(|(signed, _)| signed >= 0.0);
-            if robust_header_signature_score(&bits) < HEADER_SIGNATURE_MIN_SCORE {
+            if robust_header_signature_score(&bits, profile) < HEADER_SIGNATURE_MIN_SCORE {
                 continue;
             }
             let reliability = votes.map(|(signed, weight)| signed.abs() / weight);
             let Some(header) = decode_or_repair_robust_header(&bits, &reliability) else {
                 continue;
             };
-            if (header.qim_profile == dwt_qim::QIM_PROFILE_LEGACY)
-                != (profile == dwt_qim::QIM_PROFILE_LEGACY)
+            if dwt_qim::uses_pyramid_carrier(header.qim_profile)
+                != dwt_qim::uses_pyramid_carrier(profile)
             {
+                continue;
+            }
+            let original = (u32::from(header.original_width), u32::from(header.original_height));
+            if exceeds_max_input_pixels(original.0, original.1) {
                 continue;
             }
             verified[index] = true;
 
-            let original = (u32::from(header.original_width), u32::from(header.original_height));
             // 真实宽高可能改变输出中心的半像素奇偶；重设画布时保持已经通过 CRC 的左上采样原点。
             // The true dimensions can change the half-pixel parity of the output center; preserve the CRC-verified top-left sampling origin when sizing the canvas.
             let original_transform = |corrected_scale| {
                 let ratio = corrected_scale / scale;
                 let offset = (
-                    offset.0 * ratio + (original.0 as f32 - size.0 as f32) * 0.5,
-                    offset.1 * ratio + (original.1 as f32 - size.1 as f32) * 0.5,
+                    (offset.0 - (size.0 as f32 - 1.0) * 0.5) * ratio + (original.0 as f32 - 1.0) * 0.5,
+                    (offset.1 - (size.1 as f32 - 1.0) * 0.5) * ratio + (original.1 as f32 - 1.0) * 0.5,
                 );
                 padding.transform(source, quarter, original, offset, corrected_scale)
             };
             let mut transforms = vec![(score, scale, original_transform(scale))];
             let fitted_scale = padding.scale_for_size(quarter, original);
-            if (fitted_scale - scale).abs() * original.0.max(original.1) as f32 > 0.25 {
+            if fitted_scale.is_finite()
+                && (0.25..=4.0).contains(&fitted_scale)
+                && (fitted_scale - scale).abs() * original.0.max(original.1) as f32 > 0.25
+            {
                 let fitted = original_transform(fitted_scale);
-                transforms[0].0 = padded_header_pilot_score(source, &transforms[0].2, profile, &known)?;
-                let fitted_score = padded_header_pilot_score(source, &fitted, profile, &known)?;
+                transforms[0].0 = padded_header_pilot_score(source, &transforms[0].2, profile)?;
+                let fitted_score = padded_header_pilot_score(source, &fitted, profile)?;
                 transforms.push((fitted_score, fitted_scale, fitted));
                 transforms.sort_by(|a, b| b.0.total_cmp(&a.0));
             }
@@ -638,14 +703,20 @@ fn use_padded_rotation_header<T>(
     Ok(None)
 }
 
+// 只用该载波可预知的头位求带权相关，先排除方向和尺度不符的矩形。
+// Rank rectangles by weighted correlation over the known bits of this carrier before reading a full header.
 fn padded_header_pilot_score(
     source: &RgbaImage,
     transform: &sync::AffineTransform,
     profile: u8,
-    known: &[Option<bool>; ROBUST_HEADER_BITS],
 ) -> Result<f32> {
-    let votes = padded_header_votes(source, transform, profile, 3_072, Some(known))?;
-    let (score, total) = robust_known_header_bits().iter().fold(
+    let known = geometry_known_header_bits(profile);
+    let mut mask = [false; ROBUST_HEADER_BITS];
+    for &(index, _) in known {
+        mask[index] = true;
+    }
+    let votes = padded_header_votes(source, transform, profile, 3_072, Some(&mask))?;
+    let (score, total) = known.iter().fold(
         (0.0, 0.0),
         |(score, total), &(index, expected)| {
             let (signed, weight) = votes[index];
@@ -655,12 +726,14 @@ fn padded_header_pilot_score(
     Ok(score / total.max(1.0))
 }
 
+// 直接在反向映射的网格采样，累加有符号票与总权重，避免为每个试探偏移生成整图。
+// Sample the inverse grid and accumulate signed votes and total weights without materializing a full image for every offset.
 fn padded_header_votes(
     source: &RgbaImage,
     transform: &sync::AffineTransform,
     profile: u8,
     budget: usize,
-    known: Option<&[Option<bool>; ROBUST_HEADER_BITS]>,
+    known: Option<&[bool; ROBUST_HEADER_BITS]>,
 ) -> Result<[(f32, f32); ROBUST_HEADER_BITS]> {
     let blocks_x = transform.output_width() / BLOCK_SIZE;
     let blocks_y = transform.output_height() / BLOCK_SIZE;
@@ -676,7 +749,7 @@ fn padded_header_votes(
         let x = (index % blocks_x as usize) as u32;
         let y = (index / blocks_x as usize) as u32;
         let phase = robust_phase(x as i32, y as i32);
-        if phase % 3 != 0 || known.is_some_and(|bits| bits[phase / 3].is_none()) {
+        if phase % 3 != 0 || known.is_some_and(|bits| !bits[phase / 3]) {
             continue;
         }
         let Some(observation) = dwt_qim::read_transformed_bit(
@@ -696,6 +769,8 @@ fn padded_header_votes(
     Ok(votes)
 }
 
+/// 用标准预算和默认配准提取认证正文。未检出、超时、取消与凭据错误分别返回。
+/// Extract authenticated content with standard limits and registration. Missing headers, timeout, cancellation and credential errors remain distinct.
 pub fn extract_image_file(
     input_path: impl AsRef<Path>,
     key_source: &KeySource,
@@ -703,6 +778,8 @@ pub fn extract_image_file(
     extract_image_file_with_options(input_path, key_source, ExtractOptions::default())
 }
 
+/// 保留标准时限，由调用方选择是否尝试几何配准。视频首遍解码可关闭配准。
+/// Keep the standard limit while selecting registration behavior. The first video pass can disable registration.
 pub fn extract_image_file_with_options(
     input_path: impl AsRef<Path>,
     key_source: &KeySource,
@@ -717,6 +794,8 @@ pub fn extract_image_file_with_options(
     )
 }
 
+/// 使用标准时限上报候选和校正进度。回调返回错误会中止此次提取。
+/// Report scoring and correction under the standard limit. Returning an error from the callback stops extraction.
 pub fn extract_image_file_with_progress<F>(
     input_path: impl AsRef<Path>,
     key_source: &KeySource,
@@ -735,36 +814,76 @@ where
     )
 }
 
+/// 整次提取共用一个请求作用域。标准模式最多 10 秒，深入模式最多 60 秒，外部截止时间只能缩短预算。
+/// One scope covers extraction and retries. The standard and deep limits are 10 and 60 seconds respectively. A caller can only shorten the budget.
 pub fn extract_image_file_with_recovery<F>(
     input_path: impl AsRef<Path>,
     key_source: &KeySource,
     options: ExtractOptions,
     recovery_options: RecoveryOptions,
-    mut on_progress: F,
+    on_progress: F,
 ) -> Result<ExtractReport>
 where
     F: FnMut(GeometrySearchProgress) -> Result<()>,
 {
     let _scope = RequestScope::enter(recovery_options);
-    recovery::set_key_source(key_source)?;
     recovery::checkpoint()?;
+    let keys = match key_source {
+        KeySource::KeyFile(file) => DecodeKeys::from(file.to_watermark_key()?),
+        KeySource::KeyFiles(files) => files.iter().map(|file| {
+            recovery::checkpoint()?;
+            file.to_watermark_key()
+        }).collect::<Result<DecodeKeys<'_>>>()?,
+        KeySource::CustomPassword(password) => DecodeKeys::from_password(password),
+    };
+    extract_in_scope(input_path.as_ref(), &keys, options, on_progress)
+}
+
+impl DecodeKeys<'_> {
+    /// 跨图片和视频帧共用只读文件密钥，每次提取独立计时并隔离口令派生缓存。
+    /// Share read-only file keys across images and frames. Deadlines and password derivations stay per extraction.
+    pub fn extract(
+        &self,
+        input_path: &Path,
+        options: ExtractOptions,
+        recovery_options: RecoveryOptions,
+        on_progress: impl FnMut(GeometrySearchProgress) -> Result<()>,
+    ) -> Result<ExtractReport> {
+        let _scope = RequestScope::enter(recovery_options);
+        recovery::checkpoint()?;
+        extract_in_scope(input_path, self, options, on_progress)
+    }
+}
+
+fn extract_in_scope(
+    input_path: &Path,
+    key_source: &DecodeKeys<'_>,
+    options: ExtractOptions,
+    mut on_progress: impl FnMut(GeometrySearchProgress) -> Result<()>,
+) -> Result<ExtractReport> {
+    recovery::set_key_source(key_source);
+    let mut progress_failed = false;
     let mut callback = |progress| {
         recovery::checkpoint()?;
-        on_progress(progress)
+        on_progress(progress).inspect_err(|_| progress_failed = true)
     };
     let result = extract_image_file_internal(
-        input_path.as_ref(),
+        input_path,
         key_source,
         options,
         Some(&mut callback),
     );
-    recovery::checkpoint()?;
+    if !progress_failed && !matches!(result, Err(CoreError::RecoveryTimeout | CoreError::Cancelled)) {
+        recovery::checkpoint()?;
+    }
     result
 }
 
+// 先用补边估计和原始方向尝试恢复，再检查无损方向置换和连续几何。原始方向的凭据错误仍直接返回。
+// Try padding estimates and the original orientation before exact permutations and continuous transforms. Credential errors on the original orientation still return immediately.
 fn extract_image_file_internal(
     input_path: &Path,
-    key_source: &KeySource,
+    key_source: &DecodeKeys<'_>,
     options: ExtractOptions,
     mut on_progress: Option<&mut dyn FnMut(GeometrySearchProgress) -> Result<()>>,
 ) -> Result<ExtractReport> {
@@ -788,6 +907,7 @@ fn extract_image_file_internal(
             .unwrap_or_else(|| Cow::Owned(image.to_rgba8()));
         // 白边矩形先提供精准映射，避免几百万个失相块以及七张完整方向副本先占满大图预算。
         // Use the padded rectangle first to avoid spending the large-image budget on millions of off-phase blocks and seven full orientation copies.
+        let mut credential_error = None;
         let recovered = use_padded_rotation_header(&source, |transform, registration, header| {
             progress_current += 1;
             if let Some(callback) = on_progress.as_deref_mut() {
@@ -813,14 +933,22 @@ fn extract_image_file_internal(
                 key_source,
                 registration,
                 vec![header],
+                true,
             ) {
                 Ok(decoded) => finalize_report(decoded, actual_width, actual_height).map(Some),
-                Err(error @ (CoreError::Cancelled | CoreError::RecoveryTimeout | CoreError::SaltMismatch | CoreError::DecryptionFailed)) => Err(error),
+                Err(error @ (CoreError::Cancelled | CoreError::RecoveryTimeout)) => Err(error),
+                Err(error @ (CoreError::SaltMismatch | CoreError::DecryptionFailed)) => {
+                    credential_error.get_or_insert(error);
+                    Ok(None)
+                }
                 Err(_) => Ok(None),
             }
         })?;
         if let Some(report) = recovered {
             return Ok(report);
+        }
+        if let Some(error) = credential_error {
+            return Err(error);
         }
     }
     if let Some(callback) = on_progress.as_deref_mut() {
@@ -842,23 +970,26 @@ fn extract_image_file_internal(
             return Err(error)
         }
         Err(error @ CoreError::SaltMismatch) | Err(error @ CoreError::DecryptionFailed) => {
-            // 公开头 salt 与已载入密钥均不匹配时，任何几何变换都不会产生正确密钥，因此可以安全地立即返回。
-            // When the public-header salt matches none of the loaded keys, no geometry transform can produce the correct key, so returning immediately is safe.
+            // 原始方向的盐不匹配或认证失败直接返回，避免输错口令时继续耗用最长 60 秒的深入搜索预算。
+            // Stop on a salt mismatch or authentication failure in the original orientation so a wrong password does not trigger up to 60 seconds of deep search.
             return Err(error);
         }
         Err(first_error) if !options.allow_registration => return Err(first_error),
         Err(first_error) => {
             // 即使公开头在当前尺寸下可读，缩小或重采样也可能只让正文网格失配；受限的分阶段搜索仍应继续，否则会把“头可读、正文需配准”的压缩图片误判为永久损坏。
             // Even when the public header remains readable at the current size, downscaling or resampling can misalign only the body grid; the bounded staged search must continue or compressed images with a readable header but registrable body would be misclassified as permanently damaged.
-            let source_rgba = image.to_rgba8();
+            let source_rgba = image.as_rgba8()
+                .map(Cow::Borrowed)
+                .unwrap_or_else(|| Cow::Owned(image.to_rgba8()));
             let prefer_identity_damage = matches!(&first_error, CoreError::PayloadCorrupted);
+            let mut credential_error = None;
             // 八种精确方向只置换像素，先检查这些廉价路径，避免镜像或直角图先承担连续几何搜索。
             // The eight exact orientations only permute pixels; checking them first keeps flips and quarter turns from paying for continuous registration.
             for mirrored in [false, true] {
                 let oriented_source = if mirrored {
-                    imageops::flip_horizontal(&source_rgba)
+                    Cow::Owned(DynamicImage::ImageRgba8(imageops::flip_horizontal(source_rgba.as_ref())))
                 } else {
-                    source_rgba.clone()
+                    Cow::Borrowed(&image)
                 };
                 for angle in [0.0_f32, 90.0, -90.0, 180.0] {
                     if !mirrored && angle == 0.0 {
@@ -877,29 +1008,15 @@ fn extract_image_file_internal(
                         ))?;
                     }
                     let corrected = if angle == 0.0 {
-                        oriented_source.clone()
+                        Cow::Borrowed(&*oriented_source)
                     } else {
-                        sync::materialize_exact_orientation_checked(
-                            &oriented_source,
+                        let Some(rotated) = sync::materialize_exact_orientation_checked(
+                            oriented_source.as_rgba8().unwrap_or(&source_rgba),
                             angle,
                             recovery::checkpoint,
-                        )?
-                        .unwrap()
+                        )? else { continue };
+                        Cow::Owned(DynamicImage::ImageRgba8(rotated))
                     };
-                    recovery::clear_observations();
-                    if collect_robust_header_candidates_at_step_for_phases(
-                        &corrected,
-                        1,
-                        HEADER_STEP,
-                        &[(0, 0)],
-                        false,
-                        true,
-                    )
-                    .0
-                    .is_empty()
-                    {
-                        continue;
-                    }
                     let registration = SyncRegistration {
                         rotation_degrees: angle,
                         scale: 1.0,
@@ -910,33 +1027,33 @@ fn extract_image_file_internal(
                         mirrored,
                     };
                     match extract_registered_image(
-                        &DynamicImage::ImageRgba8(corrected),
+                        &corrected,
                         actual_width,
                         actual_height,
                         key_source,
                         registration,
                     ) {
                         Ok(report) => return Ok(report),
-                        Err(error @ CoreError::Cancelled)
-                        | Err(error @ CoreError::RecoveryTimeout)
-                        | Err(error @ CoreError::SaltMismatch) => return Err(error),
+                        Err(error @ (CoreError::Cancelled | CoreError::RecoveryTimeout)) => return Err(error),
+                        Err(error @ (CoreError::SaltMismatch | CoreError::DecryptionFailed)) => {
+                            credential_error.get_or_insert(error);
+                        }
                         Err(_) => {}
                     }
                 }
             }
-            if let Some(report) = search_and_extract_geometry(
-                &source_rgba,
-                actual_width,
-                actual_height,
+            let mut search = GeometrySearchContext {
+                source: &source_rgba,
                 key_source,
-                prefer_identity_damage,
-                &mut on_progress,
-                &mut progress_current,
-            )? {
+                attempted: HashSet::new(),
+                credential_error: &mut credential_error,
+                on_progress,
+                progress_current,
+            };
+            if let Some(report) = search_and_extract_geometry(&mut search, prefer_identity_damage)? {
                 return Ok(report);
             }
-
-            Err(first_error)
+            Err(credential_error.unwrap_or(first_error))
         }
     }
 }
@@ -945,7 +1062,7 @@ fn extract_registered_image(
     image: &DynamicImage,
     actual_width: u32,
     actual_height: u32,
-    key_source: &KeySource,
+    key_source: &DecodeKeys<'_>,
     registration: SyncRegistration,
 ) -> Result<ExtractReport> {
     extract_registered_image_with_evidence(
@@ -958,11 +1075,13 @@ fn extract_registered_image(
     )
 }
 
+// 每张候选图先读 PWW2，再按头缺失或正文损坏尝试 PWW1。保留能区分凭据与损坏的错误。
+// Read PWW2 on each candidate and try PWW1 for a missing header or damaged body. Preserve the distinction between credential and damage errors.
 fn extract_registered_image_with_evidence(
     image: &DynamicImage,
     actual_width: u32,
     actual_height: u32,
-    key_source: &KeySource,
+    key_source: &DecodeKeys<'_>,
     registration: SyncRegistration,
     evidence: &mut f32,
 ) -> Result<ExtractReport> {
@@ -994,6 +1113,8 @@ fn extract_registered_image_with_evidence(
     extract_legacy(image, actual_width, actual_height, key_source, registration)
 }
 
+// 分区数按 16、12、8、4、0 递减，优先保证每个正文位至少有三票。若达不到则保留可容纳的版本。
+// Try 16, 12, 8, 4 and 0 partitions in order, preferring three votes per body bit and retaining a fitting payload if needed.
 fn prepare_payload(image: &DynamicImage, options: &EmbedOptions) -> Result<PreparedPayload> {
     let fingerprint = difference_hash(image);
     let all_partitions = if options.media_kind == "video_frame" {
@@ -1050,6 +1171,8 @@ fn prepare_payload(image: &DynamicImage, options: &EmbedOptions) -> Result<Prepa
     })
 }
 
+// 每三块中相位能被 3 整除的一块写头，其余两块按互质步长分配正文位。配置 2 和 3 再按码字列交织。
+// One block in three carries the header where phase is divisible by 3. A coprime stride routes the other two to body bits, with column interleaving in profiles 2 and 3.
 fn embed_robust_bits(
     image: &mut RgbaImage,
     header_bits: &[bool],
@@ -1096,83 +1219,87 @@ fn embed_robust_bits(
     }
 }
 
-fn extract_robust(
-    image: &DynamicImage,
-    key_source: &KeySource,
+// 保留最多 16 个头和独立的相关分数。分数只用于引导搜索，不能替代 CRC 和正文认证。
+// Keep at most 16 headers plus a separate correlation score. Scores guide the search while CRC and payload authentication decide acceptance.
+fn extract_robust<'a>(
+    image: &'a DynamicImage,
+    key_source: &DecodeKeys<'_>,
     registration: SyncRegistration,
     evidence: &mut f32,
-) -> Result<RobustDecoded> {
-    recovery::clear_observations();
+) -> Result<RobustDecoded<'a>> {
     // 校正图本身已是 RGBA，借用可避免每个候选再复制一整张大图。
     // Corrections are already RGBA, so borrowing avoids copying a full large image for every candidate.
     let rgba = image
         .as_rgba8()
         .map(Cow::Borrowed)
         .unwrap_or_else(|| Cow::Owned(image.to_rgba8()));
-    let (header_candidates, header_evidence_score) = collect_robust_header_candidates(
-        &rgba,
-        16,
-        !registration.is_identity(),
-        // 几何校正图只在零相位导频已经 ≥0.82 时才扫 64 相位；错误候选若无条件全相位会把 7° 铺满卡在头扫描上。
-        // Geometry warps run the 64-phase sweep only when the zero-phase pilot is already ≥0.82; unconditional full-phase on false candidates stalls 7° fill-crop in header scanning.
-        false,
-    );
+    // 整数方向置换保留每个像素。只有插值校正才会引入需要跳过的填充块。
+    // Exact permutations preserve all pixels. Only resampled corrections introduce padding to skip.
+    let exact = registration.scale == 1.0 && registration.shear_x == 0.0
+        && registration.rotation_degrees % 90.0 == 0.0;
+    let (header_candidates, header_evidence_score) =
+        collect_robust_header_candidates(&rgba, 16, !exact);
     *evidence = header_evidence_score;
     if header_candidates.is_empty() {
         // 相关分只帮助细化几何，不能代替头校验；未通过 CRC 时必须保持“无有效头”语义。
         // Correlation guides geometric refinement but cannot replace header validation; a failed CRC must retain the no-valid-header meaning.
         return Err(CoreError::HeaderNotFound);
     }
-    if std::env::var_os("PWC_GEOMETRY_DIAGNOSTICS").is_some() {
-        eprintln!(
-            "headers: {:?}",
-            header_candidates
-                .iter()
-                .map(|h| (
-                    h.pixel_phase_x,
-                    h.pixel_phase_y,
-                    h.phase_delta,
-                    h.score,
-                    h.header.body_len
-                ))
-                .collect::<Vec<_>>()
-        );
-    }
-    extract_robust_body(image, &rgba, key_source, registration, header_candidates)
+    tracing::debug!(
+        headers = ?header_candidates.iter().map(|h| (
+            h.pixel_phase_x, h.pixel_phase_y, h.phase_delta, h.score, h.header.body_len,
+        )).collect::<Vec<_>>(),
+        "PWW2 header candidates"
+    );
+    extract_robust_body(image, &rgba, key_source, registration, header_candidates, !exact)
 }
 
-fn extract_robust_body(
-    image: &DynamicImage,
+// 最多验证四个头，每个头先试八个同余原点。像素平移等于块原点乘 8 再减像素相位。
+// Check at most four headers and up to eight congruent origins per header. Pixel translation equals eight times the block origin minus the pixel phase.
+fn extract_robust_body<'a>(
+    image: &'a DynamicImage,
     rgba: &RgbaImage,
-    key_source: &KeySource,
+    key_source: &DecodeKeys<'_>,
     mut registration: SyncRegistration,
     header_candidates: Vec<HeaderCandidate>,
-) -> Result<RobustDecoded> {
+    skip_solid_fill: bool,
+) -> Result<RobustDecoded<'a>> {
     let mut last_error = CoreError::PayloadCorrupted;
     let mut credential_error = None;
     for header_candidate in header_candidates.into_iter().take(4) {
         recovery::checkpoint()?;
         let header = &header_candidate.header;
+        if exceeds_max_input_pixels(header.original_width.into(), header.original_height.into()) {
+            continue;
+        }
         let body_len = header.body_len as usize;
         let bit_len = bch::encoded_bit_len(body_len);
         let original_blocks_x = header.original_width as u32 / BLOCK_SIZE;
         let original_blocks_y = header.original_height as u32 / BLOCK_SIZE;
         let body_blocks = count_robust_body_blocks(original_blocks_x, original_blocks_y);
-        if bit_len > body_blocks || body_len > 65_536 {
+        if bit_len > body_blocks {
             continue;
         }
+        // 同一头的所有原点和步长共用一次文件密钥查找。口令等 BCH 给出候选字节后再派生。
+        // Borrow the file key once per header across origins and step sizes. Derive a password key only after BCH yields bytes.
+        let mut key = key_source.files.get(&header.salt).map(Cow::Borrowed);
+        if key.is_none() && key_source.password.is_none() {
+            credential_error.get_or_insert(CoreError::SaltMismatch);
+            continue;
+        }
+        let mut open_body = |bytes: &[u8]| {
+            let resolved = match &key {
+                Some(key) => key,
+                None => key.insert(resolve_key(key_source, &header.salt)?),
+            };
+            open_encrypted_body(bytes, resolved)
+        };
         let route_step = select_body_route_step(body_blocks, &header.salt);
         let origins = origin_candidates(header, &header_candidate, rgba.width(), rgba.height());
-        if std::env::var_os("PWC_GEOMETRY_DIAGNOSTICS").is_some() {
-            eprintln!(
-                "origins: {:?}",
-                origins
-                    .iter()
-                    .take(8)
-                    .map(|o| (o.block_x, o.block_y))
-                    .collect::<Vec<_>>()
-            );
-        }
+        tracing::debug!(
+            origins = ?origins.iter().take(8).map(|o| (o.block_x, o.block_y)).collect::<Vec<_>>(),
+            "PWW2 origin candidates"
+        );
         for origin in origins.into_iter().take(8) {
             recovery::checkpoint()?;
             match collect_and_open_robust_body(
@@ -1182,7 +1309,8 @@ fn extract_robust_body(
                 bit_len,
                 route_step,
                 body_blocks,
-                key_source,
+                &mut open_body,
+                skip_solid_fill,
             ) {
                 Ok((payload, corrected_codewords)) => {
                     if payload.width != header.original_width as u32
@@ -1204,7 +1332,7 @@ fn extract_robust_body(
                         payload.height,
                         translation_x,
                         translation_y,
-                    );
+                    )?;
                     return Ok(RobustDecoded {
                         payload,
                         corrected_codewords,
@@ -1212,11 +1340,9 @@ fn extract_robust_body(
                         normalized,
                     });
                 }
-                Err(error @ CoreError::DecryptionFailed) => return Err(error),
-                Err(error @ CoreError::SaltMismatch) => {
-                    if credential_error.is_none() {
-                        credential_error = Some(error);
-                    }
+                Err(error @ (CoreError::Cancelled | CoreError::RecoveryTimeout)) => return Err(error),
+                Err(error @ (CoreError::SaltMismatch | CoreError::DecryptionFailed)) => {
+                    credential_error.get_or_insert(error);
                 }
                 Err(error) => last_error = error,
             }
@@ -1238,9 +1364,11 @@ fn collect_and_open_robust_body(
     bit_len: usize,
     route_step: usize,
     body_blocks: usize,
-    key_source: &KeySource,
+    open_body: &mut dyn FnMut(&[u8]) -> Result<InnerPayload>,
+    skip_solid_fill: bool,
 ) -> Result<(InnerPayload, usize)> {
     let base_strength = candidate.header.strength_x10 as f32 / 10.0;
+    let mut credential_error = None;
     let mut last_error = CoreError::PayloadCorrupted;
     let mut strength_factors = Vec::with_capacity(5);
     for factor in [
@@ -1271,19 +1399,21 @@ fn collect_and_open_robust_body(
             bit_len,
             route_step,
             body_blocks,
-            key_source,
+            open_body,
             base_strength * factor,
+            skip_solid_fill,
         ) {
             Ok(decoded) => return Ok(decoded),
-            Err(error @ CoreError::SaltMismatch) | Err(error @ CoreError::DecryptionFailed) => {
-                return Err(error)
+            Err(error @ (CoreError::Cancelled | CoreError::RecoveryTimeout)) => return Err(error),
+            Err(error @ (CoreError::SaltMismatch | CoreError::DecryptionFailed)) => {
+                credential_error.get_or_insert(error);
             }
             Err(error) => last_error = error,
         }
     }
     // 正文量化步长与公开头分开自适应，是为了让头已恢复但正文被压缩衰减的图片仍可利用 BCH 擦除纠正，而不改变已写入文件的格式。
     // Adapting the body quantization step independently from the public header lets BCH erasure recovery handle compressed bodies after the header is found without changing the on-disk format.
-    Err(last_error)
+    Err(credential_error.unwrap_or(last_error))
 }
 
 fn collect_and_open_robust_body_at_strength(
@@ -1293,8 +1423,9 @@ fn collect_and_open_robust_body_at_strength(
     bit_len: usize,
     route_step: usize,
     body_blocks: usize,
-    key_source: &KeySource,
+    open_body: &mut dyn FnMut(&[u8]) -> Result<InnerPayload>,
     strength: f32,
+    skip_solid_fill: bool,
 ) -> Result<(InnerPayload, usize)> {
     let header = &candidate.header;
     let blocks_x = (image.width().saturating_sub(candidate.pixel_phase_x)) / BLOCK_SIZE;
@@ -1333,7 +1464,7 @@ fn collect_and_open_robust_body_at_strength(
             );
             let pixel_x = candidate.pixel_phase_x + local_x * BLOCK_SIZE;
             let pixel_y = candidate.pixel_phase_y + local_y * BLOCK_SIZE;
-            if block_is_solid_geometry_fill(image, pixel_x, pixel_y) {
+            if skip_solid_fill && block_is_solid_geometry_fill(image, pixel_x, pixel_y) {
                 // 固定画布逆变换在铺满裁切后会留下大块纯黑/纯白填补；这些块没有载荷，计入投票只会把本来可纠的正文打成认证失败。
                 // Fixed-canvas inversion after a fill-crop leaves solid black/white filler; those blocks carry no payload, and counting them in the vote turns an otherwise recoverable body into an authentication failure.
                 continue;
@@ -1358,6 +1489,8 @@ fn collect_and_open_robust_body_at_strength(
         }
     }
 
+    // 四象限共有 15 种非空组合。先按参与象限数、再按可靠度和覆盖度排序，减少局部遮挡的影响。
+    // Rank the 15 nonempty quadrant masks by support, then by reliability and coverage, to limit the influence of occlusion.
     const REGION_MASKS: [u8; 15] = [
         0b1111, 0b0111, 0b1011, 0b1101, 0b1110, 0b0011, 0b1100, 0b0101, 0b1010, 0b0110, 0b1001,
         0b0001, 0b0010, 0b0100, 0b1000,
@@ -1385,10 +1518,12 @@ fn collect_and_open_robust_body_at_strength(
     // 先验证全图和三象限共识、失败后才降到半图与单象限，是为了让未遮挡媒体保持一次解码的快速路径，同时把重度遮挡恢复留在按需进入的深层。
     // Full-image and three-quadrant consensus are verified before half- and single-quadrant subsets so clean media keeps a one-decode fast path while severe-occlusion recovery remains an on-demand deeper layer.
 
-    let key = resolve_key(key_source, &header.salt)?;
+    let mut credential_error = None;
     let mut last_error = CoreError::PayloadCorrupted;
     for vote_candidate in vote_candidates {
         recovery::checkpoint()?;
+        // 每个 31 位码字依次尝试 0、2、4、6 个擦除。全图共识仍失败时，用有界束搜索保留少量待认证候选。
+        // Try erasure limits of 0, 2, 4 and 6 per 31-bit codeword. If full-image voting fails, a bounded beam retains candidates for authentication.
         for max_erasures in [0_usize, 2, 4, 6] {
             recovery::checkpoint()?;
             let erasures = build_body_erasures(
@@ -1403,11 +1538,12 @@ fn collect_and_open_robust_body_at_strength(
             ) else {
                 continue;
             };
-            match open_encrypted_body(&decoded.bytes, &key) {
+            match open_body(&decoded.bytes) {
                 Ok(payload) => return Ok((payload, decoded.corrected_codewords)),
                 // 每个空间子集最终都必须通过 AEAD 认证，因此可以安全尝试避开被遮挡象限的票，而不会用“看似合理”的 BCH 输出制造假阳性。
                 // Every spatial subset must still pass AEAD authentication, so votes from occluded quadrants can be bypassed safely without turning plausible-looking BCH output into a false positive.
-                Err(error @ CoreError::DecryptionFailed) => return Err(error),
+                Err(error @ (CoreError::Cancelled | CoreError::RecoveryTimeout)) => return Err(error),
+                Err(error @ CoreError::DecryptionFailed) => { credential_error = Some(error); }
                 Err(error) => last_error = error,
             }
         }
@@ -1419,15 +1555,17 @@ fn collect_and_open_robust_body_at_strength(
                 header.body_len as usize,
             ) {
                 recovery::checkpoint()?;
-                match open_encrypted_body(&decoded.bytes, &key) {
+                match open_body(&decoded.bytes) {
                     Ok(payload) => return Ok((payload, decoded.corrected_codewords)),
-                    Err(error @ CoreError::DecryptionFailed) => return Err(error),
+                    Err(error @ (CoreError::Cancelled | CoreError::RecoveryTimeout)) => return Err(error),
+                    Err(error @ CoreError::DecryptionFailed) => { credential_error = Some(error); }
                     Err(_) => {}
                 }
             }
         }
     }
-    Err(last_error)
+    recovery::checkpoint()?;
+    Err(credential_error.unwrap_or(last_error))
 }
 
 fn build_body_vote_candidate(
@@ -1465,6 +1603,8 @@ fn build_body_vote_candidate(
                 margin_count += 1;
             }
         }
+        // 至少三个象限有足够权重时用中位数压制离群区域，否则合并有效票的权重。
+        // Use the median to suppress outliers when at least three quadrants have enough weight. Otherwise pool the available votes.
         let margin = if margin_count >= 3 {
             spatial_consensus_margin(&margins[..margin_count])
         } else if total_weight >= 0.1 {
@@ -1497,6 +1637,8 @@ fn build_body_vote_candidate(
     })
 }
 
+// 偶数个有效区域取中间两项的平均值，避免相同票数时偏向某一侧。
+// For an even number of regions, average the middle pair to avoid favoring either side of a tie.
 fn spatial_consensus_margin(margins: &[f32]) -> f32 {
     let mut sorted = margins.to_vec();
     sorted.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
@@ -1508,6 +1650,8 @@ fn spatial_consensus_margin(margins: &[f32]) -> f32 {
     }
 }
 
+// 优先擦除缺失位，再按可靠度从低到高选取低于 0.34 的观测位。每个码字独立计数。
+// Erase missing bits first, then observed bits below 0.34 reliability in ascending order. Reset the limit at each codeword.
 fn build_body_erasures(reliabilities: &[f32], observed: &[bool], max_erasures: usize) -> Vec<bool> {
     let mut erasures = vec![false; reliabilities.len()];
     if max_erasures == 0 {
@@ -1542,8 +1686,8 @@ fn collect_robust_header_candidates(
     image: &RgbaImage,
     limit: usize,
     skip_solid_fill: bool,
-    _allow_full_phase: bool,
 ) -> (Vec<HeaderCandidate>, f32) {
+    recovery::clear_observations();
     let (fast, mut evidence) = collect_robust_header_candidates_at_step_for_phases(
         image,
         limit,
@@ -1575,8 +1719,8 @@ fn collect_robust_header_candidates(
             let budget = count.min(3072);
             let stride = geometry_sample_step(count, budget);
             let mut best = 0.0_f32;
-            for profile in [dwt_qim::QIM_PROFILE_PYRAMID, dwt_qim::QIM_PROFILE_LEGACY] {
-                let known = recovery_header_bits(profile);
+            for profile in dwt_qim::HEADER_CARRIERS {
+                let known = recovery_header_bits(profile, recovery::expected_salt());
                 let mut signed = [0.0_f32; ROBUST_HEADER_BITS * 3];
                 let mut weights = [0.0_f32; ROBUST_HEADER_BITS * 3];
                 let mut counts = [0_u32; ROBUST_HEADER_BITS * 3];
@@ -1584,9 +1728,6 @@ fn collect_robust_header_candidates(
                     let index = (i * stride) % count;
                     let x = (index % bx as usize) as u32;
                     let y = (index / bx as usize) as u32;
-                    let observation =
-                        read_qim_at_pixel(image, px + x * 8, py + y * 8, HEADER_STEP, profile);
-                    let phase = robust_phase(x as i32, y as i32);
                     // 校正图外部的纯色填充不参与相位排名，否则大角度旋转留下的空白会压过真实导频。
                     // Solid correction fill is excluded from phase ranking or blank areas from large rotations overwhelm the real pilot.
                     if skip_solid_fill
@@ -1594,6 +1735,10 @@ fn collect_robust_header_candidates(
                     {
                         continue;
                     }
+                    let observation = dwt_qim::read_bit_at_pixel(
+                        image, px + x * 8, py + y * 8, HEADER_STEP, profile,
+                    );
+                    let phase = robust_phase(x as i32, y as i32);
                     signed[phase] += if observation.bit {
                         observation.confidence
                     } else {
@@ -1664,6 +1809,8 @@ fn collect_robust_header_candidates(
     (all, evidence)
 }
 
+// 同一组观测先做全局和四象限投票。只有头仍未恢复时才对最多六个高分相位尝试区域子集。
+// Reuse observations for global and quadrant voting. Try regional subsets for at most six promising phases only if the header is still missing.
 fn collect_robust_header_candidates_at_step_for_phases(
     image: &RgbaImage,
     limit: usize,
@@ -1684,7 +1831,7 @@ fn collect_robust_header_candidates_at_step_for_phases(
         if blocks_x * blocks_y < ROBUST_HEADER_BITS as u32 {
             continue;
         }
-        for qim_profile in [dwt_qim::QIM_PROFILE_PYRAMID, dwt_qim::QIM_PROFILE_LEGACY] {
+        for qim_profile in dwt_qim::HEADER_CARRIERS {
             let Ok(differences) =
                 recovery::observations(image, pixel_phase_x, pixel_phase_y, qim_profile)
             else {
@@ -1729,6 +1876,34 @@ fn collect_robust_header_candidates_at_step_for_phases(
                     region_weights[region_slot] += observation.confidence;
                 }
             }
+            let candidate_from_vote = |delta: usize, bits: &[bool], reliabilities: &[f32],
+                                       confidence_sum: f32, signature_score: f32| {
+                if signature_score < HEADER_SIGNATURE_MIN_SCORE {
+                    return None;
+                }
+                let header = decode_or_repair_robust_header(bits, reliabilities)?;
+                if dwt_qim::uses_pyramid_carrier(header.qim_profile)
+                    != dwt_qim::uses_pyramid_carrier(qim_profile)
+                {
+                    return None;
+                }
+                let mut raw_quality = 0.0;
+                let mut raw_count = 0;
+                for index in 0..ROBUST_HEADER_BITS {
+                    let phase = (index * 3 + modulus - delta) % modulus;
+                    raw_quality += weights[phase];
+                    raw_count += phase_counts[phase];
+                }
+                Some(HeaderCandidate {
+                    header,
+                    pixel_phase_x,
+                    pixel_phase_y,
+                    phase_delta: delta,
+                    step_factor: (header_step / HEADER_STEP).clamp(0.5, 1.5),
+                    score: confidence_sum / ROBUST_HEADER_BITS as f32 * 0.25
+                        + signature_score * 0.25 + raw_quality / raw_count.max(1) as f32 * 0.5,
+                })
+            };
             let mut promising_deltas = Vec::with_capacity(modulus);
             for delta in 0..modulus {
                 if delta % 32 == 0 && recovery::stopped() {
@@ -1746,37 +1921,12 @@ fn collect_robust_header_candidates_at_step_for_phases(
                     ) else {
                         continue;
                     };
-                    let signature_score = robust_header_signature_score(&bits);
+                    let signature_score = robust_header_signature_score(&bits, qim_profile);
                     delta_signature_score = delta_signature_score.max(signature_score);
                     best_signature_score = best_signature_score.max(signature_score);
-                    if signature_score < HEADER_SIGNATURE_MIN_SCORE {
-                        continue;
-                    }
-                    if let Some(header) = decode_or_repair_robust_header(&bits, &reliabilities) {
-                        if (header.qim_profile == dwt_qim::QIM_PROFILE_LEGACY)
-                            != (qim_profile == dwt_qim::QIM_PROFILE_LEGACY)
-                        {
-                            continue;
-                        }
-                        let mut raw_quality = 0.0;
-                        let mut raw_count = 0;
-                        for index in 0..ROBUST_HEADER_BITS {
-                            let phase = (index * 3 + modulus - delta) % modulus;
-                            raw_quality += weights[phase];
-                            raw_count += phase_counts[phase];
-                        }
-                        let raw_quality = raw_quality / raw_count.max(1) as f32;
-                        candidates.push(HeaderCandidate {
-                            header,
-                            pixel_phase_x,
-                            pixel_phase_y,
-                            phase_delta: delta,
-                            step_factor: (header_step / HEADER_STEP).clamp(0.5, 1.5),
-                            score: (confidence_sum / ROBUST_HEADER_BITS as f32) * 0.25
-                                + signature_score * 0.25
-                                + raw_quality * 0.5,
-                        });
-                    }
+                    candidates.extend(candidate_from_vote(
+                        delta, &bits, &reliabilities, confidence_sum, signature_score,
+                    ));
                 }
                 promising_deltas.push((delta_signature_score, delta));
             }
@@ -1786,7 +1936,7 @@ fn collect_robust_header_candidates_at_step_for_phases(
                 .any(|(score, _)| *score >= HEADER_ADAPTIVE_STEP_MIN_SCORE);
             if allow_region_subsets && candidates.is_empty() && has_promising_region_phase {
                 promising_deltas
-                    .sort_by(|left, right| right.0.partial_cmp(&left.0).unwrap_or(Ordering::Equal));
+                    .sort_by(|left, right| right.0.total_cmp(&left.0));
                 promising_deltas.truncate(6);
                 const HEADER_REGION_MASKS: [u8; 14] = [
                     0b0001, 0b0010, 0b0100, 0b1000, 0b0011, 0b1100, 0b0101, 0b1010, 0b0110, 0b1001,
@@ -1804,39 +1954,11 @@ fn collect_robust_header_candidates_at_step_for_phases(
                         else {
                             continue;
                         };
-                        let signature_score = robust_header_signature_score(&bits);
+                        let signature_score = robust_header_signature_score(&bits, qim_profile);
                         best_signature_score = best_signature_score.max(signature_score);
-                        if signature_score < HEADER_SIGNATURE_MIN_SCORE {
-                            continue;
-                        }
-                        if let Some(header) = decode_or_repair_robust_header(&bits, &reliabilities)
-                        {
-                            if (header.qim_profile == dwt_qim::QIM_PROFILE_LEGACY)
-                                != (qim_profile == dwt_qim::QIM_PROFILE_LEGACY)
-                            {
-                                continue;
-                            }
-                            // 仅对最有希望的相位尝试区域子集，是为了在大面积遮挡破坏多数象限时保留幸存载波，同时避免把所有相位乘以所有区域组合而拖慢正常路径。
-                            // Region subsets are tried only for the most promising phases so surviving carriers can recover after majority-quadrant occlusion without multiplying every phase by every region combination on the normal path.
-                            let mut raw_quality = 0.0;
-                            let mut raw_count = 0;
-                            for index in 0..ROBUST_HEADER_BITS {
-                                let phase = (index * 3 + modulus - delta) % modulus;
-                                raw_quality += weights[phase];
-                                raw_count += phase_counts[phase];
-                            }
-                            let raw_quality = raw_quality / raw_count.max(1) as f32;
-                            candidates.push(HeaderCandidate {
-                                header,
-                                pixel_phase_x,
-                                pixel_phase_y,
-                                phase_delta: delta,
-                                step_factor: (header_step / HEADER_STEP).clamp(0.5, 1.5),
-                                score: (confidence_sum / ROBUST_HEADER_BITS as f32) * 0.25
-                                    + signature_score * 0.25
-                                    + raw_quality * 0.5,
-                            });
-                        }
+                        candidates.extend(candidate_from_vote(
+                            delta, &bits, &reliabilities, confidence_sum, signature_score,
+                        ));
                     }
                 }
             }
@@ -1845,38 +1967,17 @@ fn collect_robust_header_candidates_at_step_for_phases(
                 // Trying both global weighted voting and four-quadrant robust consensus keeps a localized occluder from overturning header bits that remain consistent across the rest of the image.
                 // 先尝试新的三级 Haar 金字塔配置并用头内配置字节交叉验证，是为了快速读取新媒体，同时防止另一套系数上的偶然 CRC 命中被当成真水印。
                 // Trying the new three-level Haar-pyramid profile first and cross-checking the profile byte in the header keeps new-media reads fast while rejecting accidental CRC hits from the other coefficient pair.
-                candidates.sort_by(|left, right| {
-                    right
-                        .score
-                        .partial_cmp(&left.score)
-                        .unwrap_or(Ordering::Equal)
-                });
-                candidates.dedup_by(|left, right| {
-                    left.header.salt == right.header.salt
-                        && left.header.qim_profile == right.header.qim_profile
-                        && left.pixel_phase_x == right.pixel_phase_x
-                        && left.pixel_phase_y == right.pixel_phase_y
-                        && left.phase_delta == right.phase_delta
-                });
+                candidates.sort_by(|left, right| right.score.total_cmp(&left.score));
+                let mut seen = HashSet::new();
+                candidates.retain(|item| seen.insert((
+                    item.header.salt, item.header.qim_profile, item.pixel_phase_x,
+                    item.pixel_phase_y, item.phase_delta,
+                )));
                 candidates.truncate(limit);
                 return (candidates, best_signature_score);
             }
         }
     }
-    candidates.sort_by(|left, right| {
-        right
-            .score
-            .partial_cmp(&left.score)
-            .unwrap_or(Ordering::Equal)
-    });
-    candidates.dedup_by(|left, right| {
-        left.header.salt == right.header.salt
-            && left.header.qim_profile == right.header.qim_profile
-            && left.pixel_phase_x == right.pixel_phase_x
-            && left.pixel_phase_y == right.pixel_phase_y
-            && left.phase_delta == right.phase_delta
-    });
-    candidates.truncate(limit);
     (candidates, best_signature_score)
 }
 
@@ -1967,9 +2068,14 @@ fn build_header_region_vote_candidate(
         reliabilities.push(reliability);
         confidence_sum += reliability;
     }
+    if confidence_sum <= f32::EPSILON {
+        return None;
+    }
     Some((bits, reliabilities, confidence_sum))
 }
 
+// 按最高位在前的位序记录字节 0–3 的魔数、4 的版本、5 的七个保留位和 31–34 的固定导频。
+// Record MSB-first constraints for magic bytes 0–3, version byte 4, seven reserved bits in byte 5 and the fixed pilot in bytes 31–34.
 fn robust_known_header_bits() -> &'static Vec<(usize, bool)> {
     static BITS: OnceLock<Vec<(usize, bool)>> = OnceLock::new();
     BITS.get_or_init(|| {
@@ -1999,30 +2105,26 @@ fn robust_known_header_bits() -> &'static Vec<(usize, bool)> {
     })
 }
 
-// 将当前读取配置字节加入几何导频，是为了在无需解出完整头的阶段区分新旧载波，并减少另一配置产生的偶然相关峰。
-// Adding the active profile byte to the geometric pilot distinguishes new and legacy carriers before full header recovery and reduces accidental peaks from the other profile.
-fn geometry_known_header_bits(qim_profile: u8) -> &'static Vec<(usize, bool)> {
-    static PROFILE_BITS: OnceLock<[Vec<(usize, bool)>; 4]> = OnceLock::new();
-    let profiles = PROFILE_BITS.get_or_init(|| {
-        std::array::from_fn(|profile| {
+// 配置 1、2、3 共享载波，解出完整头前只能预知第 35 字节的高六位。
+// Profiles 1, 2 and 3 share a carrier. Only the upper six bits of byte 35 are known before header recovery.
+fn geometry_known_header_bits(qim_profile: u8) -> &'static [(usize, bool)] {
+    static PROFILES: OnceLock<[Vec<(usize, bool)>; 2]> = OnceLock::new();
+    let profiles = PROFILES.get_or_init(|| {
+        std::array::from_fn(|carrier| {
             let mut known = robust_known_header_bits().to_vec();
-            known.extend(
-                bytes_to_bits(&[profile as u8])
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, bit)| (35 * 8 + index, bit)),
-            );
+            let count = if carrier == 0 { 8 } else { 6 };
+            known.extend((0..count).map(|bit| (35 * 8 + bit, false)));
             known
         })
     });
-    &profiles[usize::from(qim_profile.min(dwt_qim::QIM_PROFILE_SYNC))]
+    &profiles[usize::from(dwt_qim::uses_pyramid_carrier(qim_profile))]
 }
 
-fn recovery_header_bits(profile: u8) -> Vec<(usize, bool)> {
-    let mut known = geometry_known_header_bits(profile).clone();
+fn recovery_header_bits(profile: u8, expected_salt: Option<[u8; 16]>) -> Vec<(usize, bool)> {
+    let mut known = geometry_known_header_bits(profile).to_vec();
     // 单密钥的公开盐值可加强盲配准，但无密钥文件的密码模式仍使用公共同步位，不能依赖未知正文。
     // A single key's public salt strengthens blind registration; password mode still uses public synchronization bits without depending on unknown payload text.
-    if let Some(salt) = recovery::expected_salt() {
+    if let Some(salt) = expected_salt {
         known.extend(
             bytes_to_bits(&salt)
                 .into_iter()
@@ -2033,8 +2135,8 @@ fn recovery_header_bits(profile: u8) -> Vec<(usize, bool)> {
     known
 }
 
-fn robust_header_signature_score(bits: &[bool]) -> f32 {
-    let known = robust_known_header_bits();
+fn robust_header_signature_score(bits: &[bool], profile: u8) -> f32 {
+    let known = geometry_known_header_bits(profile);
     if bits.len() < ROBUST_HEADER_BITS || known.is_empty() {
         return 0.0;
     }
@@ -2045,95 +2147,59 @@ fn robust_header_signature_score(bits: &[bool]) -> f32 {
     matches as f32 / known.len() as f32
 }
 
+// 按可靠度找出最弱的 14 位，依次尝试翻转 1 到 4 位。每次在同一缓冲区中验证头与 CRC，再还原翻转。
+// Try one to four flips among the 14 weakest bits. Validate the header and CRC in one shared buffer and undo each change.
 fn decode_or_repair_robust_header(bits: &[bool], reliabilities: &[f32]) -> Option<RobustHeader> {
     if recovery::stopped() {
         return None;
     }
-    if let Ok(header) = RobustHeader::from_bytes(&bits_to_bytes(bits)) {
+    let mut bytes = bits_to_bytes(bits);
+    if let Ok(header) = RobustHeader::from_bytes(&bytes) {
         return Some(header);
     }
     let mut weak: Vec<usize> = (0..bits.len()).collect();
-    weak.sort_by(|left, right| {
-        reliabilities[*left]
-            .partial_cmp(&reliabilities[*right])
-            .unwrap_or(Ordering::Equal)
-    });
-    weak.truncate(HEADER_REPAIR_WEAK_BITS.min(weak.len()));
+    weak.sort_by(|&left, &right| reliabilities[left].total_cmp(&reliabilities[right]));
+    weak.truncate(HEADER_REPAIR_WEAK_BITS);
 
-    for &first in &weak {
-        let mut repaired = bits.to_vec();
-        repaired[first] = !repaired[first];
-        if let Ok(header) = RobustHeader::from_bytes(&bits_to_bytes(&repaired)) {
-            return Some(header);
+    fn flip_weak_bits(bytes: &mut [u8], weak: &[usize], flips: usize) -> Option<RobustHeader> {
+        if flips == 0 {
+            return RobustHeader::from_bytes(bytes).ok();
         }
-    }
-    if HEADER_REPAIR_MAX_FLIPS >= 2 {
-        for left in 0..weak.len() {
-            for right in left + 1..weak.len() {
-                let mut repaired = bits.to_vec();
-                repaired[weak[left]] = !repaired[weak[left]];
-                repaired[weak[right]] = !repaired[weak[right]];
-                if let Ok(header) = RobustHeader::from_bytes(&bits_to_bytes(&repaired)) {
-                    return Some(header);
-                }
+        for (position, &index) in weak.iter().enumerate() {
+            if weak.len() - position < flips || (flips >= 3 && recovery::stopped()) {
+                break;
+            }
+            let mask = 0x80 >> (index % 8);
+            bytes[index / 8] ^= mask;
+            let header = flip_weak_bits(bytes, &weak[position + 1..], flips - 1);
+            bytes[index / 8] ^= mask;
+            if header.is_some() {
+                return header;
             }
         }
+        None
     }
-    if HEADER_REPAIR_MAX_FLIPS >= 3 {
-        for first in 0..weak.len() {
-            if recovery::stopped() {
-                return None;
-            }
-            for second in first + 1..weak.len() {
-                for third in second + 1..weak.len() {
-                    let mut repaired = bits.to_vec();
-                    repaired[weak[first]] = !repaired[weak[first]];
-                    repaired[weak[second]] = !repaired[weak[second]];
-                    repaired[weak[third]] = !repaired[weak[third]];
-                    if let Ok(header) = RobustHeader::from_bytes(&bits_to_bytes(&repaired)) {
-                        return Some(header);
-                    }
-                }
-            }
-        }
-    }
-    if HEADER_REPAIR_MAX_FLIPS >= 4 {
-        for first in 0..weak.len() {
-            if recovery::stopped() {
-                return None;
-            }
-            for second in first + 1..weak.len() {
-                for third in second + 1..weak.len() {
-                    for fourth in third + 1..weak.len() {
-                        let mut repaired = bits.to_vec();
-                        repaired[weak[first]] = !repaired[weak[first]];
-                        repaired[weak[second]] = !repaired[weak[second]];
-                        repaired[weak[third]] = !repaired[weak[third]];
-                        repaired[weak[fourth]] = !repaired[weak[fourth]];
-                        if let Ok(header) = RobustHeader::from_bytes(&bits_to_bytes(&repaired)) {
-                            // 四位修复仍只遍历最低置信度集合且必须通过完整 CRC，是为了让大面积遮挡边缘造成的少量头位翻转可恢复，而不会把弱相关噪声当成有效水印。
-                            // Four-bit repair still searches only the least-reliable set and requires the full CRC so a few header flips near a large occlusion edge can recover without accepting weakly correlated noise as a watermark.
-                            return Some(header);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    None
+
+    (1..=HEADER_REPAIR_MAX_FLIPS).find_map(|flips| flip_weak_bits(&mut bytes, &weak, flips))
 }
 
-#[allow(clippy::too_many_arguments)]
+// 同一次搜索共享源图、已验证参数和进度。暂存凭据错误，防止后续无头候选将其覆盖。
+// Share the source, attempted parameters and progress across stages. Retain credential errors even if a later candidate lacks a header.
+struct GeometrySearchContext<'a, 'p> {
+    source: &'a RgbaImage,
+    key_source: &'a DecodeKeys<'a>,
+    attempted: HashSet<(GeometryLayout, i32, i32)>,
+    credential_error: &'a mut Option<CoreError>,
+    on_progress: Option<&'p mut dyn FnMut(GeometrySearchProgress) -> Result<()>>,
+    progress_current: usize,
+}
+
+// 粗扫覆盖完整倍率范围，再按像素与块周期对齐峰值，最后围绕前三个精化峰缩小步长。
+// Sweep the scale range, align promising scales to pixels and block periods, then narrow the step around the top three refined peaks.
 fn search_scale_geometry_layers(
-    source: &RgbaImage,
-    actual_width: u32,
-    actual_height: u32,
-    key_source: &KeySource,
-    attempted: &mut Vec<GeometryCandidate>,
-    credential_error: &mut Option<CoreError>,
-    on_progress: &mut Option<&mut dyn FnMut(GeometrySearchProgress) -> Result<()>>,
-    progress_current: &mut usize,
+    search: &mut GeometrySearchContext<'_, '_>,
 ) -> Result<Option<ExtractReport>> {
+    let source = search.source;
     // 深入恢复使用连续网格的实际评分，不再为指定倍率设置优先通道；精化只围绕有证据的峰展开。
     // Deep recovery uses measured scores on a continuous grid rather than privileged fixed scales; refinement follows only evidence-backed peaks.
     let coarse = score_geometry_parameters(
@@ -2144,21 +2210,10 @@ fn search_scale_geometry_layers(
         2,
         288,
         "resize-coarse",
-        on_progress,
-        progress_current,
+        &mut search.on_progress,
+        &mut search.progress_current,
     )?;
-    if let Some(report) = try_geometry_candidates(
-        source,
-        actual_width,
-        actual_height,
-        key_source,
-        &coarse,
-        attempted,
-        credential_error,
-        "resize-coarse",
-        on_progress,
-        progress_current,
-    )? {
+    if let Some(report) = try_geometry_candidates(search, &coarse)? {
         return Ok(Some(report));
     }
 
@@ -2177,21 +2232,10 @@ fn search_scale_geometry_layers(
         2,
         320,
         "resize-refine",
-        on_progress,
-        progress_current,
+        &mut search.on_progress,
+        &mut search.progress_current,
     )?;
-    if let Some(report) = try_geometry_candidates(
-        source,
-        actual_width,
-        actual_height,
-        key_source,
-        &refined,
-        attempted,
-        credential_error,
-        "resize-refine",
-        on_progress,
-        progress_current,
-    )? {
+    if let Some(report) = try_geometry_candidates(search, &refined)? {
         return Ok(Some(report));
     }
     let fine = score_geometry_parameters(
@@ -2208,23 +2252,14 @@ fn search_scale_geometry_layers(
         1,
         416,
         "resize-fine",
-        on_progress,
-        progress_current,
+        &mut search.on_progress,
+        &mut search.progress_current,
     )?;
-    try_geometry_candidates(
-        source,
-        actual_width,
-        actual_height,
-        key_source,
-        &fine,
-        attempted,
-        credential_error,
-        "resize-fine",
-        on_progress,
-        progress_current,
-    )
+    try_geometry_candidates(search, &fine)
 }
 
+// 角度归一到 (−180°, 180°]，跨越半周边界的两个近邻仍可按最短角距比较。
+// Normalize to (−180°, 180°] so neighbors across the half-turn boundary compare by their shortest angular distance.
 fn wrap_rotation_degrees(degrees: f32) -> f32 {
     let mut wrapped = degrees % 360.0;
     if wrapped > 180.0 {
@@ -2262,11 +2297,13 @@ fn expanded_range_angles(center: f32, half_width: f32, step: f32) -> Vec<f32> {
             angles.push(angle);
         }
     }
-    angles.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
+    angles.sort_by(f32::total_cmp);
     angles.dedup_by(|left, right| (*left - *right).abs() < step * 0.4);
     angles
 }
 
+// 同一角度在不同画布模型下可能有独立峰值。只在相同布局内应用最小角距。
+// The same angle may peak in several canvas models. Apply angular separation only within a layout.
 fn select_separated_peaks(
     scored: &[GeometryCandidate],
     count: usize,
@@ -2277,7 +2314,7 @@ fn select_separated_peaks(
     // A true 2° peak can score below 30°/150° harmonics; lock one |θ|≤8° near-zero peak per layout first.
     for candidate in scored
         .iter()
-        .filter(|candidate| candidate.rotation_degrees.abs() <= 8.0)
+        .filter(|candidate| candidate.score > 0.0 && candidate.rotation_degrees.abs() <= 8.0)
     {
         if selected
             .iter()
@@ -2287,7 +2324,7 @@ fn select_separated_peaks(
         }
         selected.push(*candidate);
     }
-    for candidate in scored {
+    for candidate in scored.iter().filter(|candidate| candidate.score > 0.0) {
         let same_layout_count = selected
             .iter()
             .filter(|existing| existing.layout == candidate.layout)
@@ -2319,6 +2356,8 @@ fn scale_for_layout(source: &RgbaImage, angle: f32, layout: GeometryLayout) -> f
     }
 }
 
+// 铺满裁切和 AABB 补边都可能产生明亮角落。分箱阶段保留两类假设供实际导频评分。
+// Both fill-cropping and AABB padding can produce bright corners. Keep both models for pilot scoring at the bin stage.
 fn extend_rotation_dual_layout_parameters(
     parameters: &mut Vec<(f32, f32, GeometryLayout)>,
     source: &RgbaImage,
@@ -2349,7 +2388,9 @@ fn rotation_bin_parameters(
     has_rotation_padding: bool,
 ) -> Vec<(f32, f32, GeometryLayout)> {
     let mut parameters = Vec::new();
-    for angle in rotation_bin_centers() {
+    // 闭区间的两个端点对应同一旋转，评分时只保留正半周。
+    // Both endpoints denote the same rotation. Score the positive half-turn once.
+    for angle in rotation_bin_centers().into_iter().filter(|angle| *angle > -180.0) {
         // 补边检测会把中心放大的白角当成旋转衬边；每个分箱都同时试铺满裁切和 AABB，不能只走其中一条。
         // Padding detection treats center-zoom white corners as rotation pads; every bin must try fill-crop and AABB instead of a single layout.
         extend_rotation_dual_layout_parameters(
@@ -2378,26 +2419,21 @@ fn adjacent_bin_scores_are_flat(scored: &[GeometryCandidate]) -> bool {
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+// 在 ±180° 内按 10°、1°、0.1°、0.01° 逐层细化。相邻分箱近似平坦时，将首轮半宽从 15° 扩大到 25°。
+// Refine rotations over ±180° in 10°, 1°, 0.1° and 0.01° steps. Nearly flat adjacent bins widen the first half-range from 15° to 25°.
 fn search_narrowed_rotation(
-    source: &RgbaImage,
-    actual_width: u32,
-    actual_height: u32,
-    key_source: &KeySource,
+    search: &mut GeometrySearchContext<'_, '_>,
     has_rotation_padding: bool,
-    attempted: &mut Vec<GeometryCandidate>,
-    credential_error: &mut Option<CoreError>,
-    on_progress: &mut Option<&mut dyn FnMut(GeometrySearchProgress) -> Result<()>>,
-    progress_current: &mut usize,
 ) -> Result<Option<ExtractReport>> {
+    let source = search.source;
     let bin_scores = score_geometry_layout_parameters(
         source,
         rotation_bin_parameters(source, has_rotation_padding),
         4,
         160,
         "rotation-range-narrow",
-        on_progress,
-        progress_current,
+        &mut search.on_progress,
+        &mut search.progress_current,
     )?;
     let ranges = select_separated_peaks(&bin_scores, 3, 20.0);
     if ranges.is_empty() {
@@ -2441,20 +2477,14 @@ fn search_narrowed_rotation(
         4,
         192,
         "rotation-range-narrow",
-        on_progress,
-        progress_current,
+        &mut search.on_progress,
+        &mut search.progress_current,
     )?;
     let degree_peaks = select_separated_peaks(&one_degree_scores, 3, 3.0);
 
     let mut tenth_parameters = Vec::new();
     for peak in &degree_peaks {
         for angle in expanded_range_angles(peak.rotation_degrees, 1.5, 0.1) {
-            extend_rotation_dual_layout_parameters(
-                &mut tenth_parameters,
-                source,
-                angle,
-                has_rotation_padding,
-            );
             match peak.layout {
                 GeometryLayout::AabbPadded
                 | GeometryLayout::AabbHeightKept
@@ -2492,8 +2522,8 @@ fn search_narrowed_rotation(
         2,
         224,
         "rotation-range-narrow",
-        on_progress,
-        progress_current,
+        &mut search.on_progress,
+        &mut search.progress_current,
     )?;
     let tenth_peaks = select_separated_peaks(&tenth_scores, 3, 3.0);
     if tenth_peaks.is_empty() {
@@ -2504,12 +2534,6 @@ fn search_narrowed_rotation(
     for peak in &tenth_peaks {
         for angle in expanded_range_angles(peak.rotation_degrees, 0.15, 0.01) {
             hundredth_parameters.push((angle, peak.scale, peak.layout));
-            extend_rotation_dual_layout_parameters(
-                &mut hundredth_parameters,
-                source,
-                angle,
-                has_rotation_padding,
-            );
         }
     }
     let hundredth_scores = score_geometry_layout_parameters(
@@ -2518,63 +2542,38 @@ fn search_narrowed_rotation(
         1,
         256,
         "rotation-range-narrow",
-        on_progress,
-        progress_current,
+        &mut search.on_progress,
+        &mut search.progress_current,
     )?;
 
     // 只合并真正评分过的候选；不能把某个峰的分数复制给未经验证的固定倍率或布局。
     // Merge only candidates that were actually scored; a peak's score cannot be copied to unmeasured fixed scales or layouts.
-    let mut to_materialize = Vec::new();
-    extend_unique_geometry_candidates(&mut to_materialize, tenth_scores);
-    extend_unique_geometry_candidates(&mut to_materialize, hundredth_scores);
-    try_geometry_candidates(
-        source,
-        actual_width,
-        actual_height,
-        key_source,
-        &to_materialize,
-        attempted,
-        credential_error,
-        "rotation-range-narrow",
-        on_progress,
-        progress_current,
-    )
+    let mut to_materialize = tenth_scores;
+    to_materialize.extend(hundredth_scores);
+    try_geometry_candidates(search, &to_materialize)
 }
 
-fn canvas_matches_public_header(source: &RgbaImage) -> bool {
-    let (headers, _) = collect_robust_header_candidates(source, 3, false, false);
-    headers.iter().any(|candidate| {
+fn canvas_matches_public_header(source: &RgbaImage) -> Result<bool> {
+    let (headers, _) = collect_robust_header_candidates(source, 3, false);
+    recovery::checkpoint()?;
+    Ok(headers.iter().any(|candidate| {
         candidate.header.original_width as u32 == source.width()
             && candidate.header.original_height as u32 == source.height()
-    })
+    }))
 }
 
+// 先试公开头指示的缩放和补边斜率，再依次验证边缘、频谱与导频提示。仅深入模式继续盲搜旋转和缩放。
+// Try header-derived scales and border shear before edge, spectral and pilot hints. Only deep mode continues to blind rotation and scale searches.
 fn search_and_extract_geometry(
-    source: &RgbaImage,
-    actual_width: u32,
-    actual_height: u32,
-    key_source: &KeySource,
+    search: &mut GeometrySearchContext<'_, '_>,
     prefer_identity_damage: bool,
-    on_progress: &mut Option<&mut dyn FnMut(GeometrySearchProgress) -> Result<()>>,
-    progress_current: &mut usize,
 ) -> Result<Option<ExtractReport>> {
-    let mut attempted = Vec::new();
-    let mut credential_error = None;
+    let source = search.source;
     let has_rotation_padding = sync::has_uniform_rotation_padding(source);
 
     let header_guided_scales = header_guided_scale_candidates(source);
-    if let Some(report) = try_geometry_candidates(
-        source,
-        actual_width,
-        actual_height,
-        key_source,
-        &header_guided_scales,
-        &mut attempted,
-        &mut credential_error,
-        "resize-header",
-        on_progress,
-        progress_current,
-    )? {
+    recovery::checkpoint()?;
+    if let Some(report) = try_geometry_candidates(search, &header_guided_scales)? {
         // 公开头已经携带原始宽高时直接恢复精确块周期，是因为继续枚举几十个缩放值只会重复求解一个已知答案。
         // When the public header already carries the original dimensions, restoring the exact block period directly avoids enumerating dozens of scales for an answer that is already known.
         return Ok(Some(report));
@@ -2586,11 +2585,12 @@ fn search_and_extract_geometry(
     }
     for &(angle, _, confidence, _) in &guided {
         let slope = angle.to_radians().tan();
-        let transform =
+        let Some(transform) =
             sync::AffineTransform::horizontal_shear(source.width(), source.height(), slope)
-                .unwrap();
-        let corrected =
-            sync::materialize_transform_checked(source, &transform, recovery::checkpoint)?.unwrap();
+        else { continue };
+        let Some(corrected) =
+            sync::materialize_transform_checked(source, &transform, recovery::checkpoint)?
+        else { continue };
         let registration = SyncRegistration {
             rotation_degrees: 0.0,
             scale: 1.0,
@@ -2600,10 +2600,10 @@ fn search_and_extract_geometry(
             shear_x: slope,
             mirrored: false,
         };
-        *progress_current += 1;
-        if let Some(callback) = on_progress.as_deref_mut() {
+        search.progress_current += 1;
+        if let Some(callback) = search.on_progress.as_deref_mut() {
             callback(GeometrySearchProgress::scoring(
-                *progress_current,
+                search.progress_current,
                 angle,
                 1.0,
                 "rotation-padding-hint",
@@ -2613,27 +2613,22 @@ fn search_and_extract_geometry(
         }
         match extract_registered_image(
             &DynamicImage::ImageRgba8(corrected),
-            actual_width,
-            actual_height,
-            key_source,
+            search.source.width(),
+            search.source.height(),
+            search.key_source,
             registration,
         ) {
             Ok(report) => return Ok(Some(report)),
             Err(error @ CoreError::Cancelled) | Err(error @ CoreError::RecoveryTimeout) => {
                 return Err(error)
             }
+            Err(error @ (CoreError::SaltMismatch | CoreError::DecryptionFailed)) => {
+                search.credential_error.get_or_insert(error);
+            }
             Err(_) => {}
         }
     }
-    if let Some(report) = try_measured_transforms(
-        source,
-        actual_width,
-        actual_height,
-        key_source,
-        &guided,
-        on_progress,
-        progress_current,
-    )? {
+    if let Some(report) = try_measured_transforms(search, &guided, "rotation-padding-hint")? {
         return Ok(Some(report));
     }
     let spectral = crate::spectral::grid_hints(source)?;
@@ -2649,15 +2644,7 @@ fn search_and_extract_geometry(
                 .map(move |scale| (hint.angle, scale, hint.score, None))
         })
         .collect();
-    if let Some(report) = try_measured_transforms(
-        source,
-        actual_width,
-        actual_height,
-        key_source,
-        &hints,
-        on_progress,
-        progress_current,
-    )? {
+    if let Some(report) = try_measured_transforms(search, &hints, "spectral-hint")? {
         return Ok(Some(report));
     }
     // 默认编码没有实验导频，先验证现有块周期，避免天然纹理偶合实验模板时延误历史图片。
@@ -2667,15 +2654,7 @@ fn search_and_extract_geometry(
         .into_iter()
         .map(|hint| (hint.angle, hint.scale, hint.score, hint.offset))
         .collect();
-    if let Some(report) = try_measured_transforms(
-        source,
-        actual_width,
-        actual_height,
-        key_source,
-        &pilot_hints,
-        on_progress,
-        progress_current,
-    )? {
+    if let Some(report) = try_measured_transforms(search, &pilot_hints, "pilot-hint")? {
         return Ok(Some(report));
     }
     // 无可靠几何先验时，大范围盲搜留给用户明确选择的深入恢复，避免普通失败图片耗尽默认预算。
@@ -2686,61 +2665,42 @@ fn search_and_extract_geometry(
 
     // 身份即便是“强导频但正文损坏”，旋转图仍可能在未校正网格上扫到假强导频；±180° 梯子必须继续跑。
     // Even when identity saw a strong pilot with a damaged body, a rotated image can still score a false pilot on the uncorrected grid; the ±180° ladder must still run.
-    if let Some(report) = search_narrowed_rotation(
-        source,
-        actual_width,
-        actual_height,
-        key_source,
-        has_rotation_padding,
-        &mut attempted,
-        &mut credential_error,
-        on_progress,
-        progress_current,
-    )? {
+    if let Some(report) = search_narrowed_rotation(search, has_rotation_padding)? {
         return Ok(Some(report));
     }
 
-    let same_canvas_header = canvas_matches_public_header(source);
-    if !has_rotation_padding && (!prefer_identity_damage || same_canvas_header) {
+    if !has_rotation_padding && (!prefer_identity_damage || canvas_matches_public_header(source)?) {
         // 同画布中心放大常把身份判成正文损坏；画布尺寸仍与公开头一致时必须继续跑缩放层。
         // Same-canvas center zoom often leaves identity as PayloadCorrupted; scale layers still run when the canvas matches the public header.
-        let report = search_scale_geometry_layers(
-            source,
-            actual_width,
-            actual_height,
-            key_source,
-            &mut attempted,
-            &mut credential_error,
-            on_progress,
-            progress_current,
-        )?;
+        let report = search_scale_geometry_layers(search)?;
         if let Some(report) = report {
             return Ok(Some(report));
         }
     }
 
-    // 几何候选中的认证失败要延后到所有高分候选都验证完再返回，因为“头已对齐但正文仍略失配”和“凭据错误”都会表现为 AEAD 认证失败。
-    // Authentication failures from geometry candidates are deferred until all high-scoring candidates are checked because both a header-aligned-but-body-misaligned transform and a wrong credential surface as AEAD authentication failure.
-    if let Some(error) = credential_error {
-        return Err(error);
-    }
     Ok(None)
 }
 
+// 每条提示最多检查四种直角方向、两种镜像状态和七个亚像素偏移。低相关的无头候选提前结束偏移搜索。
+// Each hint permits four quarter turns, two mirror states and seven subpixel offsets. Weak header evidence stops an offset sweep early.
 fn try_measured_transforms(
-    source: &RgbaImage,
-    actual_width: u32,
-    actual_height: u32,
-    key_source: &KeySource,
+    search: &mut GeometrySearchContext<'_, '_>,
     hints: &[(f32, f32, f32, Option<(f32, f32)>)],
-    on_progress: &mut Option<&mut dyn FnMut(GeometrySearchProgress) -> Result<()>>,
-    progress_current: &mut usize,
+    stage: &'static str,
 ) -> Result<Option<ExtractReport>> {
-    let reflected = imageops::flip_horizontal(source);
+    let source = search.source;
+    if hints.is_empty() {
+        return Ok(None);
+    }
+    let mut reflected = None;
     for &(measured_angle, scale, score, measured_origin) in hints.iter().take(8) {
         for quarter in [0.0, 180.0, 90.0, -90.0] {
             for mirrored in [false, true] {
-                let source = if mirrored { &reflected } else { source };
+                let source: &RgbaImage = if mirrored {
+                    reflected.get_or_insert_with(|| imageops::flip_horizontal(source))
+                } else {
+                    source
+                };
                 let angle = wrap_rotation_degrees(if mirrored {
                     -(measured_angle + quarter)
                 } else {
@@ -2763,9 +2723,7 @@ fn try_measured_transforms(
                     (0.0, -0.5),
                     (-0.5, -0.5),
                 ] {
-                    if std::env::var_os("PWC_GEOMETRY_DIAGNOSTICS").is_some() {
-                        eprintln!("verify geometry angle={angle} scale={scale} offset={dx},{dy} mirrored={mirrored}");
-                    }
+                    tracing::debug!(angle, scale, dx, dy, mirrored, "Verifying geometry");
                     let Some(transform) = sync::AffineTransform::registered(
                         source.width(),
                         source.height(),
@@ -2781,13 +2739,13 @@ fn try_measured_transforms(
                     } else {
                         transform
                     };
-                    *progress_current += 1;
-                    if let Some(callback) = on_progress.as_deref_mut() {
+                    search.progress_current += 1;
+                    if let Some(callback) = search.on_progress.as_deref_mut() {
                         callback(GeometrySearchProgress::scoring(
-                            *progress_current,
+                            search.progress_current,
                             angle,
                             scale,
-                            "rotation-padding-hint",
+                            stage,
                             1,
                             true,
                         ))?;
@@ -2812,16 +2770,17 @@ fn try_measured_transforms(
                     let mut evidence = 0.0;
                     match extract_registered_image_with_evidence(
                         &DynamicImage::ImageRgba8(corrected),
-                        actual_width,
-                        actual_height,
-                        key_source,
+                        search.source.width(),
+                        search.source.height(),
+                        search.key_source,
                         registration,
                         &mut evidence,
                     ) {
                         Ok(report) => return Ok(Some(report)),
-                        Err(error @ CoreError::Cancelled)
-                        | Err(error @ CoreError::RecoveryTimeout)
-                        | Err(error @ CoreError::SaltMismatch) => return Err(error),
+                        Err(error @ (CoreError::Cancelled | CoreError::RecoveryTimeout)) => return Err(error),
+                        Err(error @ (CoreError::SaltMismatch | CoreError::DecryptionFailed)) => {
+                            search.credential_error.get_or_insert(error);
+                        }
                         Err(CoreError::HeaderNotFound)
                             if evidence < HEADER_DAMAGE_EVIDENCE_MIN_SCORE =>
                         {
@@ -2836,35 +2795,21 @@ fn try_measured_transforms(
     Ok(None)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn try_geometry_candidates(
-    source: &RgbaImage,
-    actual_width: u32,
-    actual_height: u32,
-    key_source: &KeySource,
+    search: &mut GeometrySearchContext<'_, '_>,
     candidates: &[GeometryCandidate],
-    attempted: &mut Vec<GeometryCandidate>,
-    credential_error: &mut Option<CoreError>,
-    _stage: &'static str,
-    on_progress: &mut Option<&mut dyn FnMut(GeometrySearchProgress) -> Result<()>>,
-    _progress_current: &mut usize,
 ) -> Result<Option<ExtractReport>> {
+    let source = search.source;
     // 去重和已尝试过滤必须在限额之前执行，否则重复种子会挤掉真正收敛的角度。
     // Deduplication and attempted filtering precede the limit, or repeated seeds crowd out genuinely refined angles.
-    let mut unique = Vec::new();
-    for candidate in candidates.iter().copied() {
-        if candidate.score > 0.0
-            && !contains_geometry_parameter(
-                attempted,
-                candidate.rotation_degrees,
-                candidate.scale,
-                candidate.layout,
-            )
-        {
-            extend_unique_geometry_candidates(&mut unique, [candidate]);
-        }
-    }
+    let mut unique: Vec<_> = candidates.iter().copied().filter(|candidate| candidate.score > 0.0).collect();
     unique.sort_by(compare_geometry_candidates);
+    let mut seen = search.attempted.clone();
+    unique.retain(|candidate| seen.insert(geometry_parameter_key(
+        candidate.rotation_degrees, candidate.scale, candidate.layout,
+    )));
+    // 每轮仅物化前四个未试候选，得分至少为本轮最高分的 60%，绝对下限为 0.004。
+    // Materialize up to four untried candidates per round. Require at least 60% of the top score and an absolute minimum of 0.004.
     let threshold = unique
         .first()
         .map_or(1.0, |best| (best.score * 0.6).max(0.004));
@@ -2874,9 +2819,12 @@ fn try_geometry_candidates(
         .take(4)
         .collect();
     let verify_total = verify_jobs.len();
+    let stop = recovery::stop_token();
     for (verify_index, candidate) in verify_jobs.into_iter().enumerate() {
-        recovery::checkpoint()?;
-        attempted.push(candidate);
+        stop.checkpoint()?;
+        search.attempted.insert(geometry_parameter_key(
+            candidate.rotation_degrees, candidate.scale, candidate.layout,
+        ));
         let transform = affine_for_geometry(
             source,
             candidate.rotation_degrees,
@@ -2887,7 +2835,7 @@ fn try_geometry_candidates(
             continue;
         };
         let verify_current = verify_index + 1;
-        if let Some(callback) = on_progress.as_deref_mut() {
+        if let Some(callback) = search.on_progress.as_deref_mut() {
             callback(GeometrySearchProgress::verify(
                 verify_current,
                 verify_total,
@@ -2900,13 +2848,14 @@ fn try_geometry_candidates(
         let output_height = transform.output_height().max(1);
         let scanned_rows = Cell::new(0_u32);
         let mut checkpoint = || -> Result<()> {
+            stop.checkpoint()?;
             let y = scanned_rows.get();
             scanned_rows.set(y.saturating_add(64));
             let sub_progress = (y as f32 / output_height as f32).clamp(0.0, 0.99);
             // 大约每 256 行发一次可见进度，是为了让大图双线性插值不再把界面冻在评分上限；其余 64 行检查点只负责取消。
             // Visible progress about every 256 rows keeps large bilinear warps from freezing the UI at the scoring cap; the other 64-row checkpoints exist only for cancellation.
             let should_emit = y == 0 || y % 256 == 0;
-            if let Some(callback) = on_progress.as_deref_mut() {
+            if let Some(callback) = search.on_progress.as_deref_mut() {
                 callback(GeometrySearchProgress::verify(
                     verify_current,
                     verify_total,
@@ -2920,6 +2869,8 @@ fn try_geometry_candidates(
             // Pin the checkpoint to the core error type because it flows through both the callback and outer question-mark propagation, which otherwise leaves multiple valid From paths for inference.
             Ok(())
         };
+        // 单位尺度的直角或半周旋转可直接置换整数像素，避免双线性插值衰减 QIM 系数差。
+        // At unit scale, quarter and half turns permute pixels exactly and avoid attenuating QIM differences through interpolation.
         let transformed_rgba = if candidate.layout == GeometryLayout::Standard
             && (candidate.scale - 1.0).abs() < 0.0005
             && ((candidate.rotation_degrees.abs() - 90.0).abs() < 0.001
@@ -2960,7 +2911,7 @@ fn try_geometry_candidates(
             shear_x: 0.0,
             mirrored: false,
         };
-        if let Some(callback) = on_progress.as_deref_mut() {
+        if let Some(callback) = search.on_progress.as_deref_mut() {
             // 插值完成后把头扫描标成该校正图的最后一段，避免大图 CRC 扫描期间进度条再次冻住。
             // After interpolation, the header scan is marked as the last slice of this corrected image so a large CRC scan cannot freeze the bar again.
             callback(GeometrySearchProgress::verify(
@@ -2972,42 +2923,17 @@ fn try_geometry_candidates(
                 1.0,
             ))?;
         }
-        let extraction = if let Some(trimmed) = trimmed_transformed {
-            // 逆旋转后角落三角区通常会变成完整的纯色外带；先裁掉这些外带可恢复八像素块相位，而保留未裁切回退可兼容本身就具有纯色边缘的正常照片。
-            // Corner triangles commonly become complete solid outer bands after inverse rotation; removing those bands first restores the eight-pixel block phase, while the untrimmed fallback preserves compatibility with ordinary photos that naturally have solid edges.
-            extract_registered_image(
-                &DynamicImage::ImageRgba8(trimmed),
-                actual_width,
-                actual_height,
-                key_source,
-                registration,
-            )
-            .or_else(|_| {
-                extract_registered_image(
-                    &transformed,
-                    actual_width,
-                    actual_height,
-                    key_source,
-                    registration,
-                )
-            })
-        } else {
-            extract_registered_image(
-                &transformed,
-                actual_width,
-                actual_height,
-                key_source,
-                registration,
-            )
-        };
-        match extraction {
-            Ok(report) => return Ok(Some(report)),
-            Err(error @ CoreError::SaltMismatch) | Err(error @ CoreError::DecryptionFailed) => {
-                if credential_error.is_none() {
-                    *credential_error = Some(error);
+        // 裁掉边缘后先尝试恢复，再检查完整画布。两次尝试共享凭据错误和取消状态。
+        // Try the trimmed image before the full canvas, preserving credential errors and cancellation across attempts.
+        for image in trimmed_transformed.map(DynamicImage::ImageRgba8).iter().chain([&transformed]) {
+            match extract_registered_image(image, source.width(), source.height(), search.key_source, registration) {
+                Ok(report) => return Ok(Some(report)),
+                Err(error @ (CoreError::Cancelled | CoreError::RecoveryTimeout)) => return Err(error),
+                Err(error @ (CoreError::SaltMismatch | CoreError::DecryptionFailed)) => {
+                    search.credential_error.get_or_insert(error);
                 }
+                Err(_) => {}
             }
-            Err(_) => {}
         }
     }
     Ok(None)
@@ -3029,7 +2955,11 @@ where
         source,
         parameters
             .into_iter()
-            .map(|(rotation_degrees, scale)| (rotation_degrees, scale, GeometryLayout::Standard)),
+            .flat_map(|(angle, scale)| {
+                let zoom = (angle == 0.0 && scale < 1.0)
+                    .then_some((angle, scale, GeometryLayout::CenterZoom));
+                std::iter::once((angle, scale, GeometryLayout::Standard)).chain(zoom)
+            }),
         pixel_phase_step,
         sample_budget,
         stage,
@@ -3038,88 +2968,8 @@ where
     )
 }
 
-#[allow(dead_code)]
-fn score_expanded_rotation_parameters<I>(
-    source: &RgbaImage,
-    angles: I,
-    pixel_phase_step: u32,
-    sample_budget: usize,
-    stage: &'static str,
-    on_progress: &mut Option<&mut dyn FnMut(GeometrySearchProgress) -> Result<()>>,
-    progress_current: &mut usize,
-) -> Result<Vec<GeometryCandidate>>
-where
-    I: IntoIterator<Item = f32>,
-{
-    score_geometry_layout_parameters(
-        source,
-        angles
-            .into_iter()
-            .map(|angle| (angle, 1.0, GeometryLayout::ExpandedCanvas)),
-        pixel_phase_step,
-        sample_budget,
-        stage,
-        on_progress,
-        progress_current,
-    )
-}
-
-#[allow(dead_code)]
-fn score_fixed_canvas_rotation_parameters<I>(
-    source: &RgbaImage,
-    angles: I,
-    pixel_phase_step: u32,
-    sample_budget: usize,
-    stage: &'static str,
-    on_progress: &mut Option<&mut dyn FnMut(GeometrySearchProgress) -> Result<()>>,
-    progress_current: &mut usize,
-) -> Result<Vec<GeometryCandidate>>
-where
-    I: IntoIterator<Item = f32>,
-{
-    score_geometry_layout_parameters(
-        source,
-        angles.into_iter().flat_map(|angle| {
-            fixed_canvas_correction_scales(source.width(), source.height(), angle)
-                .into_iter()
-                .map(move |scale| (angle, scale, GeometryLayout::FixedCanvasFit))
-        }),
-        pixel_phase_step,
-        sample_budget,
-        stage,
-        on_progress,
-        progress_current,
-    )
-}
-
-#[allow(dead_code)]
-fn score_tight_rotation_parameters<I>(
-    source: &RgbaImage,
-    angles: I,
-    pixel_phase_step: u32,
-    sample_budget: usize,
-    stage: &'static str,
-    on_progress: &mut Option<&mut dyn FnMut(GeometrySearchProgress) -> Result<()>>,
-    progress_current: &mut usize,
-) -> Result<Vec<GeometryCandidate>>
-where
-    I: IntoIterator<Item = f32>,
-{
-    score_geometry_layout_parameters(
-        source,
-        angles.into_iter().flat_map(|angle| {
-            tight_bounds_correction_scales()
-                .into_iter()
-                .map(move |scale| (angle, scale, GeometryLayout::TightBounds))
-        }),
-        pixel_phase_step,
-        sample_budget,
-        stage,
-        on_progress,
-        progress_current,
-    )
-}
-
+// 派发工作线程前排除越界参数、恒等变换和重复布局，并检查最短边与物化像素上限。
+// Before dispatch, discard out-of-range, identity and duplicate transforms and check output sides and the materialization limit.
 fn score_geometry_layout_parameters<I>(
     source: &RgbaImage,
     parameters: I,
@@ -3132,16 +2982,16 @@ fn score_geometry_layout_parameters<I>(
 where
     I: IntoIterator<Item = (f32, f32, GeometryLayout)>,
 {
-    let mut seen = Vec::new();
+    let mut seen = HashSet::new();
     let mut work = Vec::new();
     for (rotation_degrees, scale, layout) in parameters {
         // 候选中的 scale 表示内容本身需要恢复的比例，而画布尺寸由布局模型单独决定；这样才能覆盖编辑器在自动适配画布后又附加少量缩放的情况。
         // Candidate scale represents the content scale to restore while the layout model decides canvas dimensions separately, covering editors that add a slight zoom after automatic canvas fitting.
 
-        if rotation_degrees.abs() > 180.0
+        if !(-180.0..=180.0).contains(&rotation_degrees)
             || !(0.25..=4.0).contains(&scale)
             || (rotation_degrees.abs() < 0.0005 && (scale - 1.0).abs() < 0.0005)
-            || contains_geometry_parameter(&seen, rotation_degrees, scale, layout)
+            || !seen.insert(geometry_parameter_key(rotation_degrees, scale, layout))
         {
             continue;
         }
@@ -3155,19 +3005,15 @@ where
         {
             continue;
         }
-        seen.push(GeometryCandidate {
-            rotation_degrees,
-            scale,
-            layout,
-            score: 0.0,
-        });
         work.push((rotation_degrees, scale, layout, transform));
     }
 
-    let workers = geometry_worker_count(work.len(), on_progress.is_some());
+    let workers = geometry_worker_count(work.len());
     let mut candidates = Vec::with_capacity(work.len());
+    let stop = recovery::stop_token();
     if workers <= 1 {
         for (rotation_degrees, scale, layout, transform) in work {
+            stop.checkpoint()?;
             *progress_current += 1;
             if let Some(callback) = on_progress.as_deref_mut() {
                 callback(GeometrySearchProgress::scoring(
@@ -3180,7 +3026,7 @@ where
                 ))?;
             }
             let score =
-                geometry_signature_score(source, &transform, pixel_phase_step, sample_budget);
+                geometry_signature_score(source, &transform, pixel_phase_step, sample_budget, &stop)?;
             candidates.push(GeometryCandidate {
                 rotation_degrees,
                 scale,
@@ -3190,13 +3036,11 @@ where
         }
     } else {
         let next = AtomicUsize::new(0);
-        let stop = AtomicBool::new(false);
         let (sender, receiver) = mpsc::channel();
-        let mut callback_error = None;
 
-        // 顶层图片的候选评分使用受限 CPU 工作线程，而视频帧路径保持单线程评分，是为了利用多核又避免与视频帧并行发生嵌套过度订阅。
-        // Top-level image candidates use a bounded CPU worker pool while video-frame paths keep sequential scoring, using multiple cores without nested oversubscription against frame-level parallelism.
-        thread::scope(|scope| {
+        // 候选数和可用 CPU 决定并行度，进度回调只在协调线程执行。
+        // Work size and available CPUs set the pool size. Only the coordinator emits progress.
+        thread::scope(|scope| -> Result<()> {
             for _ in 0..workers {
                 let sender = sender.clone();
                 let next = &next;
@@ -3204,9 +3048,6 @@ where
                 let work = &work;
                 scope.spawn(move || {
                     loop {
-                        if stop.load(AtomicOrdering::Relaxed) {
-                            break;
-                        }
                         let index = next.fetch_add(1, AtomicOrdering::Relaxed);
                         let Some((rotation_degrees, scale, layout, transform)) =
                             work.get(index).copied()
@@ -3219,14 +3060,18 @@ where
                         {
                             break;
                         }
-                        let Some(score) = geometry_signature_score_with_stop(
+                        let score = match geometry_signature_score(
                             source,
                             &transform,
                             pixel_phase_step,
                             sample_budget,
-                            Some(stop),
-                        ) else {
-                            break;
+                            stop,
+                        ) {
+                            Ok(score) => score,
+                            Err(error) => {
+                                let _ = sender.send(GeometryWorkerMessage::Failed(error));
+                                break;
+                            }
                         };
                         if sender
                             .send(GeometryWorkerMessage::Finished(GeometryCandidate {
@@ -3240,72 +3085,46 @@ where
                             break;
                         }
                     }
-                    let _ = sender.send(GeometryWorkerMessage::Done);
                 });
             }
             drop(sender);
 
-            let mut completed_workers = 0_usize;
             let mut active_parameter = (0.0_f32, 1.0_f32);
-            while completed_workers < workers {
-                let message = match receiver.recv_timeout(Duration::from_millis(60)) {
-                    Ok(message) => message,
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if callback_error.is_none() {
-                            if let Some(callback) = on_progress.as_deref_mut() {
-                                if let Err(error) = callback(GeometrySearchProgress::scoring(
-                                    *progress_current,
-                                    active_parameter.0,
-                                    active_parameter.1,
-                                    stage,
-                                    workers,
-                                    false,
-                                )) {
-                                    stop.store(true, AtomicOrdering::Relaxed);
-                                    callback_error = Some(error);
-                                }
-                            }
-                        }
+            loop {
+                // 所有线程都在评分时也要轮询取消。仅失败时停止请求，成功时后续轮次仍复用同一预算。
+                // Poll even while every worker is scoring. Only failures stop the request, as later rounds share its budget.
+                let message = receiver.recv_timeout(Duration::from_millis(60));
+                stop.checkpoint().inspect_err(|_| stop.stop())?;
+                let started = match message {
+                    Ok(GeometryWorkerMessage::Started(rotation_degrees, scale)) => {
+                        active_parameter = (rotation_degrees, scale);
+                        *progress_current += 1;
+                        true
+                    }
+                    Ok(GeometryWorkerMessage::Finished(candidate)) => {
+                        candidates.push(candidate);
                         continue;
                     }
+                    Ok(GeometryWorkerMessage::Failed(error)) => {
+                        stop.stop();
+                        return Err(error);
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => false,
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
-                match message {
-                    GeometryWorkerMessage::Started(rotation_degrees, scale) => {
-                        active_parameter = (rotation_degrees, scale);
-                        if callback_error.is_some() {
-                            continue;
-                        }
-                        *progress_current += 1;
-                        if let Some(callback) = on_progress.as_deref_mut() {
-                            if let Err(error) = callback(GeometrySearchProgress::scoring(
-                                *progress_current,
-                                rotation_degrees,
-                                scale,
-                                stage,
-                                workers,
-                                true,
-                            )) {
-                                stop.store(true, AtomicOrdering::Relaxed);
-                                callback_error = Some(error);
-                            }
-                        }
-                    }
-                    GeometryWorkerMessage::Finished(candidate) => {
-                        if callback_error.is_none() {
-                            candidates.push(candidate);
-                        }
-                    }
-                    GeometryWorkerMessage::Done => completed_workers += 1,
+                if let Some(callback) = on_progress.as_deref_mut() {
+                    callback(GeometrySearchProgress::scoring(
+                        *progress_current,
+                        active_parameter.0,
+                        active_parameter.1,
+                        stage,
+                        workers,
+                        started,
+                    )).inspect_err(|_| stop.stop())?;
                 }
             }
-            // 主线程使用短超时轮询取消状态，是为了让所有工作线程都在单个候选内计算时，取消请求仍能在几十毫秒内设置停止标志，而不是等待首个候选自然结束。
-            // The coordinator polls cancellation with a short timeout so a cancel request can set the stop flag within tens of milliseconds even while every worker is inside one candidate, instead of waiting for the first candidate to finish naturally.
-            stop.store(true, AtomicOrdering::Relaxed);
-        });
-        if let Some(error) = callback_error {
-            return Err(error);
-        }
+            Ok(())
+        })?;
     }
 
     // 保留评分结果到统一验证入口，再去重并排除已尝试项后限额；提前截断会让精化结果被旧候选挤掉。
@@ -3314,13 +3133,10 @@ where
     Ok(candidates)
 }
 
-fn geometry_worker_count(work_len: usize, parallel_allowed: bool) -> usize {
-    if work_len < 8 {
+fn geometry_worker_count(work_len: usize) -> usize {
+    if work_len < 8 || recovery::outer_parallel() {
         return 1;
     }
-    // 无进度回调时（单元测试、无界面抽取）仍用多核评分；原先把并行绑在进度回调上，会让 roundtrip 在单线程上扫完整段梯子。
-    // Score in parallel even without a progress callback (unit tests, headless extract); tying workers to the callback made roundtrips walk the whole ladder on one thread.
-    let _ = parallel_allowed;
     thread::available_parallelism()
         .map(|count| count.get().saturating_sub(1).max(1))
         .unwrap_or(1)
@@ -3333,32 +3149,18 @@ fn geometry_signature_score(
     transform: &sync::AffineTransform,
     pixel_phase_step: u32,
     sample_budget: usize,
-) -> f32 {
-    geometry_signature_score_with_stop(source, transform, pixel_phase_step, sample_budget, None)
-        .unwrap_or(0.0)
-}
-
-fn geometry_signature_score_with_stop(
-    source: &RgbaImage,
-    transform: &sync::AffineTransform,
-    pixel_phase_step: u32,
-    sample_budget: usize,
-    stop: Option<&AtomicBool>,
-) -> Option<f32> {
+    stop: &recovery::StopToken,
+) -> Result<f32> {
     let modulus = ROBUST_HEADER_BITS * 3;
     let phase_step = pixel_phase_step.clamp(1, BLOCK_SIZE);
     let mut best_score = 0.0_f32;
 
-    for qim_profile in [dwt_qim::QIM_PROFILE_PYRAMID, dwt_qim::QIM_PROFILE_LEGACY] {
-        if geometry_stop_requested(stop) {
-            return None;
-        }
-        let known = recovery_header_bits(qim_profile);
+    for qim_profile in dwt_qim::HEADER_CARRIERS {
+        stop.checkpoint()?;
+        let known = recovery_header_bits(qim_profile, stop.expected_salt);
         for pixel_phase_y in (0..BLOCK_SIZE).step_by(phase_step as usize) {
             for pixel_phase_x in (0..BLOCK_SIZE).step_by(phase_step as usize) {
-                if geometry_stop_requested(stop) {
-                    return None;
-                }
+                stop.checkpoint()?;
                 let blocks_x = transform.output_width().saturating_sub(pixel_phase_x) / BLOCK_SIZE;
                 let blocks_y = transform.output_height().saturating_sub(pixel_phase_y) / BLOCK_SIZE;
                 let block_count = blocks_x as usize * blocks_y as usize;
@@ -3367,16 +3169,18 @@ fn geometry_signature_score_with_stop(
                 }
                 let sample_count = sample_budget.min(block_count);
                 let sample_step = geometry_sample_step(block_count, sample_count);
+                // 用 17、29、37 分散不同像素相位和载波的采样起点，避免所有假设都从相同图块开始。
+                // Mix phase and carrier with 17, 29 and 37 so different hypotheses sample from different starting blocks.
                 let sample_offset = (pixel_phase_x as usize * 17
                     + pixel_phase_y as usize * 29
                     + qim_profile as usize * 37)
                     % block_count.max(1);
-                let mut signed = vec![0.0_f32; modulus];
-                let mut weights = vec![0.0_f32; modulus];
+                let mut signed = [0.0_f32; ROBUST_HEADER_BITS * 3];
+                let mut weights = [0.0_f32; ROBUST_HEADER_BITS * 3];
 
                 for sample_index in 0..sample_count {
-                    if sample_index % 32 == 0 && geometry_stop_requested(stop) {
-                        return None;
+                    if sample_index % 32 == 0 {
+                        stop.checkpoint()?;
                     }
                     let block_index = (sample_offset + sample_index * sample_step) % block_count;
                     let block_x = block_index % blocks_x as usize;
@@ -3401,8 +3205,8 @@ fn geometry_signature_score_with_stop(
                 }
 
                 for phase_delta in 0..modulus {
-                    if phase_delta % 64 == 0 && geometry_stop_requested(stop) {
-                        return None;
+                    if phase_delta % 64 == 0 {
+                        stop.checkpoint()?;
                     }
                     let mut correlation = 0.0_f32;
                     let mut squared_weight = 0.0_f32;
@@ -3417,9 +3221,11 @@ fn geometry_signature_score_with_stop(
                         let expected_sign = if expected { 1.0 } else { -1.0 };
                         let bit_weight = weight.sqrt();
                         correlation += margin * expected_sign * bit_weight;
-                        squared_weight += bit_weight * bit_weight;
+                        squared_weight += weight;
                         matched_bits += 1;
                     }
+                    // 至少匹配 16 个已知位后才估计显著性。将 (z − 2.5) / 7 限于 0 到 1，再按已知位覆盖度加权。
+                    // Require at least 16 known-bit observations. Clamp (z − 2.5) / 7 to the unit interval and weight it by bit coverage.
                     if matched_bits < 16 || squared_weight <= f32::EPSILON {
                         continue;
                     }
@@ -3434,19 +3240,13 @@ fn geometry_signature_score_with_stop(
 
     // 先按路由相位聚合同一头位的重复观测，再用覆盖度约束的相关显著性评分，是为了抑制稀疏采样在大量错误角度上产生的偶然高分，并让正确的任意小数角稳定进入后续精细搜索。
     // Aggregating repeated observations by route phase before applying a coverage-constrained correlation significance score suppresses accidental peaks across many wrong angles and keeps the correct arbitrary decimal angle in later refinement.
-    Some(best_score)
+    Ok(best_score)
 }
 
-fn geometry_stop_requested(stop: Option<&AtomicBool>) -> bool {
-    if recovery::stopped() {
-        return true;
-    }
-    stop.map(|flag| flag.load(AtomicOrdering::Relaxed))
-        .unwrap_or(false)
-}
-
+// 两轴比例相差不得超过 2.5%。跳过 1.002 与 1.40 之间的放大修正，避免把等比裁切误当作缩小。
+// Require axis ratios within 2.5%. Skip enlargement factors strictly between 1.002 and 1.40 to avoid mistaking a proportional crop for downscaling.
 fn header_guided_scale_candidates(source: &RgbaImage) -> Vec<GeometryCandidate> {
-    let (headers, _) = collect_robust_header_candidates(source, 3, false, false);
+    let (headers, _) = collect_robust_header_candidates(source, 3, false);
     // 身份检测已经证明公开头在当前图像中仍可恢复，因此这里必须保留完整像素相位扫描；只看零相位会丢失缩放或轻微裁切造成的块起点偏移，并让本可直接由原始宽高求出的缩放比例退回盲搜。
     // Identity decoding has already shown that the public header remains recoverable in the current image, so the complete pixel-phase scan must be retained here; restricting this step to zero phase loses block-origin shifts introduced by resizing or slight cropping and forces a scale that could be derived from the original dimensions back into blind search.
     let mut candidates = Vec::new();
@@ -3459,7 +3259,6 @@ fn header_guided_scale_candidates(source: &RgbaImage) -> Vec<GeometryCandidate> 
             || !(0.25..=4.0).contains(&scale)
             || (scale - 1.0).abs() < 0.002
             || (scale > 1.002 && scale < 1.40)
-            || contains_geometry_parameter(&candidates, 0.0, scale, GeometryLayout::Standard)
         {
             continue;
         }
@@ -3471,147 +3270,6 @@ fn header_guided_scale_candidates(source: &RgbaImage) -> Vec<GeometryCandidate> 
         });
     }
     candidates
-}
-
-#[allow(dead_code)]
-fn padding_hint_angle_parameters(hints: &[f32]) -> Vec<f32> {
-    let mut angles = Vec::new();
-    for hint in hints {
-        for step in -8..=8 {
-            let angle = *hint + step as f32 * 0.25;
-            if (0.05..=GEOMETRY_MAX_ANGLE_DEGREES).contains(&angle.abs()) {
-                angles.push(angle);
-            }
-        }
-    }
-    angles.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
-    angles.dedup_by(|left, right| (*left - *right).abs() < 0.01);
-    // 抗锯齿白边会让斜率估偏一两度；把提示窗从 ±0.25° 扩到 ±2°，局部精化才到得了真角，而不必立刻进入全区间盲搜。
-    // Anti-aliased white edges can bias the slope by a degree or two; widening the hint window from ±0.25° to ±2° lets local refinement reach the true angle instead of falling through to a full-range blind search.
-    angles
-}
-
-#[allow(dead_code)]
-fn padding_hint_layout_parameters(
-    source: &RgbaImage,
-    angles: Vec<f32>,
-) -> Vec<(f32, f32, GeometryLayout)> {
-    let mut parameters = Vec::new();
-    for angle in angles {
-        let mut scales = fixed_canvas_correction_scales(source.width(), source.height(), angle);
-        scales.sort_by(|left, right| {
-            (*left - 1.0)
-                .abs()
-                .partial_cmp(&(*right - 1.0).abs())
-                .unwrap_or(Ordering::Equal)
-        });
-        for scale in scales.into_iter().take(3) {
-            parameters.push((angle, scale, GeometryLayout::FixedCanvasFit));
-        }
-        for scale in [0.92_f32, 0.96, 0.97, 1.0, 1.03, 1.04, 1.08] {
-            // 保持原宽高比的导出常在扩大画布后再轻微放大内容；ExpandedCanvas 不能只试 1.0，否则“比例不变 + 小幅放大 + 白边”会对不上。
-            // Aspect-preserving exports often add a slight content zoom after canvas growth; ExpandedCanvas must try nearby scales, not only 1.0, or keep-ratio-plus-white-pad images never match.
-            parameters.push((angle, scale, GeometryLayout::ExpandedCanvas));
-        }
-        parameters.push((angle, 1.0, GeometryLayout::Standard));
-        for scale in [0.97_f32, 1.0, 1.03] {
-            parameters.push((angle, scale, GeometryLayout::TightBounds));
-        }
-    }
-    // 白边斜率已经把角度范围压缩到很小，因此在这一层同时覆盖固定画布、扩展画布和用户裁边三种常见导出方式，比在全角度范围盲目枚举布局更快也更可靠。
-    // The padding slope already narrows the angle range substantially, so covering fixed canvas, expanded canvas, and user-cropped exports together here is both faster and more reliable than blindly enumerating layouts across the full angle range.
-    parameters
-}
-
-#[allow(dead_code)]
-fn broad_angle_parameters() -> Vec<f32> {
-    let mut angles = Vec::new();
-    let steps = GEOMETRY_MAX_ANGLE_DEGREES.round() as i32;
-    for step in -steps..=steps {
-        if step != 0 {
-            angles.push(step as f32);
-        }
-    }
-    angles
-}
-
-#[allow(dead_code)]
-fn far_broad_angle_parameters() -> Vec<f32> {
-    let mut angles = Vec::new();
-    let maximum = GEOMETRY_MAX_ANGLE_DEGREES.round() as i32;
-    for magnitude in 9..=maximum {
-        angles.push(-(magnitude as f32));
-        angles.push(magnitude as f32);
-    }
-    angles
-}
-
-#[allow(dead_code)]
-fn primary_rotation_layout_parameters(
-    source: &RgbaImage,
-    angles: Vec<f32>,
-    has_rotation_padding: bool,
-) -> Vec<(f32, f32, GeometryLayout)> {
-    let mut parameters = Vec::new();
-    for angle in angles {
-        if has_rotation_padding {
-            let scales = fixed_canvas_correction_scales(source.width(), source.height(), angle);
-            // 轻微放大和部分放大在日常图片编辑中最常见，因此优先使用最接近 1 倍的两档理论比例，完整铺满与完整适配留给回退层。
-            // Slight and partial enlargement are the common everyday editor behaviors, so the two theoretical scales nearest one are prioritized while full fill and full fit remain in the fallback layer.
-            for scale in scales
-                .iter()
-                .copied()
-                .filter(|scale| *scale < 1.001)
-                .rev()
-                .take(2)
-            {
-                parameters.push((angle, scale, GeometryLayout::FixedCanvasFit));
-            }
-        } else {
-            // 用户裁掉白边后的 AABB 仍含编辑器 3% 缩放；只试 0.96/1.0/1.04 会得到 632 而不是 640，头扫描永远对不齐块周期。
-            // After the user crops white padding, the AABB still carries the editor's 3% zoom; trying only 0.96/1.0/1.04 yields 632 instead of 640 and the header never aligns to the block period.
-            for scale in tight_bounds_correction_scales() {
-                parameters.push((angle, scale, GeometryLayout::TightBounds));
-            }
-            // 无白边铺满裁切仍是原画布尺寸；主层若不搜 FixedCanvasFit，7° 覆盖缩放会在 TightBounds 噪声上止损，9°–20° 远层也同样丢。
-            // Fill-crop without white borders keeps the original canvas; omitting FixedCanvasFit from the primary layer lets a 7° cover zoom die on TightBounds noise, and the 9°–20° far layer misses it too.
-            for scale in fixed_canvas_correction_scales(source.width(), source.height(), angle) {
-                parameters.push((angle, scale, GeometryLayout::FixedCanvasFit));
-            }
-        }
-        parameters.push((angle, 1.0, GeometryLayout::Standard));
-    }
-    parameters
-}
-
-#[allow(dead_code)]
-fn secondary_rotation_layout_parameters(
-    source: &RgbaImage,
-    angles: Vec<f32>,
-    has_rotation_padding: bool,
-) -> Vec<(f32, f32, GeometryLayout)> {
-    let mut parameters = Vec::new();
-    for angle in angles {
-        if has_rotation_padding {
-            // 有补边时回退层也要覆盖 0.90–1.12，否则裁边后的 3% 内容缩放只会在 0.96/1.04 两档上得到错误输出尺寸。
-            // The padded fallback still covers 0.90–1.12, otherwise a 3% content zoom after cropping only hits 0.96/1.04 and restores the wrong output size.
-            for scale in tight_bounds_correction_scales() {
-                parameters.push((angle, scale, GeometryLayout::TightBounds));
-            }
-            parameters.push((angle, 1.0, GeometryLayout::ExpandedCanvas));
-            for scale in fixed_canvas_correction_scales(source.width(), source.height(), angle) {
-                if scale < 0.90 || scale > 1.001 {
-                    parameters.push((angle, scale, GeometryLayout::FixedCanvasFit));
-                }
-            }
-        } else {
-            for scale in fixed_canvas_correction_scales(source.width(), source.height(), angle) {
-                parameters.push((angle, scale, GeometryLayout::FixedCanvasFit));
-            }
-            parameters.push((angle, 1.0, GeometryLayout::ExpandedCanvas));
-        }
-    }
-    parameters
 }
 
 fn rotation_canvas_growth(width: u32, height: u32, angle: f32) -> f32 {
@@ -3627,36 +3285,8 @@ fn rotation_canvas_growth(width: u32, height: u32, angle: f32) -> f32 {
     width_growth.max(height_growth).max(1.0).clamp(1.0, 4.0)
 }
 
-fn tight_bounds_correction_scales() -> [f32; 8] {
-    // 用户或抗锯齿裁边后的包围盒还会带上编辑器的小幅缩放，因此覆盖约 0.90–1.12，而不是只试正负百分之六。
-    // User or anti-aliased crops still carry the editor's slight content zoom, so the recovered range covers about 0.90–1.12 rather than only plus-or-minus six percent.
-    [0.90, 0.94, 0.97, 1.0, 1.03, 1.06, 1.09, 1.12]
-}
-
-fn fixed_canvas_correction_scales(width: u32, height: u32, angle: f32) -> Vec<f32> {
-    let growth = rotation_canvas_growth(width, height, angle);
-    let inverse_growth = 1.0 / growth;
-    let partial_zoom = inverse_growth.sqrt();
-    let slight_zoom = partial_zoom.sqrt();
-    let mut scales = vec![
-        inverse_growth,
-        inverse_growth / 1.03,
-        inverse_growth / 1.05,
-        partial_zoom,
-        slight_zoom,
-        0.97,
-        growth,
-        growth * 1.03,
-        growth * 1.05,
-    ];
-    scales.retain(|scale| (0.25..=4.0).contains(scale));
-    scales.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
-    scales.dedup_by(|left, right| (*left - *right).abs() < 0.0005);
-    // 铺满裁切要按覆盖系数的倒数恢复块周期，缩小适配才用 growth 本身；只保留放大方向会对不齐无白边的 7° 导出。
-    // Fill-crop restores the block period with the reciprocal of the cover factor, while shrink-to-fit uses growth itself; keeping only the enlarge direction misses a 7° no-pad export.
-    scales
-}
-
+// 从 0.25 起以 1.04 倍递增，最高不超过 4.0。略去与 1.0 相差不足 0.005 的已试方向。
+// Start at 0.25 and multiply by 1.04 up to 4.0. Skip values within 0.005 of the previously tested unit scale.
 fn coarse_scale_parameters() -> Vec<f32> {
     let mut scales = Vec::new();
     let mut scale = 0.25_f32;
@@ -3666,11 +3296,13 @@ fn coarse_scale_parameters() -> Vec<f32> {
         }
         scale *= 1.04;
     }
-    scales.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
+    scales.sort_by(f32::total_cmp);
     scales.dedup_by(|left, right| (*left - *right).abs() < 0.0005);
     scales
 }
 
+// 步长与总块数互质，按模循环时会先覆盖整张网格再重复。
+// A stride coprime to the block count visits the entire grid before the modular walk repeats.
 fn geometry_sample_step(block_count: usize, sample_count: usize) -> usize {
     if block_count <= 1 || sample_count >= block_count {
         return 1;
@@ -3682,31 +3314,21 @@ fn geometry_sample_step(block_count: usize, sample_count: usize) -> usize {
     step
 }
 
+// 得分降序，同分取 |角度| + 20 × |倍率 − 1| 较小者，优先选择改动更小的几何解释。
+// Sort by descending score. On ties, prefer the smaller distortion cost |angle| + 20 × |scale − 1|.
 fn compare_geometry_candidates(left: &GeometryCandidate, right: &GeometryCandidate) -> Ordering {
-    right
-        .score
-        .partial_cmp(&left.score)
-        .unwrap_or(Ordering::Equal)
+    right.score.total_cmp(&left.score)
         .then_with(|| {
             let left_cost = left.rotation_degrees.abs() + (left.scale - 1.0).abs() * 20.0;
             let right_cost = right.rotation_degrees.abs() + (right.scale - 1.0).abs() * 20.0;
-            left_cost
-                .partial_cmp(&right_cost)
-                .unwrap_or(Ordering::Equal)
+            left_cost.total_cmp(&right_cost)
         })
 }
 
-fn contains_geometry_parameter(
-    candidates: &[GeometryCandidate],
-    rotation_degrees: f32,
-    scale: f32,
-    layout: GeometryLayout,
-) -> bool {
-    candidates.iter().any(|candidate| {
-        candidate.layout == layout
-            && (candidate.rotation_degrees - rotation_degrees).abs() < 0.0005
-            && (candidate.scale - scale).abs() < 0.00005
-    })
+// 按布局、0.0005° 角度和 0.00005 倍率分桶，使评分与完整验证采用同一去重精度。
+// Bucket each layout at 0.0005° and 0.00005 scale resolution so scoring and verification deduplicate consistently.
+fn geometry_parameter_key(angle: f32, scale: f32, layout: GeometryLayout) -> (GeometryLayout, i32, i32) {
+    (layout, (angle * 2_000.0).round() as i32, (scale * 20_000.0).round() as i32)
 }
 
 fn nearby_pixel_aligned_scales(width: u32, height: u32, scale: f32) -> Vec<f32> {
@@ -3722,7 +3344,7 @@ fn nearby_pixel_aligned_scales(width: u32, height: u32, scale: f32) -> Vec<f32> 
         scales.push(output_height / height);
     }
     scales.retain(|value| (0.25..=4.0).contains(value));
-    scales.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
+    scales.sort_by(f32::total_cmp);
     scales.dedup_by(|left, right| (*left - *right).abs() < 0.00005);
     // 粗网格上的 1.5187 会物化成 639 像素，而水印头写在 640×480；吸附到邻近整像素输出才能让 640/421 进入完整解码。
     // A coarse 1.5187 materializes as 639 pixels while the header lives on 640×480; snapping to nearby integer output sizes lets 640/421 enter a full decode.
@@ -3757,7 +3379,7 @@ fn period_aligned_scales(width: u32, height: u32, scale: f32) -> Vec<f32> {
             }
         }
     }
-    scales.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
+    scales.sort_by(f32::total_cmp);
     scales.dedup_by(|left, right| (*left - *right).abs() < 0.00005);
     // 1.5× 物化成 632 宽，向上取整到 16 像素头步长才是 640；只吸附 ±2 像素永远到不了原始块周期。
     // A 1.5× restore materializes at width 632; rounding up to the 16-pixel header step is 640, which a ±2-pixel snap never reaches.
@@ -3772,28 +3394,9 @@ where
     for scale in scales {
         aligned.extend(period_aligned_scales(width, height, scale));
     }
-    aligned.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
+    aligned.sort_by(f32::total_cmp);
     aligned.dedup_by(|left, right| (*left - *right).abs() < 0.00005);
     aligned
-}
-
-fn extend_unique_geometry_candidates<I>(target: &mut Vec<GeometryCandidate>, candidates: I)
-where
-    I: IntoIterator<Item = GeometryCandidate>,
-{
-    for candidate in candidates {
-        if let Some(existing) = target.iter_mut().find(|existing| {
-            existing.layout == candidate.layout
-                && (existing.rotation_degrees - candidate.rotation_degrees).abs() < 0.0005
-                && (existing.scale - candidate.scale).abs() < 0.00005
-        }) {
-            if candidate.score > existing.score {
-                *existing = candidate;
-            }
-        } else {
-            target.push(candidate);
-        }
-    }
 }
 
 fn center_window_origin_candidates(
@@ -3833,6 +3436,8 @@ fn center_window_origin_candidates(
     origins
 }
 
+// 先保留满足相位的居中裁切猜测。每行从第一个同余解起步进 960 块，优先非负原点，再按曼哈顿距离排序。
+// Keep phase-compatible center crops first. Step by 960 blocks from each row’s first solution, ranking nonnegative origins before padded ones and then by Manhattan distance.
 fn origin_candidates(
     header: &RobustHeader,
     candidate: &HeaderCandidate,
@@ -3859,14 +3464,12 @@ fn origin_candidates(
     origins.retain(|origin| robust_phase(origin.block_x, origin.block_y) == candidate.phase_delta);
     let mut matched = Vec::new();
     for block_y in -ORIGIN_MARGIN_BLOCKS..=max_y {
-        for block_x in -ORIGIN_MARGIN_BLOCKS..=max_x {
-            let delta = (HEADER_PHASE_MULTIPLIER_X as i32 * block_x
-                + HEADER_PHASE_MULTIPLIER_Y as i32 * block_y)
-                .rem_euclid(modulus) as usize;
-            if delta == candidate.phase_delta
-                && !origins
-                    .iter()
-                    .any(|origin| origin.block_x == block_x && origin.block_y == block_y)
+        let first_x = (candidate.phase_delta as i32 - HEADER_PHASE_MULTIPLIER_Y as i32 * block_y
+            + ORIGIN_MARGIN_BLOCKS).rem_euclid(modulus) - ORIGIN_MARGIN_BLOCKS;
+        for block_x in (first_x..=max_x).step_by(modulus as usize) {
+            if !origins
+                .iter()
+                .any(|origin| origin.block_x == block_x && origin.block_y == block_y)
             {
                 matched.push(OriginCandidate { block_x, block_y });
             }
@@ -3884,8 +3487,10 @@ fn origin_candidates(
     origins
 }
 
+// 在还原画布上比较整图 dHash 和 4×4 分区，保留实际输入尺寸以识别裁剪、缩放和其他配准变化。
+// Compare the global dHash and 4×4 partitions on the restored canvas. Retain input dimensions to detect cropping, resizing and other registration changes.
 fn finalize_report(
-    decoded: RobustDecoded,
+    decoded: RobustDecoded<'_>,
     actual_width: u32,
     actual_height: u32,
 ) -> Result<ExtractReport> {
@@ -3925,15 +3530,17 @@ fn normalize_to_original_canvas(
     original_height: u32,
     translation_x: i32,
     translation_y: i32,
-) -> DynamicImage {
+) -> Result<Cow<'_, DynamicImage>> {
+    validate_decode_pixel_count(original_width, original_height)?;
     if image.width() == original_width
         && image.height() == original_height
         && translation_x == 0
         && translation_y == 0
     {
-        return image.clone();
+        return Ok(Cow::Borrowed(image));
     }
-    let source = image.to_rgba8();
+    let source = image.as_rgba8().map(Cow::Borrowed)
+        .unwrap_or_else(|| Cow::Owned(image.to_rgba8()));
     let mut canvas = RgbaImage::from_pixel(original_width, original_height, Rgba([0, 0, 0, 255]));
     for source_y in 0..source.height() {
         for source_x in 0..source.width() {
@@ -3954,17 +3561,20 @@ fn normalize_to_original_canvas(
     }
     // 将裁剪后的可见区域放回原始坐标画布，是为了让感知哈希把缺失区域计为修改，而不是因尺寸变化比较两个不同坐标系。
     // Placing the visible cropped region back on the original coordinate canvas makes perceptual hashing count missing areas as edits instead of comparing different coordinate systems.
-    DynamicImage::ImageRgba8(canvas)
+    Ok(Cow::Owned(DynamicImage::ImageRgba8(canvas)))
 }
 
+// 旧版 PWW1 只读路径在固定的 8×8 DCT 网格上恢复正文，认证后沿用统一的指纹报告。
+// The read-only PWW1 path recovers a payload on the fixed 8×8 DCT grid and shares fingerprint reporting after authentication.
 fn extract_legacy(
     image: &DynamicImage,
     actual_width: u32,
     actual_height: u32,
-    key_source: &KeySource,
+    key_source: &DecodeKeys<'_>,
     registration: SyncRegistration,
 ) -> Result<ExtractReport> {
-    let rgba = image.to_rgba8();
+    let rgba = image.as_rgba8().map(Cow::Borrowed)
+        .unwrap_or_else(|| Cow::Owned(image.to_rgba8()));
     let header = collect_legacy_header(&rgba)?;
     let bit_len = bch::encoded_bit_len(header.body_len as usize);
     if bit_len > count_legacy_body_blocks(rgba.width(), rgba.height()) {
@@ -3972,37 +3582,19 @@ fn extract_legacy(
     }
     let body_bits = collect_legacy_body_bits(&rgba, bit_len, header.route_step, &header.salt)?;
     let decoded = bch::decode_bits(&body_bits, header.body_len as usize)
-        .ok_or(CoreError::PayloadCorrupted)?;
+        .ok_or_else(|| recovery::checkpoint().err().unwrap_or(CoreError::PayloadCorrupted))?;
     let key = resolve_key(key_source, &header.salt)?;
     let payload = open_encrypted_body(&decoded.bytes, &key)?;
-    let current_fingerprint = difference_hash(image);
-    let fingerprint_distance = hamming_distance(payload.fingerprint()?, current_fingerprint);
-    let tamper_regions = compare_partitions(
-        &payload.partition_fingerprints,
-        &partition_fingerprints(image),
-    );
-    let geometry_changed = payload.width != image.width()
-        || payload.height != image.height()
-        || !registration.is_identity();
-    let integrity = classify_integrity(
-        fingerprint_distance,
-        geometry_changed,
-        &tamper_regions,
-        payload.temporal.is_some(),
-    );
-    Ok(ExtractReport {
-        text: payload.text,
-        integrity,
-        fingerprint_distance,
-        corrected_codewords: decoded.corrected_codewords,
-        original_width: payload.width,
-        original_height: payload.height,
-        current_width: actual_width,
-        current_height: actual_height,
-        tamper_regions,
-        sync_registration: registration,
-        temporal: payload.temporal,
-    })
+    finalize_report(
+        RobustDecoded {
+            payload,
+            corrected_codewords: decoded.corrected_codewords,
+            registration,
+            normalized: Cow::Borrowed(image),
+        },
+        actual_width,
+        actual_height,
+    )
 }
 
 fn collect_legacy_header(image: &RgbaImage) -> Result<LegacyHeader> {
@@ -4033,6 +3625,8 @@ fn collect_legacy_header(image: &RgbaImage) -> Result<LegacyHeader> {
     LegacyHeader::from_bytes(&bits_to_bytes(&bits))
 }
 
+// 顺序枚举非头、非同步块，按头中的步长和盐偏移循环分配给正文位。
+// Visit non-header, non-sync blocks in order. Cycle through payload bits using the stored stride and salt offset.
 fn collect_legacy_body_bits(
     image: &RgbaImage,
     bit_len: usize,
@@ -4082,6 +3676,8 @@ fn count_legacy_body_blocks(width: u32, height: u32) -> usize {
     count
 }
 
+// PWW1 每五个相位取一个头块，头位编号另由 17x + 29y 决定。
+// PWW1 reserves one phase in five for headers and uses 17x + 29y to choose the header bit.
 fn legacy_is_header_block(bx: u32, by: u32) -> bool {
     (bx + by * 3) % LEGACY_HEADER_MODULUS == 0
 }
@@ -4090,6 +3686,8 @@ fn legacy_header_index(bx: u32, by: u32) -> usize {
     (bx as usize * 17 + by as usize * 29) % LEGACY_HEADER_BITS
 }
 
+// 四角、四边中点与中心共九个锚点。各锚点周围的 3×3 块不参与头或正文投票。
+// Exclude the 3×3 blocks around nine anchors at the corners, edge midpoints and center from both votes.
 fn legacy_is_sync_block(bx: u32, by: u32, blocks_x: u32, blocks_y: u32) -> bool {
     let left = 4_u32.min(blocks_x.saturating_sub(1));
     let top = 4_u32.min(blocks_y.saturating_sub(1));
@@ -4113,6 +3711,8 @@ fn legacy_is_sync_block(bx: u32, by: u32, blocks_x: u32, blocks_y: u32) -> bool 
         .any(|(cx, cy)| (bx as i32 - *cx as i32).abs() <= 1 && (by as i32 - *cy as i32).abs() <= 1)
 }
 
+// PWW2 相位为 (x + 31y) mod 960。用欧几里得余数让负的补边原点也落在同一周期。
+// PWW2 uses (x + 31y) mod 960. Euclidean remainders place negative padding origins in the same cycle.
 fn robust_phase(block_x: i32, block_y: i32) -> usize {
     let modulus = (ROBUST_HEADER_BITS * 3) as i32;
     (HEADER_PHASE_MULTIPLIER_X as i32 * block_x + HEADER_PHASE_MULTIPLIER_Y as i32 * block_y)
@@ -4120,13 +3720,7 @@ fn robust_phase(block_x: i32, block_y: i32) -> usize {
 }
 
 fn count_robust_header_blocks(blocks_x: u32, blocks_y: u32) -> usize {
-    let mut count = 0_usize;
-    for by in 0..blocks_y {
-        for bx in 0..blocks_x {
-            count += usize::from(robust_phase(bx as i32, by as i32) % 3 == 0);
-        }
-    }
-    count
+    header_count_before_rows(blocks_y, blocks_x)
 }
 
 fn robust_header_min_votes(blocks_x: u32, blocks_y: u32) -> usize {
@@ -4146,6 +3740,8 @@ fn count_robust_body_blocks(blocks_x: u32, blocks_y: u32) -> usize {
     blocks_x as usize * blocks_y as usize - count_robust_header_blocks(blocks_x, blocks_y)
 }
 
+// 行优先序号扣除前面完整行和本行前缀中的头块数，得到从零开始的连续正文序号。
+// Subtract the header counts in preceding rows and the current prefix from the row-major index to obtain a dense zero-based body rank.
 fn robust_body_rank(block_x: u32, block_y: u32, blocks_x: u32) -> usize {
     let headers_before_rows = header_count_before_rows(block_y, blocks_x);
     let blocks_before_rows = block_y as usize * blocks_x as usize;
@@ -4154,6 +3750,8 @@ fn robust_body_rank(block_x: u32, block_y: u32, blocks_x: u32) -> usize {
     blocks_before_rows - headers_before_rows + block_x as usize - headers_before_x
 }
 
+// 31 与 1 模 3 同余，每列连续三行恰有一个头块。整周期直接相乘，只需补算至多两行。
+// Since 31 is 1 modulo 3, each column contributes one header every three rows. Count full cycles directly and inspect at most two residual rows.
 fn header_count_before_rows(rows: u32, blocks_x: u32) -> usize {
     let full_cycles = rows / 3;
     let mut count = full_cycles as usize * blocks_x as usize;
@@ -4172,6 +3770,8 @@ fn count_residue_before(limit: u32, residue: u32) -> usize {
     }
 }
 
+// 先在正文块空间做互质仿射置换，再折回 BCH 位长，使每一位的重复次数至多相差一次。
+// Apply a coprime affine permutation over body blocks before reducing by BCH bit length. Repetition counts then differ by at most one.
 fn robust_body_index(
     rank: usize,
     step: usize,
@@ -4185,14 +3785,16 @@ fn robust_body_index(
 fn interleave_body_index(index: usize, bit_len: usize, profile: u8) -> usize {
     // 按码字列交织，使一段局部丢失分散到多个 BCH 码字，避免某个码字独自承担整片裁剪缺口。
     // Interleave codeword columns so a local loss spreads across BCH words instead of erasing most of one codeword.
-    if profile >= dwt_qim::QIM_PROFILE_INTERLEAVED {
-        let words = bit_len / 31;
-        (index % words) * 31 + index / words
+    if matches!(profile, dwt_qim::QIM_PROFILE_INTERLEAVED | dwt_qim::QIM_PROFILE_SYNC) {
+        let words = bit_len / BCH_CODEWORD_BITS;
+        (index % words) * BCH_CODEWORD_BITS + index / words
     } else {
         index
     }
 }
 
+// 将 16 字节盐的两个小端半段异或作为起点，寻找与正文块数互质的步长。
+// XOR the two little-endian halves of the 16-byte salt to seed the search for a stride coprime to the body block count.
 fn select_body_route_step(body_blocks: usize, salt: &[u8; 16]) -> usize {
     if body_blocks <= 2 {
         return 1;
@@ -4222,59 +3824,28 @@ fn sample_partitions(all: &[PartitionFingerprint], count: usize) -> Vec<Partitio
     sampled
 }
 
-fn read_qim_at_pixel(
-    image: &RgbaImage,
-    pixel_x: u32,
-    pixel_y: u32,
-    step: f32,
-    profile: u8,
-) -> dwt_qim::BitObservation {
-    dwt_qim::read_bit_at_pixel(image, pixel_x, pixel_y, step, profile)
-}
-
-fn resolve_key(source: &KeySource, embedded_salt: &[u8; 16]) -> Result<WatermarkKey> {
+// 文件密钥直接按盐匹配。口令密钥仅在本次请求中按公开盐缓存。
+// Match file keys by salt. Password derivations are cached only within the current request.
+fn resolve_key<'a>(source: &'a DecodeKeys<'_>, embedded_salt: &[u8; 16]) -> Result<Cow<'a, WatermarkKey>> {
     recovery::checkpoint()?;
-    if let Some(key) = recovery::cached_key(embedded_salt) {
-        return Ok(key);
-    }
-    let result = match source {
-        KeySource::KeyFile(file) => {
-            let key = file.to_watermark_key()?;
-            if &key.salt != embedded_salt {
-                return Err(CoreError::SaltMismatch);
-            }
-            Ok(key)
-        }
-        KeySource::KeyFiles(files) => {
-            // 批量独立密钥必须按水印公开头中的 salt 选择对应密钥，否则把文件顺序与密钥顺序强行绑定会在用户重新排序后产生错误解码。
-            // Batch independent keys are selected by the salt stored in each public watermark header; binding files to key-file order would break as soon as the user reorders either list.
-            let mut matched = None;
-            for file in files {
-                let key = file.to_watermark_key()?;
-                if &key.salt == embedded_salt {
-                    matched = Some(key);
-                    break;
-                }
-            }
-            matched.ok_or(CoreError::SaltMismatch)
-        }
-        KeySource::CustomPassword(password) => Ok(WatermarkKey {
-            mode: crate::keyfile::KeyMode::Custom,
-            salt: *embedded_salt,
-            derived_key: derive_key(
-                password.as_bytes(),
-                embedded_salt,
-                DEFAULT_PBKDF2_ITERATIONS,
-            ),
-            iterations: DEFAULT_PBKDF2_ITERATIONS,
-        }),
+    let Some(password) = source.password else {
+        return source.files.get(embedded_salt).map(Cow::Borrowed).ok_or(CoreError::SaltMismatch);
     };
-    if let Ok(key) = &result {
-        recovery::cache_key(*embedded_salt, key);
+    if let Some(key) = recovery::cached_key(embedded_salt) {
+        return Ok(Cow::Owned(key));
     }
-    result
+    let key = WatermarkKey {
+        mode: crate::keyfile::KeyMode::Custom,
+        salt: *embedded_salt,
+        derived_key: derive_key(password.as_bytes(), embedded_salt, DEFAULT_PBKDF2_ITERATIONS),
+        iterations: DEFAULT_PBKDF2_ITERATIONS,
+    };
+    recovery::cache_key(*embedded_salt, &key);
+    Ok(Cow::Owned(key))
 }
 
+// 为容纳视频压缩引起的差异，帧的 dHash 不确定和修改阈值为 16、24，图片为 8、14。几何改动或已修改分区优先。
+// Allow for video compression with uncertain and modified dHash thresholds of 16 and 24 for frames, versus 8 and 14 for images. Geometry changes or modified regions take precedence.
 fn classify_integrity(
     distance: u32,
     geometry_changed: bool,
@@ -4315,9 +3886,12 @@ fn validate_embed_options(options: &EmbedOptions) -> Result<()> {
     Ok(())
 }
 
+// 采样四角与中心。五点的 Alpha 均不超过 8，或亮度极差至多 8 且均在近黑或近白端时，视为补边。
+// Sample the corners and center. Treat all five as fill when alpha never exceeds 8, or luma spans at most 8 levels entirely at or below 12 or at or above 243.
 fn block_is_solid_geometry_fill(image: &RgbaImage, pixel_x: u32, pixel_y: u32) -> bool {
     let mut min_luma = 255_u8;
     let mut max_luma = 0_u8;
+    let mut max_alpha = 0_u8;
     for (dx, dy) in [(0_u32, 0_u32), (7, 0), (0, 7), (7, 7), (3, 3)] {
         let x = pixel_x
             .saturating_add(dx)
@@ -4329,11 +3903,15 @@ fn block_is_solid_geometry_fill(image: &RgbaImage, pixel_x: u32, pixel_y: u32) -
         let luma = ((pixel[0] as u16 + pixel[1] as u16 + pixel[2] as u16) / 3) as u8;
         min_luma = min_luma.min(luma);
         max_luma = max_luma.max(luma);
+        max_alpha = max_alpha.max(pixel[3]);
     }
-    max_luma.saturating_sub(min_luma) <= 8 && (max_luma <= 12 || min_luma >= 243)
+    max_alpha <= 8 || (max_luma.saturating_sub(min_luma) <= 8 && (max_luma <= 12 || min_luma >= 243))
 }
 
 fn validate_embed_dimensions(width: u32, height: u32) -> Result<()> {
+    if width > u16::MAX as u32 || height > u16::MAX as u32 {
+        return Err(CoreError::InvalidArgument("图像边长不能超过 65535 像素".into()));
+    }
     if width < MIN_WIDTH || height < MIN_HEIGHT {
         return Err(CoreError::ImageTooSmall);
     }
@@ -4368,10 +3946,6 @@ pub(crate) fn validate_decode_pixel_count(width: u32, height: u32) -> Result<()>
 
 pub(crate) fn exceeds_max_input_pixels(width: u32, height: u32) -> bool {
     u64::from(width).saturating_mul(u64::from(height)) > MAX_INPUT_PIXELS
-}
-
-fn is_psnr_retryable(error: &CoreError) -> bool {
-    matches!(error, CoreError::InvalidArgument(message) if message.contains("PSNR"))
 }
 
 fn auto_strength_floor(media_kind: &str) -> f32 {
@@ -4413,17 +3987,25 @@ fn salt_offset(salt: &[u8; 16], modulus: usize) -> usize {
     seed as usize % modulus.max(1)
 }
 
+/// 比较尺寸相同且在解码预算内的两张图片。返回忽略 Alpha 的 RGB PSNR，单位为 dB。
+/// Compare two equally sized images within the decode budget. Return RGB PSNR in dB, ignoring alpha.
 pub fn calculate_rgb_psnr_between_image_files(source: impl AsRef<Path>, actual: impl AsRef<Path>) -> Result<f64> {
     let source_path = source.as_ref();
     let actual_path = actual.as_ref();
-    let source = image::open(source_path).map_err(|source| CoreError::ImageOpen { path: source_path.to_path_buf(), source })?.to_rgba8();
-    let actual = image::open(actual_path).map_err(|source| CoreError::ImageOpen { path: actual_path.to_path_buf(), source })?.to_rgba8();
-    if source.dimensions() != actual.dimensions() {
+    let dimensions = |path: &Path| image::image_dimensions(path)
+        .map_err(|source| CoreError::ImageOpen { path: path.to_path_buf(), source });
+    let (width, height) = dimensions(source_path)?;
+    if dimensions(actual_path)? != (width, height) {
         return Err(CoreError::InvalidArgument("图像尺寸不一致 / Image dimensions differ".into()));
     }
+    validate_decode_pixel_count(width, height)?;
+    let source = image::open(source_path).map_err(|source| CoreError::ImageOpen { path: source_path.to_path_buf(), source })?.into_rgba8();
+    let actual = image::open(actual_path).map_err(|source| CoreError::ImageOpen { path: actual_path.to_path_buf(), source })?.into_rgba8();
     Ok(calculate_psnr(&source, &actual))
 }
 
+// MSE 的分母为像素数乘三。误差为零时返回正无穷，否则按 8 位峰值 255 换算为 dB。
+// Divide squared error by three samples per pixel. Return positive infinity for zero error, otherwise convert to dB using the 8-bit peak of 255.
 fn calculate_psnr(original: &RgbaImage, modified: &RgbaImage) -> f64 {
     let mut squared_error = 0_f64;
     let mut samples = 0_u64;
@@ -4454,7 +4036,7 @@ mod tests {
         let image = image::load_from_memory(include_bytes!("../tests/fixtures/640x480.png"))
             .unwrap()
             .to_rgba8();
-        let candidate = collect_robust_header_candidates(&image, 1, false, false)
+        let candidate = collect_robust_header_candidates(&image, 1, false)
             .0
             .remove(0);
         let header = &candidate.header;
@@ -4487,7 +4069,8 @@ mod tests {
             bch::encoded_bit_len(header.body_len as usize),
             select_body_route_step(blocks, &header.salt),
             blocks,
-            &KeySource::KeyFile(key.to_key_file()),
+            &mut |bytes| open_encrypted_body(bytes, &key),
+            false,
         );
         assert!(matches!(result, Err(CoreError::Cancelled)));
     }
@@ -4541,9 +4124,9 @@ mod tests {
             header.qim_profile,
         );
         let cropped = imageops::crop_imm(&encoded, 7, 11, 601, 445).to_image();
-        let source = KeySource::CustomPassword(password.into());
+        let source = DecodeKeys::from_password(password);
         let _scope = RequestScope::enter(RecoveryOptions::default());
-        recovery::set_key_source(&source).unwrap();
+        recovery::set_key_source(&source);
         // 密码路径不知道盐值，必须仅凭公开同步位恢复裁剪相位，不能依赖密钥文件的额外先验。
         // Password mode does not know the salt and must recover crop phase from public synchronization bits without a key-file prior.
         assert!(recovery::expected_salt().is_none());
@@ -4603,7 +4186,7 @@ mod tests {
                 &DynamicImage::ImageRgba8(encoded),
                 640,
                 480,
-                &KeySource::KeyFile(key.to_key_file()),
+                &DecodeKeys::from(key.clone()),
                 SyncRegistration::identity(1.0),
             )
             .unwrap();
@@ -4665,7 +4248,7 @@ mod tests {
             &DynamicImage::ImageRgba8(encoded),
             640,
             480,
-            &KeySource::KeyFile(key.to_key_file()),
+            &DecodeKeys::from(key.clone()),
             SyncRegistration::identity(1.0),
         )
         .unwrap();
@@ -4858,7 +4441,7 @@ mod tests {
             &DynamicImage::ImageRgba8(restored),
             source.width(),
             source.height(),
-            &KeySource::KeyFile(key.to_key_file()),
+            &DecodeKeys::from(key.clone()),
             SyncRegistration::identity(1.0),
         );
         assert_eq!(
@@ -4914,25 +4497,22 @@ mod tests {
                 bilinear_like(&source, source_x, source_y).unwrap_or(Rgba([255, 255, 255, 255]))
             });
             let undo = 1.0 / zoom;
-            let mut attempted = Vec::new();
             let mut credential_error = None;
-            let mut progress = 0_usize;
             match try_geometry_candidates(
-                &attacked,
-                attacked.width(),
-                attacked.height(),
-                &KeySource::KeyFile(key.to_key_file()),
+                &mut GeometrySearchContext {
+                    source: &attacked,
+                    key_source: &DecodeKeys::from(key.clone()),
+                    attempted: HashSet::new(),
+                    credential_error: &mut credential_error,
+                    on_progress: None,
+                    progress_current: 0,
+                },
                 &[GeometryCandidate {
                     rotation_degrees: 0.0,
                     scale: undo,
                     layout: GeometryLayout::CenterZoom,
                     score: 1.0,
                 }],
-                &mut attempted,
-                &mut credential_error,
-                "center-zoom",
-                &mut None,
-                &mut progress,
             ) {
                 Ok(Some(report)) => {
                     assert_eq!(report.text, "版权测试 / Copyright test");
@@ -5013,20 +4593,17 @@ mod tests {
                 layout: GeometryLayout::FixedCanvasFit,
                 score: 1.0,
             }];
-            let mut attempted = Vec::new();
             let mut credential_error = None;
-            let mut progress = 0_usize;
             match try_geometry_candidates(
-                &attacked,
-                attacked.width(),
-                attacked.height(),
-                &KeySource::KeyFile(key.to_key_file()),
+                &mut GeometrySearchContext {
+                    source: &attacked,
+                    key_source: &DecodeKeys::from(key.clone()),
+                    attempted: HashSet::new(),
+                    credential_error: &mut credential_error,
+                    on_progress: None,
+                    progress_current: 0,
+                },
                 &forced,
-                &mut attempted,
-                &mut credential_error,
-                "rotation-fill-forced",
-                &mut None,
-                &mut progress,
             ) {
                 Ok(Some(report)) => {
                     assert_eq!(report.text, "fill-crop-known-inverse");
@@ -5099,7 +4676,7 @@ mod tests {
                 &DynamicImage::ImageRgba8(reloaded),
                 width,
                 height,
-                &KeySource::KeyFile(key.to_key_file()),
+                &DecodeKeys::from(key.clone()),
                 SyncRegistration::identity(1.0),
             ) {
                 Ok(report) => {
@@ -5193,20 +4770,17 @@ mod tests {
                         layout,
                         score: 1.0,
                     }];
-                    let mut attempted = Vec::new();
                     let mut credential_error = None;
-                    let mut progress = 0_usize;
                     if let Ok(Some(report)) = try_geometry_candidates(
-                        &trimmed,
-                        trimmed.width(),
-                        trimmed.height(),
-                        &KeySource::KeyFile(key.to_key_file()),
+                        &mut GeometrySearchContext {
+                            source: &trimmed,
+                            key_source: &DecodeKeys::from(key.clone()),
+                            attempted: HashSet::new(),
+                            credential_error: &mut credential_error,
+                            on_progress: None,
+                            progress_current: 0,
+                        },
                         &forced,
-                        &mut attempted,
-                        &mut credential_error,
-                        "rotation-fill-forced",
-                        &mut None,
-                        &mut progress,
                     ) {
                         assert_eq!(report.text, "trimmed-pad-inverse");
                         eprintln!(
@@ -5291,10 +4865,7 @@ mod tests {
             sync::has_uniform_rotation_padding(&attacked),
             "AABB 2° should look padded"
         );
-        let mut progress = 0_usize;
-        let mut attempted = Vec::new();
         let mut credential_error = None;
-        let mut on_progress = None;
         let forced = [GeometryCandidate {
             rotation_degrees: -2.0,
             scale: 1.0,
@@ -5302,16 +4873,15 @@ mod tests {
             score: 1.0,
         }];
         let report = try_geometry_candidates(
-            &attacked,
-            attacked.width(),
-            attacked.height(),
-            &KeySource::KeyFile(key.to_key_file()),
+            &mut GeometrySearchContext {
+                source: &attacked,
+                key_source: &DecodeKeys::from(key.clone()),
+                attempted: HashSet::new(),
+                credential_error: &mut credential_error,
+                on_progress: None,
+                progress_current: 0,
+            },
             &forced,
-            &mut attempted,
-            &mut credential_error,
-            "rotation-range-narrow",
-            &mut on_progress,
-            &mut progress,
         )
         .unwrap();
         assert!(
@@ -5337,20 +4907,17 @@ mod tests {
             sync::has_uniform_rotation_padding(&reloaded),
             "padding detection changed after PNG roundtrip"
         );
-        let mut reload_attempted = Vec::new();
         let mut reload_credential = None;
-        let mut reload_progress = 0_usize;
         let reload_forced = try_geometry_candidates(
-            &reloaded,
-            reloaded.width(),
-            reloaded.height(),
-            &KeySource::KeyFile(key.to_key_file()),
+            &mut GeometrySearchContext {
+                source: &reloaded,
+                key_source: &DecodeKeys::from(key.clone()),
+                attempted: HashSet::new(),
+                credential_error: &mut reload_credential,
+                on_progress: None,
+                progress_current: 0,
+            },
             &forced,
-            &mut reload_attempted,
-            &mut reload_credential,
-            "rotation-range-narrow",
-            &mut None,
-            &mut reload_progress,
         )
         .unwrap();
         assert!(
@@ -5486,33 +5053,6 @@ mod tests {
                 .any(|pair| (pair[1] / pair[0] - 1.1).abs() < 0.001 && pair[0] < 0.4),
             "coarse grid should no longer use 10% steps in the downscale range"
         );
-    }
-
-    #[test]
-    fn padding_hint_layouts_include_expanded_canvas_zoom() {
-        let image = RgbaImage::from_pixel(160, 120, Rgba([80, 90, 100, 255]));
-        let parameters = padding_hint_layout_parameters(&image, vec![7.0]);
-        assert!(parameters.iter().any(|(angle, scale, layout)| {
-            *layout == GeometryLayout::ExpandedCanvas
-                && (*angle - 7.0).abs() < 0.001
-                && (*scale - 1.0).abs() > 0.01
-        }));
-        assert!(parameters.iter().any(|(_, scale, layout)| {
-            *layout == GeometryLayout::ExpandedCanvas && (*scale - 0.92).abs() < 0.001
-        }));
-        assert!(parameters.iter().any(|(_, scale, layout)| {
-            *layout == GeometryLayout::ExpandedCanvas && (*scale - 1.08).abs() < 0.001
-        }));
-    }
-
-    #[test]
-    fn aspect_preserving_rotation_predicts_fill_partial_and_fit_scales() {
-        let growth = rotation_canvas_growth(1600, 1200, 2.5);
-        let scales = fixed_canvas_correction_scales(1600, 1200, 2.5);
-        assert!(growth > 1.0 && growth < 1.1);
-        assert!(scales.iter().any(|scale| *scale < 1.0));
-        assert!(scales.iter().any(|scale| *scale > 1.0));
-        assert_eq!(rotation_canvas_growth(1600, 1200, 0.0), 1.0);
     }
 
     #[test]

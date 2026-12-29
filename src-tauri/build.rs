@@ -1,28 +1,9 @@
-use std::{env, fs, io, path::PathBuf};
+use std::{env, path::PathBuf};
 
+// 先向 Cargo 登记图标、清单、许可及目标工具的变更，再交给 Tauri 构建。
+// Register icon, manifest, license and target tool changes with Cargo before running the Tauri build.
 fn main() {
-    println!("cargo:rerun-if-changed=vendor/ffmpeg");
-    println!("cargo:rerun-if-changed=icons/128x128.rgba");
     println!("cargo:rerun-if-changed=icons/icon.ico");
-
-    mirror_ffmpeg_vendor_to_target().expect("Failed to mirror bundled FFmpeg resources");
-    tauri_build::build()
-}
-
-fn mirror_ffmpeg_vendor_to_target() -> io::Result<()> {
-    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let profile_dir = out_dir.ancestors().nth(3).unwrap();
-    let destination = profile_dir.join("vendor/ffmpeg");
-    if destination.exists() {
-        fs::remove_dir_all(&destination)?;
-    }
-
-    // 正式包由 Tauri 按目标清单复制资源，避免原始 ELF 和 AppImage 编码文件同时出现。
-    // Release builds use Tauri's resource map so raw ELF and encoded AppImage files never mix.
-    if !tauri_build::is_dev() {
-        return Ok(());
-    }
-
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
         "x86_64" => "x64",
@@ -31,26 +12,25 @@ fn mirror_ffmpeg_vendor_to_target() -> io::Result<()> {
     };
     let platform = format!("{os}_{arch}");
     let source = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("vendor/ffmpeg");
-    fs::create_dir_all(destination.join("distribution"))?;
-    fs::create_dir_all(destination.join("licenses"))?;
-    fs::create_dir_all(destination.join(&platform))?;
-    for file in [
-        "manifest.json", "LICENSE.txt", "README.md", "VERSION.txt",
-        "distribution/dependencies.json", &format!("distribution/{platform}.json"),
-        "licenses/GPL-3.0.txt",
-    ] {
-        fs::copy(source.join(file), destination.join(file))?;
+    for file in ["manifest.json", "LICENSE.txt", "licenses/GPL-3.0.txt"] {
+        println!("cargo:rerun-if-changed=vendor/ffmpeg/{file}");
     }
+    let distribution = source.join(format!("distribution/{platform}.json"));
+    if distribution.is_file() {
+        println!("cargo:rerun-if-changed={}", distribution.display());
+    }
+    // 这里只跟踪源文件。开发构建优先选用自编译目录，发布构建跟踪平台目录。
+    // Track source files in place. Development prefers self-built tools and release builds track the platform directory.
     let mut runtime = source.join("self-built").join(&platform);
-    if runtime.is_dir() {
-        fs::copy(runtime.join("build-info.txt"), destination.join("distribution/build-info.txt"))?;
-    } else {
+    if !tauri_build::is_dev() || !runtime.is_dir() {
         runtime = source.join(&platform);
     }
     let suffix = if os == "windows" { ".exe" } else { "" };
     for tool in ["ffmpeg", "ffprobe"] {
-        let file = format!("{tool}{suffix}");
-        fs::copy(runtime.join(&file), destination.join(&platform).join(file))?;
+        let file = runtime.join(format!("{tool}{suffix}"));
+        if file.is_file() {
+            println!("cargo:rerun-if-changed={}", file.display());
+        }
     }
-    Ok(())
+    tauri_build::build()
 }

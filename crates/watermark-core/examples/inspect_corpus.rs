@@ -1,3 +1,5 @@
+//! 用 `inspect_corpus IMAGE_DIRECTORY KEY REFERENCE_WATERMARKED_IMAGE` 批量核对受攻击 PNG 的正文。
+//! Run `inspect_corpus IMAGE_DIRECTORY KEY REFERENCE_WATERMARKED_IMAGE` to compare recovered text across attacked PNGs.
 use std::{env, path::PathBuf, time::Instant};
 use watermark_core::{extract_image_file, KeyFile, KeySource};
 
@@ -38,6 +40,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     println!("matching={passed} total={}", paths.len());
+    // 没有匹配的 PNG 也算失败，避免空语料被报告为全部通过。
+    // Fail an empty PNG selection so a missing corpus cannot pass vacuously.
     if passed != paths.len() || paths.is_empty() {
         return Err("corpus authentication or text equality failed".into());
     }

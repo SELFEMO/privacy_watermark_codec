@@ -1,6 +1,8 @@
 cask "privacy-watermark-codec" do
   arch arm: "arm64", intel: "x64"
 
+  # .github/workflows/homebrew.yml 用发布版本和四个目标的附件摘要替换模板占位符。
+  # .github/workflows/homebrew.yml fills the version and four platform-specific asset digest placeholders.
   version "@version@"
   sha256 arm:          "@macos-arm64.dmg@",
          intel:        "@macos-x64.dmg@",
@@ -18,17 +20,22 @@ cask "privacy-watermark-codec" do
 
   on_linux do
     url "https://github.com/SELFEMO/privacy_watermark_codec/releases/download/release-v#{version}/privacy-watermark-codec-linux-#{arch}.deb"
+    # 用 :naked 保留原始 deb 供 ar 解包，内部 data.tar.gz 的名称和压缩格式依赖当前 Tauri 打包器。
+    # Keep the deb intact with :naked for ar extraction. The data.tar.gz name and compression depend on the current Tauri bundler.
     container type: :naked
 
     desktop = "usr/share/applications/com.privacywatermark.codec.desktop"
     icon = "usr/share/icons/hicolor/512x512/apps/com.privacywatermark.codec.png"
-    data_home = Pathname(ENV.fetch("HOMEBREW_XDG_DATA_HOME", "~/.local/share")).expand_path
+    xdg_home = ENV["HOMEBREW_XDG_DATA_HOME"].to_s
+    data_home = Pathname(xdg_home.empty? ? "~/.local/share" : xdg_home).expand_path
 
     preflight_steps do
       package = "privacy-watermark-codec-linux-#{arch}.deb"
       run "ar", args: ["x", package, "data.tar.gz"], chdir: "."
       run "tar", args: ["xf", "data.tar.gz"], chdir: "."
       remove [package, "data.tar.gz"]
+      # 将启动器的 Exec 与 Icon 指向 staged_path 内的文件，避免依赖系统安装路径。
+      # Point launcher Exec and Icon at files under staged_path to avoid relying on system install paths.
       inreplace desktop, "/usr/bin/privacy-watermark-codec", '"{{staged_path}}/usr/bin/privacy-watermark-codec"'
       inreplace desktop, "Icon=com.privacywatermark.codec", "Icon={{staged_path}}/#{icon}"
     end

@@ -18,6 +18,8 @@ import { useMediaTasks } from "./useMediaTasks";
 
 type TabId = "encode" | "decode" | "scan" | "ffmpeg";
 
+// 对话框和拖放共用各入口的扩展名筛选。Rust 在处理文件时判定实际支持的类型。
+// Pickers and drops share extension filters for each action. Rust decides which files it can process.
 const ENCODE_MEDIA_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "mp4", "mov", "mkv", "avi", "webm"];
 const DECODE_MEDIA_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "mp4", "mov", "mkv", "avi", "webm"];
 const SCAN_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"];
@@ -72,10 +74,15 @@ let launchBatch: LaunchContext = { action: null, files: [] };
 const activeDropTarget = ref<DropTarget | null>(null);
 let launchTimer: number | undefined;
 let contextMessageTimer: number | undefined;
+let disposed = false;
 let unlistenLaunchContext: (() => void) | undefined;
 let unlistenQuitRequested: (() => void) | undefined;
 let unlistenScaleChanged: (() => void) | undefined;
 let unlistenDragDrop: (() => void) | undefined;
+
+watch(language, (lang) => {
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+}, { immediate: true });
 
 watch(contextMessage, (message) => {
   if (contextMessageTimer !== undefined) {
@@ -92,6 +99,8 @@ watch(contextMessage, (message) => {
 });
 
 if (isMacWindow) {
+  // macOS 原生标题栏读取 document.title，切换功能页或语言时都要更新。
+  // The native macOS title follows document.title on both tab and language changes.
   const tabTitles: Record<TabId, MessageKey> = {
     encode: "tabEncode",
     decode: "tabDecode",
@@ -171,17 +180,14 @@ function selectTab(tab: TabId) {
   }
 }
 
+// 按缩放后的可视区域切换间距。宽度不足 980 或高度不足 760 个 CSS 像素时使用紧凑布局。
+// Use compact spacing when zoom leaves less than 980 CSS pixels of width or 760 of height.
 function updateViewportScale() {
   const viewport = window.visualViewport;
   const width = Math.round(viewport?.width ?? window.innerWidth);
   const height = Math.round(viewport?.height ?? window.innerHeight);
-  const rawScale = Math.min(width / 1180, height / 820, 1);
-  const uiScale = Math.max(0.72, Math.min(rawScale, 1));
   const density = height < 760 || width < 980 ? "compact" : "regular";
 
-  // Tauri/WebView 已经把系统缩放和 DPI 折算进渲染尺寸，这里只保留内部缩放逻辑，不再把调试信息暴露给终端用户。
-  // Tauri/WebView already applies system scaling and DPI to rendering, so only the internal UI scaling is kept and the debug readout is hidden from end users.
-  document.documentElement.style.setProperty("--ui-scale", String(uiScale));
   document.documentElement.dataset.density = density;
 }
 
@@ -233,6 +239,8 @@ function showDropImportFeedback(accepted: number, ignored: number, truncated: bo
   }
 }
 
+// 展开目录期间锁定输入，防止重复拖放或用尚未收齐的路径启动任务。
+// Lock inputs during directory expansion so a second drop or task cannot use a partial file list.
 async function applyDroppedPaths(target: DropTarget, paths: string[]) {
   if (inputLocked.value || paths.length === 0) return;
   importing.value = true;
@@ -295,7 +303,7 @@ async function importDroppedPaths(target: DropTarget, paths: string[]) {
 async function registerNativeDragDrop() {
   // 使用 Tauri 原生拖放事件才能取得真实文件系统路径；浏览器 File 对象不会可靠暴露桌面绝对路径，无法交给 Rust 后端处理。
   // Tauri's native drag-drop event is required to obtain real filesystem paths; browser File objects do not reliably expose desktop absolute paths for the Rust backend.
-  unlistenDragDrop = await getCurrentWebview().onDragDropEvent((event) => {
+  const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
     const payload = event.payload;
     if (inputLocked.value) {
       activeDropTarget.value = null;
@@ -317,6 +325,8 @@ async function registerNativeDragDrop() {
     }
     activeDropTarget.value = null;
   });
+  if (disposed) unlisten();
+  else unlistenDragDrop = unlisten;
 }
 
 async function chooseMedia(target: keyof typeof mediaPickers) {
@@ -368,13 +378,15 @@ async function closeWindow() {
   await getCurrentWindow().close();
 }
 
+// macOS 空闲时直接退出。任务运行时先聚焦窗口，用户确认后请求取消，等原命令收尾再销毁窗口。
+// Quit immediately when idle on macOS. During a task, focus the window, confirm cancellation and wait for the command to finish before closing.
 async function requestQuit() {
   const appWindow = getCurrentWindow();
   if (!busy.value) return appWindow.destroy();
   await appWindow.show();
   await appWindow.unminimize();
   await appWindow.setFocus();
-  if (!quitAfterTask.value) quitDialog.value?.showModal();
+  if (!quitAfterTask.value && !quitDialog.value?.open) quitDialog.value?.showModal();
 }
 
 function confirmQuit() {
@@ -429,16 +441,7 @@ function mergeLaunchContext(context: LaunchContext) {
 
   const current = launchBatch;
   const actionChanged = current.action !== context.action;
-  const files = actionChanged ? [] : current.files.slice();
-  const seen = new Set(files.map((file) => file.toLocaleLowerCase()));
-
-  for (const file of context.files) {
-    const key = file.toLocaleLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      files.push(file);
-    }
-  }
+  const files = mergeUniquePaths(actionChanged ? [] : current.files, context.files);
 
   launchBatch = { action: context.action, files };
   if (launchTimer !== undefined) window.clearTimeout(launchTimer);
@@ -452,6 +455,8 @@ function mergeLaunchContext(context: LaunchContext) {
   }, 1200);
 }
 
+// 右键菜单只有免密钥扫描可直接执行。编码和解码先填入文件，留给用户选择凭据与输出。
+// Only keyless scans start from the context menu. Encoding and decoding prefill files so the user can choose credentials and output.
 async function applyLaunchContext(context: LaunchContext) {
   if (!context.files?.length || !context.action) return;
   if (inputLocked.value) {
@@ -480,16 +485,17 @@ async function applyLaunchContext(context: LaunchContext) {
 async function applyInitialLaunchContext() {
   try {
     const context = await ipc.getLaunchContext();
-    mergeLaunchContext(context);
+    if (!disposed) mergeLaunchContext(context);
   } catch (error) {
     errorMessage.value = String(error);
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   if (isMacWindow) {
     void ipc.onQuitRequested(requestQuit).then((unlisten) => {
-      unlistenQuitRequested = unlisten;
+      if (disposed) unlisten();
+      else unlistenQuitRequested = unlisten;
     });
   }
   updateViewportScale();
@@ -500,22 +506,27 @@ onMounted(() => {
     document.documentElement.dataset.scaleFactor = payload.scaleFactor.toFixed(2);
     void applyUiZoom();
   }).then((unlisten) => {
-    unlistenScaleChanged = unlisten;
+    if (disposed) unlisten();
+    else unlistenScaleChanged = unlisten;
   });
-  void applyInitialLaunchContext();
   void loadReleaseInfo();
   void registerNativeDragDrop().catch((error) => {
     errorMessage.value = String(error);
   });
-  void ipc.onLaunchContext(mergeLaunchContext).then((unlisten) => {
-    unlistenLaunchContext = unlisten;
-  });
   window.addEventListener("resize", updateViewportScale);
   if (isWindowsWindow || isLinuxWindow) window.addEventListener("resize", syncWindowState);
   window.visualViewport?.addEventListener("resize", updateViewportScale);
+
+  // 读取积压的启动请求会通知后端开始推送事件，须先完成监听注册。
+  // Reading queued launches enables backend events, so register the listener first.
+  const unlisten = await ipc.onLaunchContext(mergeLaunchContext);
+  if (disposed) return unlisten();
+  unlistenLaunchContext = unlisten;
+  await applyInitialLaunchContext();
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   unlistenQuitRequested?.();
   if (launchTimer !== undefined) window.clearTimeout(launchTimer);
   if (contextMessageTimer !== undefined) window.clearTimeout(contextMessageTimer);

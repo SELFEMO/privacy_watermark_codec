@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import test from "node:test";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const source = join(dirname(fileURLToPath(import.meta.url)), "desktop-workflow.mjs");
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), "pwc workflow 中文 "));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pwc workflow 中文 ")));
   const scripts = join(root, "scripts");
   mkdirSync(scripts);
   const workflow = join(scripts, "desktop-workflow.mjs");
@@ -35,7 +35,7 @@ if (process.env.PWC_WORKFLOW_HOLD_STEP === step) {
 }
 `, "utf8");
   t.after(() => {
-    const child = relative(resolve(tmpdir()), resolve(root));
+    const child = relative(realpathSync(tmpdir()), root);
     assert.ok(child && !child.startsWith("..") && !isAbsolute(child));
     rmSync(root, { recursive: true, force: true });
   });

@@ -6,6 +6,52 @@ import { fileURLToPath } from "node:url";
 const scriptPath = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(scriptPath), "..");
 
+// 构建、清单和 AppImage 工具共用平台解析，保持 FFmpeg 归档中的格式检查脚本不变。
+// Share platform parsing across builds, manifests and AppImage tools without changing the archived FFmpeg format checks.
+export function optionValue(args, name) {
+  const index = args.indexOf(name);
+  if (index < 0) return null;
+  const value = args[index + 1];
+  if (!value || value.startsWith("--")) throw new Error(`Missing value for ${name}`);
+  return value;
+}
+
+export function currentPlatformKey() {
+  if (process.platform === "win32") return process.arch === "arm64" ? "windows_arm64" : "windows_x64";
+  if (process.platform === "darwin") return process.arch === "arm64" ? "macos_arm64" : "macos_x64";
+  return process.arch === "arm64" ? "linux_arm64" : "linux_x64";
+}
+
+export function targetPlatformFromTriple(targetTriple) {
+  if (!targetTriple) return null;
+  if (!/^(aarch64|x86_64)-/.test(targetTriple)) throw new Error("Unsupported architecture: " + targetTriple);
+  if (targetTriple.includes("apple-darwin")) return targetTriple.startsWith("aarch64") ? "macos_arm64" : "macos_x64";
+  if (targetTriple.includes("windows")) return targetTriple.startsWith("aarch64") ? "windows_arm64" : "windows_x64";
+  if (targetTriple.includes("linux")) return targetTriple.startsWith("aarch64") ? "linux_arm64" : "linux_x64";
+  return null;
+}
+
+export function appImageTargetPlatform(args) {
+  const target = optionValue(args, "--target");
+  const alias = optionValue(args, "--arch");
+  if (target) {
+    const platform = targetPlatformFromTriple(target);
+    if (!platform?.startsWith("linux_")) throw new Error(`AppImage only supports Linux targets: ${target}`);
+    return platform;
+  }
+  const normalized = (alias || process.arch).toLowerCase();
+  if (["x64", "amd64", "x86_64"].includes(normalized)) return "linux_x64";
+  if (["arm64", "aarch64"].includes(normalized)) return "linux_arm64";
+  throw new Error(`Unsupported Linux AppImage architecture alias: ${alias}`);
+}
+
+export function commandExists(command) {
+  const result = spawnSync("sh", ["-c", 'command -v -- "$1"', "sh", command], { encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+// 仅接受 build 和 dev，只有 -- 之前的 --dry-run 才会让工作流仅预览命令。
+// Accept only build and dev. Only --dry-run before -- puts the workflow in preview mode.
 function parseArguments(argv) {
   const [mode, ...remaining] = argv;
   if (mode !== "build" && mode !== "dev") {
@@ -49,7 +95,7 @@ function signalExitCode(signal) {
   return signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : 1;
 }
 
-function stopChildTree(child, signal) {
+export function stopChildTree(child, signal) {
   if (!child?.pid) return;
   // npm 会继续启动 shell、Node 和 Cargo；只终止 npm 会留下构建，因此取消只针对本次拥有的进程树。
   // npm starts shells, Node, and Cargo; killing only npm can leave builds running, so cancellation targets the process tree owned by this workflow.
@@ -69,6 +115,8 @@ function stopChildTree(child, signal) {
   }
 }
 
+// 按国内开发文档约定，清理后用 npmmirror.com 安装依赖，再执行 desktop:<mode>。
+// Following the domestic development guide, clean first, install via npmmirror.com, then run desktop:<mode>.
 export async function runDesktopWorkflow(argv, env = process.env) {
   const { mode, dryRun, forwardedArgs } = parseArguments(argv);
   const npmCli = npmCliPath(env);
@@ -87,6 +135,8 @@ export async function runDesktopWorkflow(argv, env = process.env) {
     return 0;
   }
 
+  // 首次中断停止当前进程树并阻止后续阶段，退出时移除本次注册的信号处理器。
+  // The first interrupt stops the active process tree and skips later stages. Remove these handlers on exit.
   let activeChild = null;
   let interruptedCode = 0;
   const handlers = new Map();
@@ -139,7 +189,9 @@ export async function runDesktopWorkflow(argv, env = process.env) {
 }
 
 const invokedPath = process.argv[1] ? resolve(process.argv[1]) : null;
-if (invokedPath === resolve(scriptPath)) {
+if (process.platform === "win32"
+  ? invokedPath?.toLowerCase() === resolve(scriptPath).toLowerCase()
+  : invokedPath === resolve(scriptPath)) {
   runDesktopWorkflow(process.argv.slice(2)).then((code) => {
     process.exitCode = code;
   }).catch((error) => {

@@ -55,17 +55,19 @@ const timelineLabels: Record<TimelineAnomalyRange["kind"], MessageKey> = {
 };
 
 function timelineFrameRange(start: number | null, end: number | null): string {
-  if (!start) return "-";
-  return end && end !== start ? `${start}-${end}` : String(start);
+  if (start == null) return "-";
+  return end != null && end !== start ? `${start}-${end}` : String(start);
 }
 
+// 摘要只展开前八段并标出余量，避免长视频的异常区间撑满结果卡。
+// Show the first eight ranges and a count of the rest so long timelines fit the result card.
 function timelineAnomalySummary(ranges: TimelineAnomalyRange[]): string {
   const visible = ranges.slice(0, 8).map((range) => {
     const kind = t.value(timelineLabels[range.kind]);
-    const actual = range.physicalStartFrame
+    const actual = range.physicalStartFrame != null
       ? `${t.value("timelineActual")} ${timelineFrameRange(range.physicalStartFrame, range.physicalEndFrame)}`
       : "";
-    const expected = range.expectedStartFrame
+    const expected = range.expectedStartFrame != null
       ? `${t.value("timelineExpected")} ${timelineFrameRange(range.expectedStartFrame, range.expectedEndFrame)}`
       : "";
     return `${kind} ${[actual, expected].filter(Boolean).join(" / ")}`.trim();
@@ -106,7 +108,7 @@ function decodeErrorLabel(item: DecodeItemResult): string {
           </button>
           <ImportedFiles v-model:paths="form.keyFiles" :disabled="inputLocked" :title="t('currentImport')" :clear-label="t('clearKeyFile')" :remove-label="t('removeFile')" :previous-label="t('previousPage')" :next-label="t('nextPage')" />
         </div>
-        <label class="field"><span>{{ t("orPassword") }}</span><input v-model="form.customPassword" :disabled="running" type="password" autocomplete="current-password" :placeholder="t('passwordModeC')" /><small v-if="form.customPassword && unicodeScalarCount(form.customPassword) < 12" class="field-warning">{{ t("customPasswordHint") }}</small></label>
+        <label class="field"><span>{{ t("orPassword") }}</span><input v-model="form.customPassword" :disabled="running" type="password" autocomplete="off" spellcheck="false" :placeholder="t('passwordModeC')" /><small v-if="form.customPassword && unicodeScalarCount(form.customPassword) < 12" class="field-warning">{{ t("customPasswordHint") }}</small></label>
         <details v-if="hasVideo" class="advanced-settings disclosure">
           <summary>
             <svg class="settings-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 5h11m4 0h5M2 12h4m4 0h12M2 19h9m4 0h7"/><circle cx="15" cy="5" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="19" r="2"/></svg>
@@ -129,9 +131,10 @@ function decodeErrorLabel(item: DecodeItemResult): string {
       <div class="card-body">
         <div v-if="result" class="result-card success decode-results">
           <p class="result-count">{{ decodeSummary }}</p>
-          <ResultPager v-model:page="page" :total="result.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('detectResult')" />
+          <ResultPager v-model:page="page" :total="result.items.length" :page-size="RESULT_PAGE_SIZE" :previous-label="t('previousPage')" :next-label="t('nextPage')" :label="t('resultPages')" />
           <article v-for="{ item, index } in visibleItems" :key="`${item.inputPath}-${index}`" :class="['decode-item', { failed: !item.succeeded }]">
-            <div class="decode-title"><strong>{{ index + 1 }}. {{ basename(item.inputPath) }}</strong><span v-if="item.succeeded" :class="['integrity', item.integrity]">{{ integrityLabel(item.integrity) }}<template v-if="decodePartiallyRecovered(item)"> · {{ language === 'zh' ? '部分恢复' : 'Partially recovered' }}</template></span><span v-else class="integrity failed">{{ t("decodeFailed") }}</span></div>
+            <div class="decode-title"><strong>{{ index + 1 }}. {{ basename(item.inputPath) }}</strong><span v-if="item.succeeded" :class="['integrity', item.integrity]">{{ integrityLabel(item.integrity) }}<template v-if="decodePartiallyRecovered(item)"> · {{ t("partiallyRecovered") }}</template></span><span v-else class="integrity failed">{{ t("decodeFailed") }}</span></div>
+            <small v-if="item.succeeded && item.recoveryTimedOut" class="field-warning">{{ t("videoRecoveryTimedOut") }}</small>
             <p v-if="item.text" class="watermark-output">{{ item.text }}</p>
             <template v-else><p class="decode-error">{{ decodeErrorLabel(item) }}</p><button v-if="item.errorCode === 'recovery_timeout' || item.errorCode === 'header_not_found' || item.errorCode === 'payload_corrupted'" class="secondary-button" type="button" :disabled="inputLocked || !hasDecodeCredentials" @click="emit('retry', index)">{{ t("deepRecovery") }}</button></template>
             <details class="result-details disclosure">
@@ -140,7 +143,7 @@ function decodeErrorLabel(item: DecodeItemResult): string {
               <p v-if="item.error">{{ item.error }}</p>
               <small v-if="item.succeeded && item.mediaType === 'image'">{{ t("fingerprintDistance") }} {{ item.fingerprintDistance ?? "-" }} · {{ t("correctedCodewords") }} {{ item.correctedCodewords }}</small>
               <small v-else-if="item.succeeded">{{ t("validFrames") }} {{ item.validFrames ?? 0 }}/{{ item.frameCount ?? 0 }} · {{ t("expectedFrames") }} {{ item.expectedFrameCount ?? "-" }} · {{ t("modifiedFrames") }} {{ item.modifiedFrames ?? 0 }} · {{ t("missingFrames") }} {{ item.missingFrames ?? 0 }} · {{ t("insertedFrames") }} {{ item.insertedFrames ?? 0 }} · {{ t("deletedFrames") }} {{ item.deletedFrames ?? 0 }} · {{ t("replacedFrames") }} {{ item.replacedFrames ?? 0 }} · {{ t("duplicateFrames") }} {{ item.duplicateFrames ?? 0 }} · {{ t("outOfOrderFrames") }} {{ item.outOfOrderFrames ?? 0 }} · {{ t("unreadableFrames") }} {{ item.unreadableFrames ?? 0 }} · {{ t("transformedFrames") }} {{ item.transformedFrames ?? 0 }}</small>
-              <small v-if="item.mediaType === 'video' && item.uncertainFrames != null">{{ language === 'zh' ? '不确定帧' : 'Uncertain frames' }}: {{ item.uncertainFrames }}</small>
+              <small v-if="item.mediaType === 'video' && item.uncertainFrames != null">{{ t("uncertainFrames") }}: {{ item.uncertainFrames }}</small>
               <small v-if="item.timelineAnomalies?.length" class="timeline-summary">{{ t("timelineAnomalies") }}: {{ timelineAnomalySummary(item.timelineAnomalies) }}</small>
               <small v-if="item.succeeded && item.syncRegistration">{{ t("syncRegistration") }} {{ item.syncRegistration.rotationDegrees.toFixed(2) }}° / ×{{ item.syncRegistration.scale.toFixed(3) }} / Δ{{ item.syncRegistration.translationX }},{{ item.syncRegistration.translationY }} / {{ item.syncRegistration.score.toFixed(2) }}</small>
               <small v-if="item.syncRegistration?.mirrored">{{ t("mirroredTransform") }}</small>

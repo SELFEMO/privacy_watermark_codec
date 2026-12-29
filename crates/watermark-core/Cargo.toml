@@ -1,6 +1,6 @@
 [package]
 name = "watermark-core"
-version = "2.0.2"
+version = "2.1.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "Robust DWT-QIM watermarking core for Privacy Watermark Codec"
@@ -20,6 +20,9 @@ sha2 = "0.10"
 thiserror = "2"
 tracing = "0.1"
 zeroize = { version = "1.8", features = ["derive"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
