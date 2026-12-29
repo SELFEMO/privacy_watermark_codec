@@ -63,9 +63,9 @@
     body, h1, h2, h3, p, figure, ol { margin: 0 }
     a, button, summary { color: inherit; -webkit-tap-highlight-color: transparent }
     a { text-decoration: none }
-    button, select { background: none; font: inherit; color: inherit; padding: 0; border: 0 }
-    button, summary, select { cursor: pointer }
-    button, a, summary, select { transition: background-color .16s, color .16s, border-color .16s, box-shadow .16s, filter .16s }
+    button { background: none; font: inherit; color: inherit; padding: 0; border: 0 }
+    button, summary { cursor: pointer }
+    button, a, summary { transition: background-color .16s, color .16s, border-color .16s, box-shadow .16s, filter .16s }
     :is(button, .btn, .tag, .tools a):active { filter: brightness(.88) }
     .dark :is(button, .btn, .tag, .tools a):active { filter: brightness(1.18) }
     :focus-visible { outline: 3px solid var(--accent); outline-offset: 4px }
@@ -168,13 +168,25 @@
     .systems { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px }
     .arch { margin: 18px 0; font-size: 14px; gap: 14px; flex-wrap: wrap }
     .arch-field { position: relative; flex: 1 1 210px }
-    #arch { display: block; appearance: none; width: 100%; min-height: 44px; padding: 8px 40px 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper) }
-    #arch:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
-    .arch-field::after {
-      content: ""; position: absolute; top: 50%; right: 16px; width: 7px; height: 7px;
+    .arch-field button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left; border-radius: 8px }
+    #arch { font-weight: 600; border: 1px solid var(--line); border-radius: 10px; background: var(--wash) }
+    #arch:hover, #arch[aria-expanded="true"] { border-color: var(--accent); color: var(--accent) }
+    #arch[aria-expanded="true"] { background: var(--paper); box-shadow: 0 0 0 3px var(--tint) }
+    #arch::after {
+      content: ""; flex: none; width: 7px; height: 7px; margin-inline: 4px;
       border: solid currentColor; border-width: 0 1.5px 1.5px 0;
-      transform: translateY(-70%) rotate(45deg); pointer-events: none;
+      transform: translateY(-2px) rotate(45deg); transition: transform .16s;
     }
+    #arch[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg) }
+    #archOptions {
+      position: absolute; z-index: 3; inset: calc(100% + 6px) 0 auto; padding: 5px;
+      border: 1px solid var(--line); border-radius: 14px; background: var(--paper); box-shadow: var(--shadow);
+    }
+    #archOptions button { padding-inline: 7px }
+    #archOptions [aria-selected="false"]:hover { background: var(--wash); color: var(--accent) }
+    #archOptions button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+    #archOptions [aria-selected="true"] { background: var(--tint); color: var(--accent); font-weight: 630 }
+    #archOptions [aria-selected="false"] .ic { visibility: hidden }
     .packages p { font-size: 14px }
     .asset { padding-block: 18px; border-top: 1px solid var(--line); flex-wrap:wrap }
     .asset div { flex: 1 1 200px }
@@ -493,9 +505,14 @@
             <button class="os" data-os="linux" aria-pressed="false"><svg class="ic solid" aria-hidden="true"><use href="#i-linux"/></svg>Linux</button>
           </div>
           <div class="row arch">
-            <label for="arch" data-i18n="chip">Processor</label>
+            <label id="archLabel" for="arch" data-i18n="chip">Processor</label>
             <div class="arch-field">
-              <select id="arch"><option value="all">All processors</option><option value="arm64">ARM64</option><option value="x64">x64</option></select>
+              <button id="arch" type="button" aria-haspopup="listbox" aria-controls="archOptions" aria-expanded="false" aria-labelledby="archLabel archValue"><span id="archValue">All processors</span></button>
+              <div id="archOptions" role="listbox" aria-labelledby="archLabel" hidden>
+                <button type="button" role="option" tabindex="-1" value="all"><span>All processors</span><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></button>
+                <button type="button" role="option" tabindex="-1" value="arm64"><span>ARM64</span><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></button>
+                <button type="button" role="option" tabindex="-1" value="x64"><span>x64</span><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></button>
+              </div>
             </div>
           </div>
           <div id="downloads" aria-live="polite">
@@ -909,6 +926,9 @@
 
     const systems = { macos: 'macOS', windows: 'Windows', linux: 'Linux' }
     const formats = { macos: ['dmg', 'pkg'], windows: ['exe', 'msi'], linux: ['appimage', 'deb', 'rpm'] }
+    const archButton = $('#arch')
+    const archList = $('#archOptions')
+    const archOptions = [...archList.children]
 
     async function detectDevice() {
       const ua = navigator.userAgent
@@ -961,8 +981,11 @@
         link.querySelector('.version-label').textContent = tag ? t('latest') + ' · ' + displayTag : t('releases')
       })
       all('[data-os]').forEach(button => button.setAttribute('aria-pressed', button.dataset.os === selectedOS))
-      for (const option of $('#arch').options) option.textContent = archName(selectedOS, option.value)
-      $('#arch').value = selectedArch
+      $('#archValue').textContent = archName(selectedOS, selectedArch)
+      for (const option of archOptions) {
+        option.querySelector('span').textContent = archName(selectedOS, option.value)
+        option.setAttribute('aria-selected', option.value === selectedArch)
+      }
       const list = $('#assets')
       list.replaceChildren()
       const status = $('#releaseStatus')
@@ -1053,10 +1076,50 @@
       selectedArch = 'all'
       renderRelease()
     })
-    $('#arch').onchange = event => {
+    function setArchOpen(open, focusOption) {
+      archButton.setAttribute('aria-expanded', open)
+      archList.hidden = !open
+      if (open) (focusOption ?? archList.querySelector('[aria-selected="true"]')).focus()
+    }
+    archButton.onclick = () => setArchOpen(archList.hidden)
+    for (const option of archOptions) option.onclick = () => {
       selectionChanged = true
-      selectedArch = event.target.value
+      selectedArch = option.value
       renderRelease()
+      setArchOpen(false)
+      archButton.focus()
+    }
+    $('.arch-field').onkeydown = event => {
+      const { key, target } = event
+      if (key === 'Escape' || key === 'Tab') {
+        if (!archList.hidden) {
+          setArchOpen(false)
+          archButton.focus()
+        }
+        return
+      }
+      if (key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
+        const current = target === archButton ? selectedArch : target.value
+        const start = archOptions.findIndex(option => option.value === current)
+        for (let step = 1; step <= archOptions.length; step++) {
+          const option = archOptions[(start + step) % archOptions.length]
+          if (!option.textContent.toLowerCase().startsWith(key.toLowerCase())) continue
+          event.preventDefault()
+          if (archList.hidden) setArchOpen(true, option)
+          else option.focus()
+          break
+        }
+        return
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return
+      event.preventDefault()
+      if (archList.hidden) setArchOpen(true)
+      if (key === 'Home') archOptions[0].focus()
+      else if (key === 'End') archOptions.at(-1).focus()
+      else if (target !== archButton) {
+        const index = archOptions.indexOf(target) + (key === 'ArrowDown' ? 1 : -1)
+        archOptions[(index + archOptions.length) % archOptions.length].focus()
+      }
     }
 
     // 复制反馈和菜单状态只作用于当前页面。主题和语言会保存，网页链接已有 ?lang 时同步更新该参数。
@@ -1083,6 +1146,7 @@
     $('#menu').onclick = () => setMenu(!$('#nav').classList.contains('open'))
     document.addEventListener('click', event => {
       if (!event.target.closest('#menu')) setMenu(false)
+      if (!archList.hidden && !event.target.closest('.arch-field, #archLabel')) setArchOpen(false)
     })
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape' && $('#nav').classList.contains('open')) {
